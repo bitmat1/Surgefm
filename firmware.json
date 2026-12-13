@@ -6,7 +6,7 @@
   "hardware": {
     "models": ["FM-1"],
     "flash": ["856014", "B36014"],
-    "features": ["usb-audio-in", "usb-audio-out", "screen-reader"]
+    "features": ["usb-audio-in", "usb-audio-out", "screen-reader", "backup", "resources"]
   },
   "credits": "DSP ported from Surge XT (Surge Synth Team, GPL-3.0-or-later). Built on fm1-base and felucca-bsp."
 }

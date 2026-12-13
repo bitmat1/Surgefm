@@ -21,59 +21,60 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 
 - Port Surge's algorithms to **float C**, one module at a time, and keep Surge's names and units: cutoff in semitones
   from A440, envelope times in log2 seconds, oscillator mixes from -1 to 1. Each port names its Surge source file.
-- Use Surge's **32-sample sub-block** (`SFM_SUB`, Surge's `BLOCK_SIZE`) for envelopes, LFOs and filter coefficients.
-  Audio runs per sample inside it.
-- Follow the same layout as FractalScope: `app/dsp/*.c` are fm1-base `o2` units (-O2, outside the unity build), and
-  the main loop talks to the render through a lock-free ring and single-float parameters.
-- Measure each port on the host before it goes on the device (`host/engine_test.c`: pitch and aliasing), the way
-  FractalScope's `audio_check.py` does.
+- **A patch is Surge's patch.** `sfm_patch_t` holds every parameter Surge stores, by Surge's own name, in Surge's own
+  units, with its flags (extended, absolute, deactivated, deform type, tempo sync), the modulation routings, step
+  sequences and macros. The loader applies Surge's revision fixes (`SurgePatch::load_xml`), so a patch from any Surge
+  version loads. What SurgeFM can't play yet is kept, not dropped, and flagged (`LIM_*`): a future version plays it.
+- Use Surge's **32-sample block** (`BLK`, Surge's `BLOCK_SIZE`) for envelopes, LFOs, modulation and filter coefficients.
+  Audio runs per sample inside it. Voices are processed one at a time instead of four at once in SIMD.
+- `app/dsp/*.c` are fm1-base `o2` units (-O2, outside the unity build). The main loop talks to the render through a
+  lock-free ring, single-float writes into the patch, and a staged whole patch the render copies between blocks.
+- Measure each port on the host before it goes on the device: `host/engine_test.c` plays every factory patch.
 
-## 3. What Surge has, and what it would cost
+## 3. What Surge has, and where SurgeFM is
 
-| Surge part | Source | On the FM-1 | Plan |
-| --- | --- | --- | --- |
-| **Modern** oscillator (DPW saw, pulse, triangle; sync) | `oscillators/ModernOscillator.cpp` | Cheap: analytic away from the corners | **S0, done** (1 unison voice; tri only, not its sine/square variants or sub-octave yet) |
-| Cytomic SVF (LP, BP, HP, notch) | sst-filters / sst-basic-blocks `CytomicSVF` | Cheap | **S0, done** |
-| ADSR (digital) | `ADSRModulationSource.h` | Cheap | **S0, done**, simplified (linear attack, exponential decay and release; no shapes or analog mode) |
-| Sine oscillator (quadrant shapes, feedback, unison) | `SineOscillator.cpp` | Cheap | S2 |
-| FM2 / FM3 | `FM2Oscillator.cpp`, `FM3Oscillator.cpp` | Cheap: sine operators | S2 |
-| Alias, S&H noise | `AliasOscillator.cpp`, `SampleAndHoldOscillator.cpp` | Cheap | S2 |
-| Classic (BLIT with windowed-sinc convolution) | `ClassicOscillator.cpp` | Heavy: a 16-tap kernel per edge, tables in RAM | S3, if the CPU allows (Modern covers the same shapes more cheaply) |
-| String (two Karplus-Strong lines) | `StringOscillator.cpp` | Delay lines in the pool, a few KB a voice | S3 |
-| Wavetable / Window | `WavetableOscillator.cpp`, `WindowOscillator.cpp` | Tables in flash (the resource region); Window convolves, so it is heavy | S3: a handful of factory tables |
-| Twist (Mutable Instruments Plaits) | `TwistOscillator.cpp` + eurorack | Plaits runs on a 168 MHz Cortex-M4, but in C++ and with much code | Later: as a separate C port of chosen Plaits engines |
-| Surge's other filters (ladders, OB-Xd, K35, diode, Tripole, comb, nonlinear feedback) | sst-filters | 1-4 per voice; some use tanh per sample | S2: the vintage ladder and the comb; others one by one |
-| Waveshapers | sst-waveshapers | Cheap (tables or polynomials) | S1 |
-| LFOs (7 shapes, envelope, deform) and MSEG | `LFOModulationSource.cpp`, `MSEGModulationHelper.cpp` | Cheap; MSEG has more UI than DSP | S1 (LFOs), later (MSEG) |
-| The modulation matrix | `SurgeSynthesizer` routing | Cheap as a fixed-size table | S1 |
-| Effects: delay, chorus, phaser, flanger, rotary, reverb 1 and 2, EQ, distortion, Airwindows... | sst-effects | Memory: a reverb's lines go in the pool (FractalScope's needed 16-bit lines) | S4: delay, chorus, reverb 1 first |
-| Two scenes, 3 oscillators a scene, ring mod, noise, filter configurations | `SurgeVoice.cpp` | 3 oscillators × 8 voices is the CPU question | S1: one scene, 3 oscillators |
-| Surge patches (.fxp) and the factory library | XML + zstd | Not on the device | Possible later: a computer-side converter for the parts SurgeFM has |
-| The GUI | JUCE | 240×240 screen, 4 knobs | Our own pages, like FractalScope's |
+| Surge part | Source | SurgeFM |
+| --- | --- | --- |
+| Patches: `.fxp` XML, every revision, modulation, step sequences, macros | `SurgePatch.cpp` | **S1, done**: a streaming loader (`sfm_fxp.c`), all 627 factory patches load, a packed form (mean 489 B) |
+| Two scenes: single, split, dual, channel split | `SurgeSynthesizer.cpp` | **S1, done** |
+| Voice: 3 oscillators, FM routings, mixer, ring mod, noise, pre-filter gain, pan, width | `SurgeVoice.cpp` | **S1, done** |
+| Filter block: serial 1-3, dual 1-2, stereo, ring, wide; feedback; scene low cut | `QuadFilterChain.cpp` | **S1, done** |
+| Classic oscillator | `ClassicOscillator.cpp` | **S1**: the same shapes, sub, sync and unison, drawn with polyBLEP steps instead of Surge's windowed-sinc BLIT |
+| Modern, Sine (shapes 0-8), FM2, FM3, S&H noise | their `*Oscillator.cpp` | **S1, done**; Sine's shapes 9-27, its low and high cut, and Modern's sub-octave are not |
+| LP/HP/BP 12 and 24 (all subtypes), notch, allpass, legacy ladder, comb ±, S&H | sst-filters | **S1, done**; the other filter types play as the nearest of these (flagged) |
+| Waveshapers: soft, hard, asymmetric, sine, digital | sst-waveshapers | **S1, done**; the XT shapes play as soft (flagged) |
+| ADSR, digital and analog, with shapes | `ADSRModulationSource.h` | **S1, done** |
+| LFOs: 7 shapes, deform, envelope, step sequencer, 6 per voice and 6 per scene | `LFOModulationSource.cpp` | **S1, done**; MSEG and Formula play as sines (flagged); tempo sync at 120 BPM |
+| Modulation routing: voice and scene sources, macros, pitch bend, wheel, aftertouch | `SurgeSynthesizer` | **S1, done**; MPE and note expressions are not |
+| Unison | `UnisonSetup` | **S1**: up to 4 voices an oscillator (Surge: 16), flagged above that |
+| Wavetable / Window | `WavetableOscillator.cpp` | Not yet: they play as Classic (flagged). Tables in flash, S3 |
+| String, Twist, Alias | | Not yet: Classic stands in (flagged) |
+| Effects | sst-effects | Not yet: kept in the patch, not played. S4: delay, chorus, reverb 1 first |
+| The GUI | JUCE | Our own pages in Surge's colours (`app/ui.c`) |
 
 ## 4. Phases
 
-- **S0, done: the proof.** One scene, 8 voices, Modern oscillator, SVF, amp and filter ADSRs, drive, five pages,
-  keys, octave and MIDI in. It builds for the device: image 87,652 B, RAM 25,916 B of 98,304, pool 39,364 B of
-  344,064, RAM code 3,408 B of 32,768. The host tests pass. **It has not been tried on an FM-1. Its CPU load and
-  sound there are unknown.**
-- **S1: a real instrument.** Presets in the store (banks like FractalScope's), velocity from the keys (`APP_TOUCH`),
-  unison (Surge's `UnisonSetup`), three oscillators a voice with mixer, ring mod and noise, Surge's filter
-  configurations (serial, parallel, stereo...), a waveshaper, two LFOs, a modulation matrix, glide. Add a CPU meter
-  (FractalScope's Appendix W) before adding voices.
-- **S2: more of Surge's oscillators and filters**: Sine, FM2, FM3, Alias, S&H, the vintage ladder, the comb.
-- **S3: the heavy ones**: String, Classic, a few wavetables in flash, Window.
-- **S4: effects** (delay, chorus, reverb 1), then a web editor and SysEx, as FractalScope has.
+- **S0, done: the proof.** One scene, 8 voices, Modern oscillator, SVF, two ADSRs.
+- **S1, written: Surge patches.** Everything marked S1 above, plus: the factory bank (424 patches: those whose sound
+  doesn't depend on a Wavetable, Window or Audio In oscillator) in the resource region (0x97000, 51 sectors); 16 user
+  slots pooled in 18 sectors (0xCA000); settings; SysEx loading (`app/app.c`, `web/loader.html`, `host/fxp2syx.py`);
+  a CPU meter in the top bar, and a voice let go when the render runs late. Device build: image 166,668 B, RAM 86,088
+  B of 98,304, pool 192,824 B of 344,064, RAM code 3,408 B. **Not tried on an FM-1.**
+- **S2: the CPU on the device.** Measure it with the meter on heavy patches. If it is too slow: the voice loop in RAM
+  (`PLAT_RAM_CODE`), the second core (fm1-base `cpu2`: one scene or half the voices each), fewer voices.
+- **S3: more of Surge's sounds**: wavetables in flash, Window, String, the remaining filters, MSEG.
+- **S4: effects** (delay, chorus, reverb 1), then a web editor.
 
 ## 5. Open questions
 
-- **CPU.** The render runs XIP from flash at -O2. If the meter shows it is too slow, move `voice_run` into RAM with
-  `PLAT_RAM_CODE` (FractalScope did this for its five render functions).
-- **No 2× oversampling.** Surge runs its oscillators at 2× and decimates. SurgeFM runs at 1×. The host test shows the
-  DPW saw's off-harmonic energy at -31 dB at 2.6 kHz. That is fine for most of the keyboard; the top octaves of a bright
-  sound will alias more than Surge does.
-- **Sync in float.** Under sync, Modern takes the numerical second difference on every sample. Divided by dp², float
-  loses precision at low notes: about -56 dB of noise at 55 Hz, against about -68 dB at 110 Hz. If it can be heard,
-  compute the difference in a centred form.
-- **Sync resets every other master cycle.** The port follows Surge here (`sReset` toggles), and this is not yet
-  checked by ear against Surge.
+- **CPU.** On a Mac, a factory patch's three-note chord takes 0.4 % of real time on average and 2.2 % at most. The
+  FM-1's pi32v2 at 360 MHz, running from flash, is far slower; how much slower is the first thing to learn.
+- **RAM.** 86 KB of 96 KB is used: two copies of the patch (the engine's and the stage's in the pool), 8 voices with
+  their own copies of the scene's values. More voices would need the per-voice copies made smaller.
+- **No 2× oversampling, and polyBLEP for Classic.** The host test puts Init Saw's off-harmonic energy at -45 dB at
+  110 Hz and -27 dB at 2.6 kHz: 13 to 17 dB below a naive saw, but more aliasing than Surge's BLIT at 2×.
+- **The sound against Surge's.** Nothing has been compared by ear or by null test against Surge itself yet. The
+  filter coefficients target the base rate (Surge's are at 2×), with three caps moved to stay inside the band
+  (`sfm_filter.c`); resonant patches near the top may differ most.
+- **Voice stealing** cuts the stolen voice at once (a click); Surge fades it.
+- **Sync in float.** Modern's sync takes a second difference divided by dp²: about -56 dB of noise at 55 Hz.

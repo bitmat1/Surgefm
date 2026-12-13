@@ -1,0 +1,448 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SurgeFM's Surge patch loader (sfm_fxp.h). The .fxp container: 60 bytes of VST2 program header ('CcnK', 'FPCh',
+ * chunk size), then Surge's patch_header ('sub3', the XML's size, the wavetables' sizes, little-endian), then the XML,
+ * then any wavetable data (skipped: SurgeFM has no wavetables yet). The XML is read with a small streaming tokenizer:
+ * it knows elements and attributes, nothing more, which is all a Surge patch uses. Surge XT is Copyright 2018-2024
+ * its authors (and 2004-2018 Claes Johanson, Vember Audio), GPL-3.0-or-later. */
+#include "sfm_fxp.h"
+
+enum { X_TEXT, X_OPEN, X_NAME, X_ATTRS, X_ANAME, X_EQ, X_AVAL, X_SKIP, X_CLOSE };
+
+void sfm_fxp_begin(sfm_fxp_t *s, sfm_patch_t *p)
+{
+    uint8_t *b = (uint8_t *)s;
+    uint32_t i;
+    for (i = 0; i < sizeof *s; i++)
+        b[i] = 0;
+    s->p = p;
+    s->cur = -1;
+    sfm_patch_init(p);
+    p->name[0] = 0;
+    p->category[0] = 0;
+}
+
+/* ---------------------------------------------------------------- numbers, without libc and without 64-bit maths */
+static int is_digit(char c) { return c >= '0' && c <= '9'; }
+
+static float parse_float(const char *s)
+{
+    uint32_t m = 0;
+    int neg = 0, ex = 0, digits = 0, e = 0, eneg = 0;
+    float f, p10;
+    if (*s == '-')
+        neg = 1, s++;
+    else if (*s == '+')
+        s++;
+    while (is_digit(*s)) {
+        if (digits < 9)
+            m = m * 10u + (uint32_t)(*s - '0'), digits += m != 0;
+        else
+            ex++;
+        s++;
+    }
+    if (*s == '.') {
+        s++;
+        while (is_digit(*s)) {
+            if (digits < 9) {
+                m = m * 10u + (uint32_t)(*s - '0');
+                digits += m != 0;
+                ex--;
+            }
+            s++;
+        }
+    }
+    if (*s == 'e' || *s == 'E') {
+        s++;
+        if (*s == '-')
+            eneg = 1, s++;
+        else if (*s == '+')
+            s++;
+        while (is_digit(*s))
+            e = e * 10 + (*s++ - '0');
+        ex += eneg ? -e : e;
+    }
+    f = (float)m;
+    p10 = 10.0f;
+    if (ex < 0) {
+        ex = -ex;
+        while (ex) {
+            if (ex & 1)
+                f /= p10;
+            p10 *= p10;
+            ex >>= 1;
+        }
+    } else {
+        while (ex) {
+            if (ex & 1)
+                f *= p10;
+            p10 *= p10;
+            ex >>= 1;
+        }
+    }
+    return neg ? -f : f;
+}
+
+static int parse_int(const char *s)
+{
+    int n = 0, neg = 0;
+    if (*s == '-')
+        neg = 1, s++;
+    while (is_digit(*s))
+        n = n * 10 + (*s++ - '0');
+    return neg ? -n : n;
+}
+
+/* a decimal up to 2^64 into four 16-bit limbs (the step sequencer's trigmask), with 32-bit arithmetic only */
+static void parse_u64(const char *s, uint32_t *lo, uint32_t *hi)
+{
+    uint32_t l[4] = { 0, 0, 0, 0 };
+    int i;
+    while (is_digit(*s)) {
+        uint32_t c = (uint32_t)(*s++ - '0');
+        for (i = 0; i < 4; i++) {
+            uint32_t x = l[i] * 10u + c;
+            l[i] = x & 0xFFFFu;
+            c = x >> 16;
+        }
+    }
+    *lo = l[0] | l[1] << 16;
+    *hi = l[2] | l[3] << 16;
+}
+
+static const char *attr(sfm_fxp_t *s, const char *n)
+{
+    int i, k;
+    for (i = 0; i < s->na; i++) {
+        for (k = 0; n[k] && s->an[i][k] == n[k]; k++)
+            ;
+        if (!n[k] && !s->an[i][k])
+            return s->av[i];
+    }
+    return 0;
+}
+
+static int name_is(const sfm_fxp_t *s, const char *n)
+{
+    int k;
+    for (k = 0; n[k] && s->name[k] == n[k]; k++)
+        ;
+    return !n[k] && !s->name[k];
+}
+
+static void copy_str(char *d, const char *v, int n)
+{
+    int i;
+    for (i = 0; i < n - 1 && v && v[i]; i++)
+        d[i] = v[i];
+    d[i] = 0;
+}
+
+/* ---------------------------------------------------------------- what the elements mean */
+static void param_elem(sfm_fxp_t *s)
+{
+    sfm_patch_t *p = s->p;
+    const char *v = attr(s, "value"), *t = attr(s, "type"), *a;
+    int id = sfm_param_find(s->name);
+    s->cur = id;
+    if (id < 0 || !v)
+        return;
+    p->v[id] = (t && t[0] == '0') ? (float)parse_int(v) : parse_float(v);
+    p->fl[id] = 0;
+    if ((a = attr(s, "extend_range")) && a[0] == '1')
+        p->fl[id] |= PF_EXT;
+    if ((a = attr(s, "absolute")) && a[0] == '1')
+        p->fl[id] |= PF_ABS;
+    if ((a = attr(s, "deactivated")) && a[0] == '1')
+        p->fl[id] |= PF_DEACT;
+    if ((a = attr(s, "temposync")) && a[0] == '1')
+        p->fl[id] |= PF_TSYNC;
+    if ((a = attr(s, "porta_const_rate")) && a[0] == '1')
+        p->fl[id] |= PF_PORTA_CONST;
+    if ((a = attr(s, "porta_gliss")) && a[0] == '1')
+        p->fl[id] |= PF_PORTA_GLISS;
+    if ((a = attr(s, "porta_retrigger")) && a[0] == '1')
+        p->fl[id] |= PF_PORTA_RETRIG;
+    if ((a = attr(s, "deform_type")))
+        p->dt[id] = (uint16_t)parse_int(a);
+}
+
+static void modrouting(sfm_fxp_t *s)
+{
+    sfm_patch_t *p = s->p;
+    const char *src = attr(s, "source"), *d = attr(s, "depth"), *a;
+    int ms;
+    sfm_mod_t *m;
+    if (s->cur < 0 || !src || !d || p->nmod >= SFM_NMOD)
+        return;
+    ms = parse_int(src);
+    if (p->revision < 9 && ms > MS_CTRL1 + 6)
+        ms++;                           /* room for ctrl8 in old patches */
+    if (p->revision < 21 && s->cur == G_VOLUME)
+        return;                         /* Surge drops these (its issue #6424) */
+    if (ms <= 0 || ms >= MS_N)
+        return;
+    m = &p->mod[p->nmod++];
+    m->dst = (uint16_t)s->cur;
+    m->src = (uint8_t)ms;
+    m->depth = parse_float(d);
+    m->muted = (uint8_t)((a = attr(s, "muted")) ? parse_int(a) : 0);
+    m->src_index = (uint8_t)((a = attr(s, "source_index")) ? parse_int(a) : 0);
+    m->src_scene = (uint8_t)((a = attr(s, "source_scene")) ? parse_int(a) : (s->cur >= SC_B ? 1 : 0));
+}
+
+static void sequence(sfm_fxp_t *s)
+{
+    const char *sc = attr(s, "scene"), *i = attr(s, "i"), *a;
+    char key[4];
+    int k, n;
+    sfm_seq_t *q;
+    if (!sc || !i || parse_int(sc) < 0 || parse_int(sc) > 1 || parse_int(i) < 0 || parse_int(i) > 11)
+        return;
+    q = &s->p->seq[parse_int(sc)][parse_int(i)];
+    for (k = 0; k < 16; k++) {
+        n = 0;
+        key[n++] = 's';
+        if (k >= 10)
+            key[n++] = '1';
+        key[n++] = (char)('0' + k % 10);
+        key[n] = 0;
+        q->steps[k] = (a = attr(s, key)) ? parse_float(a) : 0.0f;
+    }
+    q->loop_start = (int8_t)((a = attr(s, "loop_start")) ? parse_int(a) : 0);
+    q->loop_end = (int8_t)((a = attr(s, "loop_end")) ? parse_int(a) : 15);
+    if ((a = attr(s, "trigmask"))) {
+        uint32_t lo, hi;
+        parse_u64(a, &lo, &hi);
+        q->trigmask = lo;
+        q->trigmask_hi = (uint16_t)hi;
+    }
+}
+
+static void element(sfm_fxp_t *s)
+{
+    sfm_patch_t *p = s->p;
+    const char *a;
+    if (s->in_params) {
+        if (name_is(s, "modrouting"))
+            modrouting(s);
+        else
+            param_elem(s);
+        return;
+    }
+    if (name_is(s, "patch")) {
+        p->revision = (a = attr(s, "revision")) ? parse_int(a) : 0;
+    } else if (name_is(s, "meta")) {
+        if (attr(s, "name") && attr(s, "name")[0])
+            copy_str(p->name, attr(s, "name"), sizeof p->name);
+        copy_str(p->category, attr(s, "category"), sizeof p->category);
+        copy_str(p->author, attr(s, "author"), sizeof p->author);
+    } else if (name_is(s, "parameters")) {
+        s->in_params = !s->selfclose;
+    } else if (name_is(s, "sequence")) {
+        sequence(s);
+    } else if (name_is(s, "entry")) {   /* <customcontroller>: the macros */
+        int i = (a = attr(s, "i")) ? parse_int(a) : -1;
+        if (i >= 0 && i < 8) {
+            p->macro[i] = (a = attr(s, "v")) ? parse_float(a) : 0.0f;
+            if ((a = attr(s, "bipolar")) && a[0] == '1')
+                p->macro_bip |= (uint8_t)(1u << i);
+            if ((a = attr(s, "label")))
+                copy_str(p->macro_label[i], a, sizeof p->macro_label[i]);
+        }
+    } else if (name_is(s, "monoVoicePrority_0") || name_is(s, "monoVoicePrority_1")) {
+        p->mono_prio[s->name[17] - '0'] = (uint8_t)((a = attr(s, "v")) ? parse_int(a) : 1);
+    } else if (name_is(s, "monoVoiceEnvelope_0") || name_is(s, "monoVoiceEnvelope_1")) {
+        p->mono_env[s->name[18] - '0'] = (uint8_t)((a = attr(s, "v")) ? parse_int(a) : 0);
+    }
+}
+
+static void end_element(sfm_fxp_t *s)
+{
+    if (name_is(s, "parameters"))
+        s->in_params = 0, s->cur = -1;
+    else if (name_is(s, "patch"))
+        s->done = 1;
+    else if (s->in_params && !name_is(s, "modrouting"))
+        s->cur = -1;
+}
+
+/* an attribute value's character, with XML's five entities decoded */
+static void val_char(sfm_fxp_t *s, char c)
+{
+    char *v = s->av[s->na];
+    if (s->vlen < FXP_VAL - 1)
+        v[s->vlen++] = c;
+    v[s->vlen] = 0;
+    if (c == ';') {
+        static const struct { const char *e; char c; } ent[] = {
+            { "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' }
+        };
+        int i, k, l;
+        for (i = 0; i < 5; i++) {
+            for (l = 0; ent[i].e[l]; l++)
+                ;
+            if (s->vlen < l)
+                continue;
+            for (k = 0; k < l && v[s->vlen - l + k] == ent[i].e[k]; k++)
+                ;
+            if (k == l) {
+                s->vlen -= l;
+                v[s->vlen++] = ent[i].c;
+                v[s->vlen] = 0;
+                break;
+            }
+        }
+    }
+}
+
+static void xml_char(sfm_fxp_t *s, char c)
+{
+    int ws = c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    switch (s->state) {
+    case X_TEXT:
+        if (c == '<')
+            s->state = X_OPEN;
+        break;
+    case X_OPEN:
+        s->nlen = 0;
+        s->na = 0;
+        s->selfclose = 0;
+        if (c == '?' || c == '!') {
+            s->state = X_SKIP;
+        } else if (c == '/') {
+            s->state = X_CLOSE;
+        } else {
+            s->name[s->nlen++] = c;
+            s->name[s->nlen] = 0;
+            s->state = X_NAME;
+        }
+        break;
+    case X_SKIP:
+        if (c == '>')
+            s->state = X_TEXT;
+        break;
+    case X_CLOSE:
+        if (c == '>') {
+            end_element(s);
+            s->state = X_TEXT;
+        } else if (!ws && s->nlen < FXP_NAME - 1) {
+            s->name[s->nlen++] = c;
+            s->name[s->nlen] = 0;
+        }
+        break;
+    case X_NAME:
+        if (ws) {
+            s->state = X_ATTRS;
+        } else if (c == '/') {
+            s->selfclose = 1;
+            s->state = X_ATTRS;
+        } else if (c == '>') {
+            element(s);
+            s->state = X_TEXT;
+        } else if (s->nlen < FXP_NAME - 1) {
+            s->name[s->nlen++] = c;
+            s->name[s->nlen] = 0;
+        }
+        break;
+    case X_ATTRS:
+        if (c == '/') {
+            s->selfclose = 1;
+        } else if (c == '>') {
+            element(s);
+            if (s->selfclose && s->in_params && !name_is(s, "modrouting"))
+                s->cur = -1;            /* a parameter with no modroutings */
+            s->state = X_TEXT;
+        } else if (!ws) {
+            if (s->na >= FXP_ATTRS) {   /* too many: the rest are read and dropped */
+                s->na = FXP_ATTRS - 1;
+            }
+            s->alen = 0;
+            s->an[s->na][s->alen++] = c;
+            s->an[s->na][s->alen] = 0;
+            s->state = X_ANAME;
+        }
+        break;
+    case X_ANAME:
+        if (c == '=') {
+            s->state = X_EQ;
+        } else if (!ws && s->alen < 15) {
+            s->an[s->na][s->alen++] = c;
+            s->an[s->na][s->alen] = 0;
+        }
+        break;
+    case X_EQ:
+        if (c == '"' || c == '\'') {
+            s->quote = c;
+            s->vlen = 0;
+            s->av[s->na][0] = 0;
+            s->state = X_AVAL;
+        }
+        break;
+    case X_AVAL:
+        if (c == s->quote) {
+            s->na++;
+            s->state = X_ATTRS;
+        } else {
+            val_char(s, c);
+        }
+        break;
+    }
+}
+
+static uint32_t le32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
+
+int sfm_fxp_feed(sfm_fxp_t *s, const uint8_t *b, uint32_t n)
+{
+    uint32_t i;
+    if (s->err)
+        return s->err;
+    for (i = 0; i < n; i++) {
+        uint8_t c = b[i];
+        uint32_t at = s->pos++;
+        if (at == 0 && c == '<') {      /* the XML alone (a Surge .xml, or a test) */
+            s->xml_at = 0;
+            s->xml_len = 0xFFFFFFFFu;
+        }
+        if (s->xml_len == 0) {          /* still in the header */
+            if (at < sizeof s->head)
+                s->head[at] = c;
+            if (at == sizeof s->head - 1) {
+                const uint8_t *h = s->head;
+                if (h[0] != 'C' || h[1] != 'c' || h[2] != 'n' || h[3] != 'K' || h[8] != 'F' || h[9] != 'P' ||
+                    h[10] != 'C' || h[11] != 'h' || h[60] != 's' || h[61] != 'u' || h[62] != 'b' || h[63] != '3') {
+                    s->err = FXP_ERR_HEADER;
+                    return s->err;
+                }
+                s->xml_at = 92;
+                s->xml_len = le32(h + 64);
+                if (s->xml_len == 0 || s->xml_len > (1u << 22)) {
+                    s->err = FXP_ERR_HEADER;
+                    return s->err;
+                }
+                {                       /* the program name, for a patch whose <meta> has none */
+                    int k;
+                    for (k = 0; k < 28 && h[28 + k] && k < 31; k++)
+                        s->p->name[k] = (char)h[28 + k];
+                    s->p->name[k] = 0;
+                }
+            }
+            continue;
+        }
+        if (at >= s->xml_at && at - s->xml_at < s->xml_len && !s->done)
+            xml_char(s, (char)c);
+    }
+    return s->done ? FXP_DONE : FXP_MORE;
+}
+
+int sfm_fxp_end(sfm_fxp_t *s)
+{
+    if (s->err)
+        return s->err;
+    if (!s->done && s->pos == 0)
+        return FXP_ERR_XML;
+    if (!s->done && s->state != X_TEXT)
+        return FXP_ERR_XML;
+    sfm_patch_migrate(s->p);
+    sfm_patch_limits(s->p);
+    return FXP_DONE;
+}

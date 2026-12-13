@@ -13,30 +13,43 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 
 ## Current state
 
-- **S0 is done.** One scene, 8 voices: Surge's Modern oscillator (DPW saw, pulse, triangle, sync), a Cytomic SVF, amp
-  and filter ADSRs, drive. Five pages; keys, octave and MIDI notes in. It builds for the device with every check
-  `ok`, and the host tests pass. **It has not been tried on an FM-1 yet.**
+- **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
+  patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
+  the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the
+  classic waveshapers; both ADSR modes; 12 LFOs with the step sequencer; modulation routing. A streaming `.fxp`
+  loader, a 424-patch factory bank in the resource region, 16 user slots, SysEx loading and a Surge-styled UI.
+  Every device check is `ok`, and the host tests pass on all 627 factory patches. **None of it has been tried on an
+  FM-1 yet: the CPU load there is the first unknown.**
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `app/app.c`, `app/app.h` | The app: parameters (`PAR`, by enum, ranges in Surge's units), pages, input, drawing. Part of fm1-base's unity build. |
-| `app/dsp/sfm.[ch]` | The engine (an `o2` unit): the note ring, voices, the Modern oscillator, the SVF, envelopes, `sfm_render`. Runs in the audio interrupt. |
+| `app/app.c`, `app/app.h` | The app: the factory bank, user slots, settings, the SysEx protocol, the store layout. Part of fm1-base's unity build. |
+| `app/ui.c`, `app/par.h` | Pages, input and drawing (Surge's colours); every parameter's name, range and units (included by `app.c`) |
+| `app/dsp/sfm_patch.[ch]` | The patch model (`sfm_patch_t`), Surge's parameter names, revision migrations, LIMITED flags, the packed stored form |
+| `app/dsp/sfm_fxp.[ch]` | The streaming `.fxp` / XML loader (no malloc; fed 640 bytes at a time from SysEx) |
+| `app/dsp/sfm.[ch]` | The engine core: the note ring, voices, scenes, the filter block, modulation, `sfm_render` (audio interrupt) |
+| `app/dsp/sfm_osc.c`, `sfm_filter.c`, `sfm_mod.c`, `sfm_dsp.h` | Oscillators; filters and waveshapers; envelopes and LFOs |
 | `app/dsp/fmath.h` | Freestanding float maths, from FractalScope (MPL-2.0) |
-| `app/fm1.toml`, `app/words.tsv` | fm1-base build settings, screen-reader words |
-| `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs) |
-| `host/engine_test.c` | The engine alone: pitch and aliasing per note, DPW against a naive saw |
+| `app/res/factory.bin` | The factory bank (`host/mkbank.c`), written to the resource region by the installer |
+| `web/loader.html` | Sends an `.fxp` to the FM-1 over Web MIDI |
+| `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
+| `host/engine_test.c`, `fxp_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; the bank builder; `.fxp` to SysEx |
 
 ## Build and test
 
 ```sh
-./build.sh --host && app/build/host/surgefm_host host/tests/1_smoke.txt build/host   # simulator: PNGs + WAVs
-cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm.c -lm -o build/engine_test && build/engine_test
+./build.sh --host && for t in host/tests/*.txt; do app/build/host/surgefm_host $t build/host; done
+cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine_test && build/engine_test [PATCHES.fxp]
+cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/fxp_test && build/fxp_test PATCHES.fxp
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)
 ```
 
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
+- The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/mkbank`,
+  then `build/mkbank app/res/factory.bin 208800 SURGE/resources/data/patches_factory/*/*.fxp` (51 sectors less the
+  header). Changing the stored form means rebuilding it.
 - Every device check must say `ok`. The owner installs `app/build/surgefm.fwsc` with M-Flasher. You can't test on
   hardware: give the owner a short list of what to try, and **never say something works on the FM-1 until they
   confirm it.**
@@ -49,7 +62,8 @@ cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm.c -lm -o build/engine_
    single floats in `sfm_p`, and notes go through the ring.
 4. **Budgets:** RAM 96 KB, pool 336 KB, RAM code 32 KB, one block is 5.8 ms. Measure the CPU on the device (add
    FractalScope's meter) before adding voices or oscillators.
-5. **Store objects are numbered in flash:** never renumber them (`app.h`).
+5. **Store objects are numbered in flash:** never renumber them (`app.h`). The packed patch's record keys
+   (`sfm_pkey`) are stored too: append parameters, never reorder them.
 6. Keep the device build free of warnings in our code. Every file starts with `/* SPDX-License-Identifier: GPL-3.0-or-later */`.
 
 ## Porting from Surge

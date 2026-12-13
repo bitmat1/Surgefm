@@ -1,260 +1,976 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SurgeFM's sound engine (sfm.h). The oscillator is Surge XT's "Modern" oscillator
- * (src/common/dsp/oscillators/ModernOscillator.cpp: differentiated polynomial waveforms, DPW), ported from C++ doubles
- * to C floats, one unison voice. The filter is the Cytomic (Andy Simper) state-variable filter that Surge's sst-filters
- * and sst-basic-blocks use. The envelopes follow Surge's ADSR times (log2 seconds, -8 .. 5).
- * Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes Johanson, Vember Audio), GPL-3.0-or-later. */
+/* SurgeFM's engine core (sfm.h): Surge XT's voice (src/common/dsp/SurgeVoice.cpp: pitch, the oscillator mixer, ring
+ * modulation, noise, routes, levels, pan), its filter block (QuadFilterChain.cpp: the eight configurations, one voice
+ * at a time instead of four in SIMD), its modulation routing (SurgeSynthesizer / SurgeVoice: scene-level sources into
+ * the scene's values, voice-level sources into each voice's copy), its play modes and portamento, and its scene low
+ * cut, at Surge's 32-sample block. Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes Johanson, Vember
+ * Audio), GPL-3.0-or-later. */
 #include "sfm.h"
-#include "fmath.h"
+#include "sfm_dsp.h"
 
-volatile sfm_params_t sfm_p;
+sfm_patch_t sfm_patch;
 
-/* ================================================================ the note ring (main loop -> render) */
-#define RING 64u
+/* ================================================================ the main loop's side */
+#define RING 128u
 static volatile uint32_t ring[RING];
 static volatile uint32_t ring_w, ring_r;
-enum { EV_ON = 1, EV_OFF, EV_ALL };
+enum { EV_ON = 1, EV_OFF, EV_ALL, EV_PB, EV_CC, EV_AT, EV_SHED };
 
-static void push(uint32_t ev)
+static const sfm_patch_t *volatile load_req;
+static volatile int touched;
+
+static void push(uint32_t e)
 {
     uint32_t w = ring_w;
     if (w - ring_r >= RING)
-        return;                         /* full: dropped (64 notes inside 5.8 ms will not happen) */
-    ring[w & (RING - 1u)] = ev;
+        return;
+    ring[w & (RING - 1u)] = e;
     ring_w = w + 1u;
 }
-void sfm_note_on(int note, int vel) { push(EV_ON | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127) << 16); }
-void sfm_note_off(int note) { push(EV_OFF | (uint32_t)(note & 127) << 8); }
+static uint32_t mkev(int type, int ch, int a, int b)
+{
+    return (uint32_t)type | (uint32_t)(ch & 15) << 8 | (uint32_t)(a & 0xFF) << 16 | (uint32_t)(b & 0xFF) << 24;
+}
+void sfm_note_on(int ch, int note, int vel) { push(mkev(vel > 0 ? EV_ON : EV_OFF, ch, note & 127, vel & 127)); }
+void sfm_note_off(int ch, int note, int vel) { push(mkev(EV_OFF, ch, note & 127, vel & 127)); }
 void sfm_all_off(void) { push(EV_ALL); }
-
-/* ================================================================ the Modern oscillator (DPW) */
-/* phase p in [0, 1) maps to [-1, 1]; the generators are the waveforms' second antiderivatives, and the output is
- * their numerical second difference over (p, p - dp, p - 2 dp), scaled by 1 / (4 dp^2). Away from a corner the
- * analytic value at the lagged centre p - dp is exactly that, so only samples near a corner pay for the difference. */
-#define ONE_SIXTH 0.16666667f
-
-static inline __attribute__((always_inline)) float saw_gen(float p01)
+void sfm_shed(void) { push(EV_SHED); }
+void sfm_pitchbend(int ch, int v14) { push(mkev(EV_PB, ch, v14 & 127, (v14 >> 7) & 127)); }
+void sfm_cc(int ch, int cc, int v) { push(mkev(EV_CC, ch, cc & 127, v & 127)); }
+void sfm_aftertouch(int ch, int v) { push(mkev(EV_AT, ch, v & 127, 0)); }
+void sfm_macro(int i, float v)
 {
-    float p = (p01 - 0.5f) * 2.0f;
-    return (p * p * p - p) * ONE_SIXTH;
+    if (i >= 0 && i < 8)
+        sfm_patch.macro[i] = f_clamp(v, 0.0f, 1.0f);
 }
+void sfm_load(const sfm_patch_t *p) { load_req = p; }
+int sfm_loaded(void) { return load_req == 0; }
+void sfm_touch(void) { touched = 1; }
 
-static inline __attribute__((always_inline)) float saw_comp(float p, float dp)
-{
-    float p1, p2;
-    if (p >= 3.0f * dp)
-        return (p - dp - 0.5f) * 2.0f;
-    p1 = p - dp;
-    if (p1 < 0.0f)
-        p1 += 1.0f;
-    p2 = p - 2.0f * dp;
-    if (p2 < 0.0f)
-        p2 += 1.0f;
-    return (saw_gen(p) + saw_gen(p2) - 2.0f * saw_gen(p1)) * (0.25f / (dp * dp));
-}
-
-static inline __attribute__((always_inline)) float tri_gen(float p01)
-{
-    float p = (p01 - 0.5f) * 2.0f, tp = p + 0.5f, q;
-    if (tp > 1.0f)
-        tp -= 2.0f;
-    q = tp < 0.0f ? -1.0f : 1.0f;
-    return (2.0f + tp * tp * (3.0f - 2.0f * q * tp)) * ONE_SIXTH;
-}
-
-static inline __attribute__((always_inline)) float tri_comp(float p, float dp)
-{
-    float p1, p2;
-    if (f_abs(p - 0.25f) >= 3.0f * dp && f_abs(p - 0.75f) >= 3.0f * dp) {
-        float pc = p - dp, x, tp, q;
-        if (pc < 0.0f)
-            pc += 1.0f;
-        x = (pc - 0.5f) * 2.0f;
-        tp = x + 0.5f;
-        if (tp > 1.0f)
-            tp -= 2.0f;
-        q = tp < 0.0f ? -1.0f : 1.0f;
-        return 1.0f - 2.0f * q * tp;
-    }
-    p1 = p - dp;
-    if (p1 < 0.0f)
-        p1 += 1.0f;
-    p2 = p - 2.0f * dp;
-    if (p2 < 0.0f)
-        p2 += 1.0f;
-    return (tri_gen(p) + tri_gen(p2) - 2.0f * tri_gen(p1)) * (0.25f / (dp * dp));
-}
-
-/* ================================================================ voices */
-enum { ST_OFF, ST_ATT, ST_DEC, ST_REL };
+/* ================================================================ state */
+typedef struct {
+    uint16_t local;                     /* the target inside the scene (or a global's number) */
+    uint8_t src, idx;
+    float depth;
+} route_t;
 
 typedef struct {
-    int st;                             /* ST_* */
-    float lv;                           /* level 0..1 */
-} env_t;
+    float lc[S_N];                      /* the scene's values with scene-level modulation (Surge's scenedata) */
+    sfm_lfo_t lfo[6];                   /* the scene LFOs */
+    int lfo_on;                         /* attacked once a note came */
+    int voices;                         /* gated voices */
+    int held[16], nheld;                /* mono modes: the keys held, latest last */
+    int last_key;                       /* portamento's start for the next note */
+    int alt;                            /* the alternate sources' flip */
+    float hp[4][2][2];                  /* low cut: up to four biquad stages, L/R, two states */
+    float out[2][BLK];
+    route_t vr[SFM_NMOD], sr[SFM_NMOD]; /* voice-level and scene-level routings into this scene */
+    int nvr, nsr;
+    uint8_t vlfo_used, slfo_used;
+} scene_t;
 
 typedef struct {
-    int note, gate;
+    int on, gate, sustained, sc, key, ch;
     uint32_t age;
-    float vel;                          /* 0..1 */
-    /* the Modern oscillator's state (Surge: phase, sphase, sReset, sTurnFrac, sTurnVal, sprior) */
-    float phase, sphase, turn_frac, turn_val, prior;
-    int reset;
-    /* the SVF's two integrators */
-    float ic1, ic2;
-    env_t aeg, feg;
-    float amp;                          /* the amp at the end of the last sub-block (interpolated across the next) */
+    float vel, relvel, pkey, porta_from, porta_ph, keytrack;
+    float rnd_bi, rnd_uni, alt_bi, alt_uni;
+    float lc[S_N];
+    sfm_env_t env[2];
+    sfm_lfo_t lfo[6];
+    sfm_osc_t osc[3];
+    sfm_filt_t f[4];                    /* filter 1 L, filter 2 L, filter 1 R, filter 2 R (Surge's FU[0], [1], [2], [3]) */
+    float wslpf, fbline[2];
+    float gain, mix1, mix2, drive, fb, outL, outR, out2L, out2R, lev[7];
+    float noise1, noise2;
+    int fresh;                          /* first block: no ramps */
 } voice_t;
 
+static scene_t scn[2];
 static voice_t vo[SFM_VOICES];
 static uint32_t age_now;
+static route_t groute[SFM_NMOD];
+static int ngroute;
+static float g_pb, g_mw, g_at, g_breath, g_expr;
+static int g_sustain;
+static float peak;
 
-static float note_dp(float note)        /* phase per sample for a MIDI note, capped at 0.5 as Surge does */
+/* ================================================================ preparing a patch */
+static int voice_source(int s)
 {
-    float dp = 440.0f * f_exp2((note - 69.0f) * (1.0f / 12.0f)) * (1.0f / SFM_SR);
-    return dp > 0.5f ? 0.5f : dp;
+    return s == MS_VELOCITY || s == MS_KEYTRACK || s == MS_POLYAT || s == MS_AMPEG || s == MS_FILTEREG ||
+           (s >= MS_LFO1 && s < MS_LFO1 + 6) || s == MS_TIMBRE || s == MS_RELVEL || s == MS_RANDOM_BI ||
+           s == MS_RANDOM_UNI || s == MS_ALT_BI || s == MS_ALT_UNI;
 }
 
-static void env_gate(env_t *e) { e->st = ST_ATT; }
-static void env_release(env_t *e)
+static void prepare(void)
 {
-    if (e->st != ST_OFF)
-        e->st = ST_REL;
-}
-
-/* one sub-block of an envelope: attack linear, decay and release exponential (about -30 dB at their time) */
-static float env_step(env_t *e, const volatile sfm_adsr_t *a)
-{
-    float secs, k;
-    switch (e->st) {
-    case ST_ATT:
-        secs = f_exp2(a->a);
-        e->lv += (float)SFM_SUB / (SFM_SR * secs);
-        if (e->lv >= 1.0f) {
-            e->lv = 1.0f;
-            e->st = ST_DEC;
-        }
-        break;
-    case ST_DEC:
-        secs = f_exp2(a->d);
-        k = 1.0f - f_exp2(-5.0f * (float)SFM_SUB / (SFM_SR * secs));
-        e->lv += (a->s - e->lv) * k;
-        break;
-    case ST_REL:
-        secs = f_exp2(a->r);
-        k = 1.0f - f_exp2(-5.0f * (float)SFM_SUB / (SFM_SR * secs));
-        e->lv -= e->lv * k;
-        if (e->lv < 0.0001f) {
-            e->lv = 0.0f;
-            e->st = ST_OFF;
-        }
-        break;
-    default:
-        break;
+    const sfm_patch_t *p = &sfm_patch;
+    int i, sc;
+    for (sc = 0; sc < 2; sc++) {
+        scn[sc].nvr = scn[sc].nsr = 0;
+        scn[sc].vlfo_used = scn[sc].slfo_used = 0;
     }
-    return e->lv;
+    ngroute = 0;
+    for (i = 0; i < p->nmod && i < SFM_NMOD; i++) {
+        const sfm_mod_t *m = &p->mod[i];
+        route_t r;
+        if (m->muted || m->dst >= SFM_NP)
+            continue;
+        r.src = m->src;
+        r.idx = m->src_index;
+        r.depth = m->depth;
+        if (m->dst < G_N) {             /* a global: only the volume is played (FX are S4) */
+            if (m->dst != G_VOLUME || voice_source(m->src))
+                continue;
+            r.local = m->dst;
+            r.idx = (uint8_t)((m->src_scene & 1) << 4 | (r.idx & 15));
+            groute[ngroute++] = r;
+            if (m->src >= MS_SLFO1 && m->src < MS_SLFO1 + 6)
+                scn[m->src_scene & 1].slfo_used |= (uint8_t)(1u << (m->src - MS_SLFO1));
+            continue;
+        }
+        sc = m->dst >= SC_B;
+        r.local = (uint16_t)(m->dst - SFM_SC(sc));
+        if (voice_source(m->src)) {
+            scn[sc].vr[scn[sc].nvr++] = r;
+            if (m->src >= MS_LFO1 && m->src < MS_LFO1 + 6)
+                scn[sc].vlfo_used |= (uint8_t)(1u << (m->src - MS_LFO1));
+        } else {
+            scn[sc].sr[scn[sc].nsr++] = r;
+            if (m->src >= MS_SLFO1 && m->src < MS_SLFO1 + 6)
+                scn[sc].slfo_used |= (uint8_t)(1u << (m->src - MS_SLFO1));
+        }
+    }
 }
 
-static void voice_free(voice_t *v)
+static void voice_kill(voice_t *v)
 {
-    v->aeg.st = v->feg.st = ST_OFF;
-    v->aeg.lv = v->feg.lv = 0.0f;
-    v->gate = 0;
-    v->amp = 0.0f;
+    if (v->on && v->gate && scn[v->sc].voices > 0)
+        scn[v->sc].voices--;
+    v->on = v->gate = v->sustained = 0;
 }
 
-void sfm_init(void)
+static void all_off(void)
 {
     uint32_t i;
     for (i = 0; i < SFM_VOICES; i++)
-        voice_free(&vo[i]);
-    ring_w = ring_r = 0;
-    sfm_p.saw = 1.0f;
-    sfm_p.pulse = 0.0f;
-    sfm_p.tri = 0.0f;
-    sfm_p.width = 0.5f;
-    sfm_p.sync = 0.0f;
-    sfm_p.ftype = SFM_FT_LP;
-    sfm_p.cutoff = 30.0f;
-    sfm_p.reso = 0.3f;
-    sfm_p.fenv = 24.0f;
-    sfm_p.ktrack = 0.5f;
-    sfm_p.aeg.a = -8.0f;
-    sfm_p.aeg.d = -2.0f;
-    sfm_p.aeg.s = 0.7f;
-    sfm_p.aeg.r = -2.0f;
-    sfm_p.feg.a = -8.0f;
-    sfm_p.feg.d = -1.5f;
-    sfm_p.feg.s = 0.2f;
-    sfm_p.feg.r = -1.5f;
-    sfm_p.drive = 1.0f;
-    sfm_p.vel_amp = 0.5f;
-    sfm_p.volume = 0.8f;
+        voice_kill(&vo[i]);
+    scn[0].voices = scn[1].voices = 0;
+    scn[0].nheld = scn[1].nheld = 0;
+    scn[0].lfo_on = scn[1].lfo_on = 0;
 }
 
-static void note_on(int note, int vel)
+void sfm_init(float *comb_pool)
+{
+    uint32_t i;
+    ws_init();
+    sfm_patch_init(&sfm_patch);
+    for (i = 0; i < SFM_VOICES; i++) {
+        uint32_t k;
+        for (k = 0; k < 4u; k++) {
+            vo[i].f[k].db = comb_pool ? comb_pool + (i * 4u + k) * (COMB_N + 16u) : 0;
+            filt_reset(&vo[i].f[k]);
+        }
+        vo[i].on = 0;
+    }
+    ring_w = ring_r = 0;
+    load_req = 0;
+    g_pb = g_mw = g_at = g_breath = 0.0f;
+    g_expr = 1.0f;
+    g_sustain = 0;
+    scn[0].last_key = scn[1].last_key = -1;
+    all_off();
+    prepare();
+}
+
+/* ================================================================ notes */
+static const float *sv(int sc) { return sfm_patch.v + SFM_SC(sc); }
+
+static void voice_start(voice_t *v, int sc, int key, int ch, int vel, float from_key)
+{
+    const uint8_t *fl = sfm_patch.fl + SFM_SC(sc);
+    const uint16_t *dt = sfm_patch.dt + SFM_SC(sc);
+    scene_t *s = &scn[sc];
+    int i;
+    if (!v->on || !v->gate)
+        s->voices++;
+    v->on = 1;
+    v->gate = 1;
+    v->sustained = 0;
+    v->sc = sc;
+    v->key = key;
+    v->ch = ch;
+    v->age = age_now++;
+    v->vel = (float)vel * (1.0f / 127.0f);
+    v->relvel = 0.0f;
+    v->pkey = from_key;
+    v->porta_from = from_key;
+    v->porta_ph = from_key == (float)key ? 1.0f : 0.0f;
+    v->rnd_uni = rand01();
+    v->rnd_bi = rand11();
+    s->alt = !s->alt;
+    v->alt_bi = s->alt ? 1.0f : -1.0f;
+    v->alt_uni = s->alt ? 1.0f : 0.0f;
+    for (i = 0; i < S_N; i++)
+        v->lc[i] = s->lc[i];
+    v->keytrack = ((float)key - sv(sc)[S_KTRKROOT]) * (1.0f / 12.0f);
+    env_attack(&v->env[0], v->lc + S_ENV);
+    env_attack(&v->env[1], v->lc + S_ENV + E_N);
+    for (i = 0; i < 6; i++)
+        lfo_attack(&v->lfo[i], v->lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
+                   &sfm_patch.seq[sc][i]);
+    for (i = 0; i < 3; i++) {
+        sfm_oscp_t q;
+        q.p = v->lc + S_OSC + i * O_N;
+        q.fl = fl + S_OSC + i * O_N;
+        q.dt = dt + S_OSC + i * O_N;
+        osc_start(&v->osc[i], q, (float)key);
+    }
+    for (i = 0; i < 4; i++)
+        filt_reset(&v->f[i]);
+    v->wslpf = v->fbline[0] = v->fbline[1] = 0.0f;
+    v->noise1 = v->noise2 = 0.0f;
+    v->fresh = 1;
+    /* the scene LFOs restart with the scene's first held note; free-running ones only start once */
+    if (!s->lfo_on || s->voices == 1) {
+        for (i = 0; i < 6; i++) {
+            const float *l = s->lc + S_LFO + (6 + i) * L_N;
+            if (s->lfo_on && (int)l[L_TRIG] == LM_FREERUN)
+                continue;
+            lfo_attack(&s->lfo[i], l, fl + S_LFO + (6 + i) * L_N, dt + S_LFO + (6 + i) * L_N,
+                       &sfm_patch.seq[sc][6 + i]);
+        }
+        s->lfo_on = 1;
+    }
+}
+
+static void voice_release(voice_t *v)
+{
+    int i;
+    const uint8_t *fl = sfm_patch.fl + SFM_SC(v->sc);
+    if (!v->gate)
+        return;
+    v->gate = 0;
+    v->sustained = 0;
+    if (scn[v->sc].voices > 0)
+        scn[v->sc].voices--;
+    env_release(&v->env[0]);
+    env_release(&v->env[1]);
+    for (i = 0; i < 6; i++)
+        lfo_release(&v->lfo[i], v->lc + S_LFO + i * L_N, fl + S_LFO + i * L_N);
+    if (scn[v->sc].voices == 0)
+        for (i = 0; i < 6; i++)
+            lfo_release(&scn[v->sc].lfo[i], scn[v->sc].lc + S_LFO + (6 + i) * L_N, fl + S_LFO + (6 + i) * L_N);
+}
+
+static int poly_limit(void)
+{
+    int n = (int)sfm_patch.v[G_POLYLIMIT];
+    return n < 1 ? 1 : n > (int)SFM_VOICES ? (int)SFM_VOICES : n;
+}
+
+static voice_t *voice_find(void)
 {
     uint32_t i, best = 0, best_age = 0;
-    voice_t *v = 0;
-    for (i = 0; i < SFM_VOICES && !v; i++)          /* the same note again: that voice */
-        if (vo[i].aeg.st != ST_OFF && vo[i].note == note)
-            v = &vo[i];
-    for (i = 0; i < SFM_VOICES && !v; i++)          /* a free voice */
-        if (vo[i].aeg.st == ST_OFF) {
-            v = &vo[i];
-            v->phase = v->sphase = 0.0f;            /* Surge's retrigger on: start at phase 0 */
-            v->turn_frac = v->turn_val = v->prior = 0.0f;
-            v->reset = 0;
-            v->ic1 = v->ic2 = 0.0f;
-        }
-    if (!v) {                                       /* else the oldest, released ones first */
-        for (i = 0; i < SFM_VOICES; i++) {
-            uint32_t a = age_now - vo[i].age + (vo[i].gate ? 0u : 0x40000000u);
-            if (a >= best_age) {
-                best_age = a;
-                best = i;
-            }
-        }
-        v = &vo[best];
+    int on = 0;
+    for (i = 0; i < SFM_VOICES; i++)
+        on += vo[i].on;
+    if (on < poly_limit())
+        for (i = 0; i < SFM_VOICES; i++)
+            if (!vo[i].on)
+                return &vo[i];
+    for (i = 0; i < SFM_VOICES; i++) {  /* steal: the oldest released one, else the oldest */
+        uint32_t a;
+        if (!vo[i].on)
+            continue;
+        a = ((age_now - vo[i].age) & 0x3FFFFFFFu) + (vo[i].gate ? 0u : 0x40000000u);
+        if (a >= best_age)
+            best_age = a, best = i;
     }
-    v->note = note;
-    v->gate = 1;
-    v->vel = (float)vel * (1.0f / 127.0f);
-    v->age = age_now++;
-    env_gate(&v->aeg);
-    env_gate(&v->feg);
+    voice_kill(&vo[best]);
+    return &vo[best];
 }
 
-static void note_off(int note)
+static int no_porta(int sc) { return sv(sc)[S_PORTA] <= -7.99f; }
+
+static float porta_start(int sc, int key)
+{
+    if (no_porta(sc) || scn[sc].last_key < 0)
+        return (float)key;
+    return (float)scn[sc].last_key;
+}
+
+static void glide_to(voice_t *v, int key)
+{
+    v->porta_from = v->pkey;
+    v->porta_ph = no_porta(v->sc) ? 1.0f : 0.0f;
+    v->key = key;
+    if (v->porta_ph >= 1.0f)
+        v->pkey = (float)key;
+}
+
+static void scene_note_on(int sc, int key, int ch, int vel)
+{
+    scene_t *s = &scn[sc];
+    int mode = (int)sv(sc)[S_POLYMODE];
+    uint32_t i;
+    if (mode == PM_POLY || mode == PM_LATCH) {
+        voice_start(voice_find(), sc, key, ch, vel, porta_start(sc, key));
+    } else {
+        voice_t *v = 0;
+        int legato = s->nheld > 0, st = mode == PM_MONO_ST || mode == PM_MONO_ST_FP;
+        int fp = mode == PM_MONO_FP || mode == PM_MONO_ST_FP;
+        if (s->nheld < 16)
+            s->held[s->nheld++] = key;
+        for (i = 0; i < SFM_VOICES; i++)
+            if (vo[i].on && vo[i].sc == sc)
+                v = &vo[i];
+        if (v && legato && st && v->gate) { /* single trigger: the voice glides on, no new attack */
+            glide_to(v, key);
+            v->vel = (float)vel * (1.0f / 127.0f);
+        } else {
+            /* fingered portamento: glide only between held (legato) notes */
+            float from = (fp && !legato) ? (float)key : (v ? v->pkey : porta_start(sc, key));
+            if (no_porta(sc))
+                from = (float)key;
+            if (!v)
+                v = voice_find();
+            voice_start(v, sc, key, ch, vel, from);
+        }
+    }
+    s->last_key = key;
+}
+
+static void scene_note_off(int sc, int key, int ch, int vel)
+{
+    scene_t *s = &scn[sc];
+    int mode = (int)sv(sc)[S_POLYMODE], i, k;
+    if (mode == PM_POLY || mode == PM_LATCH) {
+        for (i = 0; i < (int)SFM_VOICES; i++)
+            if (vo[i].on && vo[i].gate && vo[i].sc == sc && vo[i].key == key && vo[i].ch == ch) {
+                vo[i].relvel = (float)vel * (1.0f / 127.0f);
+                if (g_sustain)
+                    vo[i].sustained = 1;
+                else
+                    voice_release(&vo[i]);
+            }
+        return;
+    }
+    for (i = k = 0; i < s->nheld; i++)
+        if (s->held[i] != key)
+            s->held[k++] = s->held[i];
+    s->nheld = k;
+    for (i = 0; i < (int)SFM_VOICES; i++) {
+        voice_t *v = &vo[i];
+        if (!v->on || v->sc != sc || !v->gate)
+            continue;
+        if (s->nheld > 0) {             /* back to the latest key still held */
+            int nk = s->held[s->nheld - 1];
+            if (v->key != nk) {
+                if (mode == PM_MONO_ST || mode == PM_MONO_ST_FP)
+                    glide_to(v, nk);
+                else
+                    voice_start(v, sc, nk, v->ch, (int)(v->vel * 127.0f), no_porta(sc) ? (float)nk : v->pkey);
+                s->last_key = nk;
+            }
+        } else if (v->key == key) {
+            v->relvel = (float)vel * (1.0f / 127.0f);
+            if (g_sustain)
+                v->sustained = 1;
+            else
+                voice_release(v);
+        }
+    }
+}
+
+/* the scenes a note plays (Surge's scene modes): bit 0 scene A, bit 1 scene B */
+static int note_scenes(int key, int ch)
+{
+    switch ((int)sfm_patch.v[G_SCENEMODE]) {
+    case SM_SPLIT:
+        return key < (int)sfm_patch.v[G_SPLITKEY] ? 1 : 2;
+    case SM_DUAL:
+        return 3;
+    case SM_CHSPLIT:
+        return ch < ((int)sfm_patch.v[G_SPLITKEY] >> 3) ? 1 : 2;
+    default:
+        return (int)sfm_patch.v[G_SCENE_ACTIVE] == 1 ? 2 : 1;
+    }
+}
+
+static void sustain_off(void)
 {
     uint32_t i;
     for (i = 0; i < SFM_VOICES; i++)
-        if (vo[i].gate && vo[i].note == note) {
-            vo[i].gate = 0;
-            env_release(&vo[i].aeg);
-            env_release(&vo[i].feg);
-        }
+        if (vo[i].on && vo[i].sustained)
+            voice_release(&vo[i]);
 }
 
 static void events(void)
 {
     while (ring_r != ring_w) {
-        uint32_t ev = ring[ring_r & (RING - 1u)];
+        uint32_t e = ring[ring_r & (RING - 1u)];
+        int ch = (int)(e >> 8 & 15u), a = (int)(e >> 16 & 0xFFu), b = (int)(e >> 24 & 0xFFu), m, sc;
         ring_r = ring_r + 1u;
-        switch (ev & 0xFFu) {
+        switch (e & 0xFFu) {
         case EV_ON:
-            note_on((int)(ev >> 8 & 127u), (int)(ev >> 16 & 127u));
+            m = note_scenes(a, ch);
+            for (sc = 0; sc < 2; sc++)
+                if (m >> sc & 1)
+                    scene_note_on(sc, a, ch, b);
             break;
         case EV_OFF:
-            note_off((int)(ev >> 8 & 127u));
+            for (sc = 0; sc < 2; sc++)
+                scene_note_off(sc, a, ch, b);
             break;
-        case EV_ALL: {
-            uint32_t i;
-            for (i = 0; i < SFM_VOICES; i++)
-                voice_free(&vo[i]);
+        case EV_ALL:
+            all_off();
+            break;
+        case EV_SHED: {                 /* the render ran late: the oldest voice (a released one first) goes */
+            uint32_t i, best = SFM_VOICES, best_age = 0;
+            for (i = 0; i < SFM_VOICES; i++) {
+                uint32_t age;
+                if (!vo[i].on)
+                    continue;
+                age = ((age_now - vo[i].age) & 0x3FFFFFFFu) + (vo[i].gate ? 0u : 0x40000000u);
+                if (best == SFM_VOICES || age >= best_age)
+                    best_age = age, best = i;
+            }
+            if (best < SFM_VOICES)
+                voice_kill(&vo[best]);
             break;
         }
+        case EV_PB:
+            g_pb = (float)((b << 7 | a) - 8192) * (1.0f / 8192.0f);
+            break;
+        case EV_AT:
+            g_at = (float)a * (1.0f / 127.0f);
+            break;
+        case EV_CC:
+            if (a == 1)
+                g_mw = (float)b * (1.0f / 127.0f);
+            else if (a == 2)
+                g_breath = (float)b * (1.0f / 127.0f);
+            else if (a == 11)
+                g_expr = (float)b * (1.0f / 127.0f);
+            else if (a == 64) {
+                g_sustain = b >= 64;
+                if (!g_sustain)
+                    sustain_off();
+            } else if (a == 120 || a == 123) {
+                all_off();
+            }
+            break;
+        default:
+            break;
         }
+    }
+}
+
+/* ================================================================ modulation sources */
+static float scene_src(int sc, int src, int idx)
+{
+    const sfm_patch_t *p = &sfm_patch;
+    if (src >= MS_SLFO1 && src < MS_SLFO1 + 6)
+        return scn[sc].lfo[src - MS_SLFO1].out[idx < 3 ? idx : 0];
+    if (src >= MS_CTRL1 && src < MS_CTRL1 + 8) {
+        int i = src - MS_CTRL1;
+        return (p->macro_bip >> i & 1) ? 2.0f * p->macro[i] - 1.0f : p->macro[i];
+    }
+    switch (src) {
+    case MS_PITCHBEND: return g_pb;
+    case MS_MODWHEEL: return g_mw;
+    case MS_AFTERTOUCH: return g_at;
+    case MS_BREATH: return g_breath;
+    case MS_EXPRESSION: return g_expr;
+    case MS_SUSTAIN: return g_sustain ? 1.0f : 0.0f;
+    case MS_LOWEST: case MS_HIGHEST: case MS_LATEST: {
+        int k = scn[sc].last_key < 0 ? 60 : scn[sc].last_key;
+        return ((float)k - 60.0f) * (1.0f / 12.0f);
+    }
+    default:
+        return 0.0f;
+    }
+}
+
+static float voice_src(const voice_t *v, int src, int idx)
+{
+    if (src >= MS_LFO1 && src < MS_LFO1 + 6)
+        return v->lfo[src - MS_LFO1].out[idx < 3 ? idx : 0];
+    switch (src) {
+    case MS_VELOCITY: return v->vel;
+    case MS_KEYTRACK: return v->keytrack;
+    case MS_POLYAT: return g_at;
+    case MS_AMPEG: return v->env[0].output;
+    case MS_FILTEREG: return v->env[1].output;
+    case MS_RELVEL: return v->relvel;
+    case MS_RANDOM_BI: return v->rnd_bi;
+    case MS_RANDOM_UNI: return v->rnd_uni;
+    case MS_ALT_BI: return v->alt_bi;
+    case MS_ALT_UNI: return v->alt_uni;
+    default: return 0.0f;
+    }
+}
+
+/* ================================================================ a voice's block */
+static float bufs[3][2][BLK];           /* the oscillators' outputs (L, R) */
+static float dl[2][BLK], dr[2][BLK];    /* the filter block's inputs DL and DR, per channel (wide: L, R) */
+static float fmsum[BLK];
+
+static inline void ramp_init(float *cur, float to, int fresh, float *d)
+{
+    if (fresh)
+        *cur = to;
+    *d = (to - *cur) * BLK_INV;
+}
+
+static inline float ws_lp(voice_t *v, int t, float x, float drive)
+{
+    v->wslpf = 0.5f * (v->wslpf + x);
+    return ws_tick(t, v->wslpf, drive);
+}
+
+static void voice_block(voice_t *v)
+{
+    const int sc = v->sc;
+    scene_t *s = &scn[sc];
+    const float *base = sv(sc);
+    const uint8_t *fl = sfm_patch.fl + SFM_SC(sc);
+    const uint16_t *dt = sfm_patch.dt + SFM_SC(sc);
+    float *lc = v->lc;
+    float pb, scenepb, pitch, ktroot, fmdepth, amp, pan1, pan2, cutA, cutB, resA, resB;
+    float tgain, tdrive, tfb, tm1, tm2, toL, toR, to2L = 0.0f, to2R = 0.0f;
+    float dgain, ddrive, dfb, dm1, dm2, doL, doR, do2L, do2R;
+    int i, k, fmmode, fbc, wide, serial, stereo_out, anysolo = 0, A, B, WS, wst, ch, nch;
+    int audible[6];
+
+    /* the scene's values, then this voice's own modulation */
+    for (i = 0; i < S_N; i++)
+        lc[i] = s->lc[i];
+    for (i = 0; i < s->nvr; i++)
+        lc[s->vr[i].local] += s->vr[i].depth * voice_src(v, s->vr[i].src, s->vr[i].idx);
+
+    /* pitch (SurgeVoice::calc_ctrldata) */
+    pb = g_pb * (g_pb > 0.0f ? base[S_PBRANGE_UP] : base[S_PBRANGE_DN]);
+    scenepb = pb + ext(lc[S_PITCH], fl[S_PITCH] & PF_EXT, 12.0f) + 12.0f * (float)(int)lc[S_OCTAVE];
+    if (v->porta_ph < 1.0f) {
+        v->porta_ph += env_rate(lc[S_PORTA]);
+        if (v->porta_ph >= 1.0f)
+            v->porta_ph = 1.0f;
+        v->pkey = v->porta_from + ((float)v->key - v->porta_from) * v->porta_ph;
+    } else {
+        v->pkey = (float)v->key;
+    }
+    pitch = v->pkey + scenepb;
+    ktroot = base[S_KTRKROOT];
+    v->keytrack = (pitch - ktroot) * (1.0f / 12.0f);
+
+    /* envelopes and voice LFOs */
+    env_run(&v->env[0], lc + S_ENV, fl + S_ENV, dt + S_ENV);
+    env_run(&v->env[1], lc + S_ENV + E_N, fl + S_ENV + E_N, dt + S_ENV + E_N);
+    for (i = 0; i < 6; i++)
+        if (s->vlfo_used >> i & 1)
+            lfo_run(&v->lfo[i], lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
+                    &sfm_patch.seq[sc][i]);
+
+    fbc = (int)base[S_FB_CONFIG];
+    wide = fbc == FB_WIDE;
+    serial = fbc <= FB_SERIAL3;
+    stereo_out = fbc == FB_WIDE || fbc == FB_STEREO;
+    nch = wide ? 2 : 1;
+
+    /* the mixer's sources: mute and solo (a solo mutes every source not soloed) */
+    for (i = 0; i < 6; i++)
+        anysolo |= base[S_MIX + i * MX_N + MX_SOLO] > 0.5f;
+    for (i = 0; i < 6; i++) {
+        const float *m = base + S_MIX + i * MX_N;
+        audible[i] = anysolo ? m[MX_SOLO] > 0.5f : m[MX_MUTE] < 0.5f;
+    }
+
+    /* the oscillators: 3, then 2, then 1, so FM runs 3 > 2 > 1 */
+    fmmode = (int)base[S_FM_SWITCH];
+    fmdepth = db_to_linear(lc[S_FM_DEPTH]);
+    for (i = 2; i >= 0; i--) {
+        const float *o = lc + S_OSC + i * O_N;
+        int need = audible[i] || (i < 2 && audible[MX_RING12]) || (i > 0 && audible[MX_RING23]) ||
+                   (fmmode == FM_21 && i == 1) || (fmmode != FM_OFF && fmmode != FM_21 && i >= 1);
+        const float *fm = 0;
+        float op;
+        sfm_oscp_t q;
+        for (k = 0; k < BLK; k++)       /* the oscillators add into their buffers */
+            bufs[i][0][k] = bufs[i][1][k] = 0.0f;
+        if (!need)
+            continue;
+        q.p = o;
+        q.fl = fl + S_OSC + i * O_N;
+        q.dt = dt + S_OSC + i * O_N;
+        if (v->osc[i].type != osc_played_type((int)base[S_OSC + i * O_N + O_TYPE]))
+            osc_start(&v->osc[i], q, pitch);
+        op = (o[O_KEYTRACK] > 0.5f ? pitch : ktroot + scenepb) + 12.0f * (float)(int)o[O_OCTAVE] +
+             ext(o[O_PITCH], q.fl[O_PITCH] & PF_EXT, 12.0f);
+        if (i == 1 && fmmode == FM_321)
+            fm = bufs[2][0];
+        if (i == 0 && (fmmode == FM_21 || fmmode == FM_321))
+            fm = bufs[1][0];
+        if (i == 0 && fmmode == FM_2AND3) {
+            for (k = 0; k < BLK; k++)
+                fmsum[k] = bufs[1][0][k] + bufs[2][0][k];
+            fm = fmsum;
+        }
+        osc_run(&v->osc[i], q, op, lc[S_DRIFT], wide, fm, fmdepth, bufs[i][0], bufs[i][1]);
+    }
+
+    /* the mixer: levels (ramped across the block), routes, ring modulation, noise, then the pre-filter gain */
+    for (ch = 0; ch < 2; ch++)
+        for (k = 0; k < BLK; k++)
+            dl[ch][k] = dr[ch][k] = 0.0f;
+    for (i = 0; i < 6; i++) {
+        float lv = audible[i] ? amp_to_linear(lc[S_MIX + i * MX_N + MX_LEVEL]) : 0.0f, d;
+        int route = (int)base[S_MIX + i * MX_N + MX_ROUTE];
+        if ((serial && route == 1) || wide)
+            route = 0;                  /* serial: both feed filter 1; wide: L and R both run the whole chain */
+        ramp_init(&v->lev[i], lv, v->fresh, &d);
+        if (lv == 0.0f && v->lev[i] == 0.0f)
+            continue;
+        for (ch = 0; ch < nch; ch++) {
+            float g = v->lev[i];
+            for (k = 0; k < BLK; k++) {
+                float x;
+                g += d;
+                if (i < 3)
+                    x = bufs[i][ch][k];
+                else if (i == MX_RING12)
+                    x = bufs[0][ch][k] * bufs[1][ch][k];
+                else if (i == MX_RING23)
+                    x = bufs[1][ch][k] * bufs[2][ch][k];
+                else
+                    x = correlated_noise(&v->noise1, &v->noise2, lc[S_NOISECOL]);
+                x *= g;
+                if (route < 2)
+                    dl[ch][k] += x;
+                if (route > 0)
+                    dr[ch][k] += x;
+            }
+        }
+        v->lev[i] = lv;
+    }
+    {
+        float g = db_to_linear(lc[S_LEVEL_PFG]), d;
+        ramp_init(&v->lev[6], g, v->fresh, &d);
+        if (v->lev[6] != 1.0f || d != 0.0f)
+            for (ch = 0; ch < nch; ch++) {
+                float gg = v->lev[6];
+                for (k = 0; k < BLK; k++) {
+                    gg += d;
+                    dl[ch][k] *= gg;
+                    dr[ch][k] *= gg;
+                }
+            }
+        v->lev[6] = g;
+    }
+
+    /* the filters' coefficients (SurgeVoice::SetQFB) */
+    {
+        const float *f1 = lc + S_FILT, *f2 = lc + S_FILT + F_N;
+        int t1 = (int)base[S_FILT + F_TYPE], s1 = (int)base[S_FILT + F_SUBTYPE];
+        int t2 = (int)base[S_FILT + F_N + F_TYPE], s2 = (int)base[S_FILT + F_N + F_SUBTYPE];
+        float feg = v->env[1].output;
+        cutA = f1[F_CUTOFF] + f1[F_KEYTRACK] * (pitch - ktroot) + f1[F_ENVMOD] * feg;
+        cutB = f2[F_CUTOFF] + f2[F_KEYTRACK] * (pitch - ktroot) + f2[F_ENVMOD] * feg;
+        if (base[S_F2_OFFSET] > 0.5f)
+            cutB += cutA;
+        resA = f1[F_RESO];
+        resB = base[S_F2_LINKRESO] > 0.5f ? resA : f2[F_RESO];
+        A = filt_played_type(t1) != FT_NONE;
+        B = filt_played_type(t2) != FT_NONE;
+        for (ch = 0; ch < nch; ch++) {
+            if (A)
+                filt_set(&v->f[ch * 2], t1, s1, cutA, resA);
+            if (B)
+                filt_set(&v->f[ch * 2 + 1], t2, s2, cutB, resB);
+        }
+        A = A && v->f[0].unit != FU_NONE;
+        B = B && v->f[1].unit != FU_NONE;
+    }
+    wst = (int)base[S_WS_TYPE];
+    WS = wst != WS_NONE;
+
+    /* gains, mixes and pans, ramped across the block */
+    tdrive = db_to_linear(ext(lc[S_WS_DRIVE], fl[S_WS_DRIVE] & PF_EXT, 2.0f));
+    tgain = db_to_linear(lc[S_VCA_LEVEL] + lc[S_VCA_VELSENSE] * (1.0f - v->vel)) * v->env[0].output;
+    tfb = ext(lc[S_FEEDBACK], fl[S_FEEDBACK] & PF_EXT, 4.0f);
+    if (serial || fbc == FB_RING || fbc == FB_WIDE) {
+        tm1 = f_min(1.0f, 1.0f - lc[S_F_BALANCE]);
+        tm2 = f_min(1.0f, 1.0f + lc[S_F_BALANCE]);
+    } else {
+        tm1 = 0.5f - 0.5f * lc[S_F_BALANCE];
+        tm2 = 0.5f + 0.5f * lc[S_F_BALANCE];
+    }
+    amp = 0.5f * amp_to_linear(lc[S_VOLUME]);
+    if (fbc == FB_WIDE)
+        amp *= 0.6666666f;
+    else if (fbc == FB_STEREO)
+        amp *= 1.3333333f;
+    pan1 = f_clamp(lc[S_PAN], -1.0f, 1.0f);
+    if (stereo_out) {
+        pan2 = pan1 + lc[S_PAN2];
+        pan1 -= lc[S_PAN2];
+        to2L = amp * megapan_l(pan2);
+        to2R = amp * megapan_r(pan2);
+    }
+    toL = amp * megapan_l(pan1);
+    toR = amp * megapan_r(pan1);
+    ramp_init(&v->gain, tgain, v->fresh, &dgain);
+    ramp_init(&v->drive, tdrive, v->fresh, &ddrive);
+    ramp_init(&v->fb, tfb, v->fresh, &dfb);
+    ramp_init(&v->mix1, tm1, v->fresh, &dm1);
+    ramp_init(&v->mix2, tm2, v->fresh, &dm2);
+    ramp_init(&v->outL, toL, v->fresh, &doL);
+    ramp_init(&v->outR, toR, v->fresh, &doR);
+    ramp_init(&v->out2L, to2L, v->fresh, &do2L);
+    ramp_init(&v->out2R, to2R, v->fresh, &do2R);
+    v->fresh = 0;
+
+    /* the filter block (QuadFilterChain.cpp ProcessFBQuad), one sample at a time */
+    {
+        float g = v->gain, drv = v->drive, fbv = v->fb, m1 = v->mix1, m2 = v->mix2;
+        float oL = v->outL, oR = v->outR, o2L = v->out2L, o2R = v->out2R;
+        float *OL = s->out[0], *OR = s->out[1];
+        sfm_filt_t *F1 = &v->f[0], *F2 = &v->f[1];
+        for (k = 0; k < BLK; k++) {
+            float in = dl[0][k], x, y = dr[0][k], out;
+            g += dgain, drv += ddrive, fbv += dfb, m1 += dm1, m2 += dm2;
+            oL += doL, oR += doR, o2L += do2L, o2R += do2R;
+            switch (fbc) {
+            case FB_SERIAL1:
+            case FB_SERIAL2:
+                if (fbc == FB_SERIAL2)
+                    in += softclip(fbv * v->fbline[0]);
+                x = in;
+                if (A)
+                    x = filt_tick(F1, x);
+                if (WS)
+                    x = ws_lp(v, wst, x, drv);
+                if (A || WS)
+                    x = in * (1.0f - m1) + x * m1;
+                y = x + y;
+                if (B)
+                    y = filt_tick(F2, y);
+                x = x * (1.0f - m2) + y * m2;
+                out = x * g;
+                v->fbline[0] = out;
+                OL[k] += out * oL;
+                OR[k] += out * oR;
+                break;
+            case FB_SERIAL3:
+                in += softclip(fbv * v->fbline[0]);
+                x = in;
+                if (A)
+                    x = filt_tick(F1, x);
+                if (WS)
+                    x = ws_lp(v, wst, x, drv);
+                if (A || WS)
+                    x = in * (1.0f - m1) + x * m1;
+                x = x * g;
+                OL[k] += x * oL;
+                OR[k] += x * oR;
+                y = x + y;
+                if (B)
+                    y = filt_tick(F2, y);
+                v->fbline[0] = y;
+                break;
+            case FB_DUAL1:
+            case FB_DUAL2:
+            case FB_RING: {
+                float fb = softclip(fbv * v->fbline[0]);
+                x = in + fb;
+                y = y + fb;
+                if (A)
+                    x = filt_tick(F1, x);
+                if (WS && fbc == FB_DUAL2)
+                    x = ws_lp(v, wst, x, drv);
+                if (B)
+                    y = filt_tick(F2, y);
+                if (fbc == FB_RING)
+                    x = ((1.0f - m1) * y + x * m1) * ((1.0f - m2) * x + y * m2);
+                else
+                    x = x * m1 + y * m2;
+                if (WS && fbc != FB_DUAL2)
+                    x = ws_lp(v, wst, x, drv);
+                out = x * g;
+                v->fbline[0] = out;
+                OL[k] += out * oL;
+                OR[k] += out * oR;
+                break;
+            }
+            case FB_STEREO: {
+                float fb = softclip(fbv * v->fbline[0]);
+                x = in + fb;
+                y = y + fb;
+                if (A)
+                    x = filt_tick(F1, x);
+                if (B)
+                    y = filt_tick(F2, y);
+                if (WS) {
+                    x = ws_tick(wst, x, drv);
+                    y = ws_tick(wst, y, drv);
+                }
+                x = x * m1 * g;
+                y = y * m2 * g;
+                v->fbline[0] = x + y;
+                OL[k] += x * oL + y * o2L;
+                OR[k] += x * oR + y * o2R;
+                break;
+            }
+            default: {                  /* wide: two serial chains, left and right */
+                float xin = in + softclip(fbv * v->fbline[0]);
+                float yin = dl[1][k] + softclip(fbv * v->fbline[1]);
+                (void)y;
+                x = xin, y = yin;
+                if (A) {
+                    x = filt_tick(&v->f[0], x);
+                    y = filt_tick(&v->f[2], y);
+                }
+                if (WS) {
+                    x = ws_tick(wst, x, drv);
+                    y = ws_tick(wst, y, drv);
+                }
+                if (A || WS) {
+                    x = xin * (1.0f - m1) + x * m1;
+                    y = yin * (1.0f - m1) + y * m1;
+                }
+                if (B) {
+                    float z = filt_tick(&v->f[1], x), w = filt_tick(&v->f[3], y);
+                    x = x * (1.0f - m2) + z * m2;
+                    y = y * (1.0f - m2) + w * m2;
+                }
+                x *= g;
+                y *= g;
+                v->fbline[0] = x;
+                v->fbline[1] = y;
+                OL[k] += x * oL + y * o2L;
+                OR[k] += x * oR + y * o2R;
+                break;
+            }
+            }
+        }
+        v->gain = tgain, v->drive = tdrive, v->fb = tfb, v->mix1 = tm1, v->mix2 = tm2;
+        v->outL = toL, v->outR = toR, v->out2L = to2L, v->out2R = to2R;
+    }
+
+    if (env_idle(&v->env[0]))
+        voice_kill(v);
+}
+
+/* ================================================================ the scene's block */
+static void scene_block(int sc)
+{
+    scene_t *s = &scn[sc];
+    const uint8_t *fl = sfm_patch.fl + SFM_SC(sc);
+    const uint16_t *dt = sfm_patch.dt + SFM_SC(sc);
+    const float *base = sv(sc);
+    int i;
+    for (i = 0; i < S_N; i++)
+        s->lc[i] = base[i];
+    for (i = 0; i < s->nsr; i++)
+        s->lc[s->sr[i].local] += s->sr[i].depth * scene_src(sc, s->sr[i].src, s->sr[i].idx);
+    if (s->lfo_on)
+        for (i = 0; i < 6; i++)
+            if (s->slfo_used >> i & 1)
+                lfo_run(&s->lfo[i], s->lc + S_LFO + (6 + i) * L_N, fl + S_LFO + (6 + i) * L_N,
+                        dt + S_LFO + (6 + i) * L_N, &sfm_patch.seq[sc][6 + i]);
+    for (i = 0; i < BLK; i++)
+        s->out[0][i] = s->out[1][i] = 0.0f;
+}
+
+/* the scene low cut (SurgeSynthesizer::process: a high pass at Q 0.4, one to four stages by its deform type) */
+static void scene_lowcut(int sc)
+{
+    scene_t *s = &scn[sc];
+    int stages, st, ch, k;
+    float w, cs, sn, alpha, a0, b0, b1, a1, a2;
+    if (sfm_patch.fl[SFM_SC(sc) + S_LOWCUT] & PF_DEACT)
+        return;
+    stages = 1 + (sfm_patch.dt[SFM_SC(sc) + S_LOWCUT] & 3);
+    w = 440.0f * note_to_pitch(s->lc[S_LOWCUT]) * SFM_SR_INV;
+    if (w < 0.0002f)
+        return;                         /* below 9 Hz: inaudible, save the work */
+    w = f_min(w, 0.45f);
+    sn = f_sin_turn(w);
+    cs = f_cos_turn(w);
+    alpha = sn / (2.0f * 0.4f);
+    a0 = 1.0f / (1.0f + alpha);
+    b0 = (1.0f + cs) * 0.5f * a0;
+    b1 = -(1.0f + cs) * a0;
+    a1 = -2.0f * cs * a0;
+    a2 = (1.0f - alpha) * a0;
+    for (st = 0; st < stages; st++)
+        for (ch = 0; ch < 2; ch++) {
+            float *z = s->hp[st][ch], *x = s->out[ch];
+            for (k = 0; k < BLK; k++) { /* transposed direct form II */
+                float in = x[k], y = b0 * in + z[0];
+                z[0] = b1 * in - a1 * y + z[1];
+                z[1] = b0 * in - a2 * y;
+                x[k] = y;
+            }
+        }
+}
+
+/* ================================================================ the render */
+void sfm_render(int32_t *lr, uint32_t n, float gain)
+{
+    uint32_t at = 0, i;
+    if (load_req) {
+        const uint8_t *src = (const uint8_t *)load_req;
+        uint8_t *dst = (uint8_t *)&sfm_patch;
+        for (i = 0; i < (uint32_t)sizeof sfm_patch; i++)
+            dst[i] = src[i];
+        all_off();
+        scn[0].last_key = scn[1].last_key = -1;
+        prepare();
+        load_req = 0;
+        touched = 0;
+    }
+    if (touched) {
+        touched = 0;
+        prepare();
+    }
+    events();
+    while (at < n) {
+        uint32_t m = n - at < (uint32_t)BLK ? n - at : (uint32_t)BLK;
+        float vol = sfm_patch.v[G_VOLUME], g;
+        int sc, used[2] = { 0, 0 };
+        for (i = 0; i < SFM_VOICES; i++)
+            if (vo[i].on)
+                used[vo[i].sc] = 1;
+        for (sc = 0; sc < 2; sc++)
+            if (used[sc] || scn[sc].lfo_on)
+                scene_block(sc);
+        for (i = 0; i < SFM_VOICES; i++)
+            if (vo[i].on)
+                voice_block(&vo[i]);
+        for (sc = 0; sc < 2; sc++)
+            if (used[sc])
+                scene_lowcut(sc);
+        for (i = 0; i < (uint32_t)ngroute; i++)
+            vol += groute[i].depth * scene_src(groute[i].idx >> 4 & 1, groute[i].src, groute[i].idx & 15);
+        g = db_to_linear(vol) * gain;
+        for (i = 0; i < m; i++) {
+            float l = 0.0f, r = 0.0f, a;
+            if (used[0])
+                l += scn[0].out[0][i], r += scn[0].out[1][i];
+            if (used[1])
+                l += scn[1].out[0][i], r += scn[1].out[1][i];
+            l *= g / gain;
+            r *= g / gain;
+            a = f_max(f_abs(l), f_abs(r));
+            if (a > peak)
+                peak = a;
+            /* Surge clips its output; a soft clip keeps the FM-1's converter clean above full scale */
+            lr[2u * (at + i)] = (int32_t)(f_soft(l) * gain);
+            lr[2u * (at + i) + 1u] = (int32_t)(f_soft(r) * gain);
+        }
+        at += m;
     }
 }
 
@@ -262,145 +978,20 @@ int sfm_active(void)
 {
     int i, n = 0;
     for (i = 0; i < (int)SFM_VOICES; i++)
-        n += vo[i].aeg.st != ST_OFF;
+        n += vo[i].on;
     return n;
 }
 
-/* one voice's sub-block of SFM_SUB samples, added to out */
-static void voice_run(voice_t *v, float *out)
+float sfm_peak(void)
 {
-    const float note = (float)v->note;
-    float dp = note_dp(note);
-    float sync = sfm_p.sync;
-    float dsp = sync > 0.0001f ? note_dp(note + sync) : dp;
-    int synced = sync > 0.0001f;
-    float sawm = 0.5f * sfm_p.saw, sqrm = 0.5f * sfm_p.pulse, trim = 0.5f * sfm_p.tri;
-    float pw_half = 1.0f - f_clamp(sfm_p.width, 0.01f, 0.99f);     /* Surge: pwidth = 2 (1 - width), halved */
-    float a0 = v->amp, a1, fe, cut, f, g, k, a_1, a_2, a_3, ic1 = v->ic1, ic2 = v->ic2, da;
-    int type = sfm_p.ftype;
-    uint32_t i;
-
-    /* the envelopes and the filter's coefficients, once a sub-block as Surge does */
-    a1 = env_step(&v->aeg, &sfm_p.aeg);
-    a1 = a1 * a1 * a1;                  /* Surge's amp curve: the level cubed */
-    a1 *= 1.0f - sfm_p.vel_amp + sfm_p.vel_amp * v->vel;
-    fe = env_step(&v->feg, &sfm_p.feg);
-    cut = sfm_p.cutoff + sfm_p.ktrack * (note - 69.0f) + sfm_p.fenv * fe;
-    f = 440.0f * f_exp2(f_clamp(cut, -72.0f, 72.0f) * (1.0f / 12.0f)) * (1.0f / SFM_SR);
-    f = f_clamp(f, 0.0002f, 0.45f);
-    g = f_tan_pi(f);
-    k = 2.0f - 1.96f * f_clamp(sfm_p.reso, 0.0f, 1.0f);
-    a_1 = 1.0f / (1.0f + g * (g + k));
-    a_2 = g * a_1;
-    a_3 = g * a_2;
-    da = (a1 - a0) * (1.0f / (float)SFM_SUB);
-
-    for (i = 0; i < SFM_SUB; i++) {
-        float p = v->sphase, res, v0, v1, v2, y;
-        if (synced) {
-            /* under sync every sample takes the full numerical difference (Surge's syncActive branch) */
-            float denom = 0.25f / (dsp * dsp), sb[3], ob[3], tb[3];
-            float ph[3];
-            int s;
-            ph[0] = p;
-            ph[1] = p - dsp + (p < dsp ? 1.0f : 0.0f);
-            ph[2] = p - 2.0f * dsp + (p < 2.0f * dsp ? 1.0f : 0.0f);
-            for (s = 0; s < 3; s++) {
-                float x = (ph[s] - 0.5f) * 2.0f, x3 = x * x * x, pwp = x + 2.0f * pw_half;
-                if (pwp > 1.0f)
-                    pwp -= 2.0f;
-                sb[s] = (x3 - x) * ONE_SIXTH;
-                ob[s] = (pwp * pwp * pwp - pwp) * ONE_SIXTH;
-                tb[s] = tri_gen(ph[s]);
-            }
-            {
-                float saw = sb[0] + sb[2] - 2.0f * sb[1];
-                float sawoff = ob[0] + ob[2] - 2.0f * ob[1];
-                float tri = tb[0] + tb[2] - 2.0f * tb[1];
-                res = (sawm * saw + trim * tri + sqrm * (sawoff - saw)) * denom;
-            }
-        } else {
-            float sawv = saw_comp(p, dsp), poff = p + pw_half;
-            if (poff >= 1.0f)
-                poff -= 1.0f;
-            res = sawm * sawv + sqrm * (saw_comp(poff, dsp) - sawv);
-            if (trim != 0.0f)
-                res += trim * tri_comp(p, dsp);
-        }
-        res = res * (1.0f - v->turn_frac) + v->turn_frac * v->turn_val;
-
-        /* the phases (Surge: the master clock phase, the heard one sphase, and the reset every other turn) */
-        v->phase += dp;
-        v->sphase += dsp;
-        v->turn_frac = 0.0f;
-        if (v->phase > 1.0f) {
-            v->phase -= 1.0f;
-            if (v->reset) {
-                float sp = v->phase * dsp / dp;
-                v->sphase = sp - f_floor(sp);
-                if (synced)
-                    v->turn_frac = 0.5f;
-                v->turn_val = res + (v->prior - res) * dsp;
-            }
-            v->reset = !v->reset;
-        }
-        v->prior = res;
-        if (v->sphase > 1.0f)
-            v->sphase -= 1.0f;
-
-        /* the SVF (Cytomic): v1 band, v2 low */
-        v0 = res;
-        {
-            float v3 = v0 - ic2;
-            v1 = a_1 * ic1 + a_2 * v3;
-            v2 = ic2 + a_2 * ic1 + a_3 * v3;
-            ic1 = 2.0f * v1 - ic1;
-            ic2 = 2.0f * v2 - ic2;
-        }
-        switch (type) {
-        case SFM_FT_BP:
-            y = v1;
-            break;
-        case SFM_FT_HP:
-            y = v0 - k * v1 - v2;
-            break;
-        case SFM_FT_NOTCH:
-            y = v0 - k * v1;
-            break;
-        default:
-            y = v2;
-            break;
-        }
-        a0 += da;
-        out[i] += y * a0;
-    }
-    v->ic1 = ic1;
-    v->ic2 = ic2;
-    v->amp = a1;
-    if (v->aeg.st == ST_OFF)
-        voice_free(v);
+    float p = peak;
+    peak = 0.0f;
+    return p;
 }
 
-void sfm_render(int32_t *lr, uint32_t n, float gain)
+float sfm_slfo(int sc, int i)
 {
-    float buf[SFM_SUB];
-    uint32_t at = 0, i, j;
-    float vol = sfm_p.volume * 0.7f, drive = sfm_p.drive;
-    float makeup = 1.0f / drive;        /* the drive saturates, it does not get much louder */
-    events();
-    while (at < n) {
-        uint32_t m = n - at < SFM_SUB ? n - at : SFM_SUB;
-        for (i = 0; i < SFM_SUB; i++)
-            buf[i] = 0.0f;
-        for (j = 0; j < SFM_VOICES; j++)
-            if (vo[j].aeg.st != ST_OFF)
-                voice_run(&vo[j], buf);
-        for (i = 0; i < m; i++) {
-            float y = f_soft(buf[i] * vol * drive) * (drive > 1.0f ? 0.5f + 0.5f * makeup : 1.0f);
-            int32_t s = (int32_t)(y * gain);
-            lr[2u * (at + i)] = s;
-            lr[2u * (at + i) + 1u] = s;
-        }
-        at += m;
-    }
+    if (sc < 0 || sc > 1 || i < 0 || i > 5)
+        return 0.0f;
+    return scn[sc].lfo[i].out[0];
 }

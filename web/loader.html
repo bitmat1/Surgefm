@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SurgeFM's patch loader: a Surge XT patch (.fxp) to an FM-1 running SurgeFM, over Web MIDI SysEx (app/app.c's
+     protocol; host/fxp2syx.py makes the same frames). Open it in Chrome or Edge with the FM-1 on USB. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SurgeFM patch loader</title>
+<style>
+  :root { --bg: #151515; --panel: #393b45; --label: #979797; --text: #cdced4; --orange: #ff9000; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; margin: 0; }
+  header { background: var(--panel); padding: 10px 18px; }
+  header h1 { color: var(--orange); font-size: 18px; margin: 0; }
+  main { max-width: 560px; padding: 18px; }
+  label { color: var(--label); display: block; margin: 14px 0 4px; }
+  select, input, button { font: inherit; }
+  select, input[type=file] { background: #222; color: var(--text); border: 1px solid var(--panel); padding: 6px; width: 100%; }
+  button { background: var(--orange); color: #000; border: 0; padding: 8px 18px; margin-top: 18px; cursor: pointer; font-weight: 600; }
+  button:disabled { background: var(--panel); color: var(--label); cursor: default; }
+  progress { width: 100%; height: 8px; margin-top: 14px; accent-color: var(--orange); }
+  #log { color: var(--label); margin-top: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header><h1>SurgeFM patch loader</h1></header>
+<main>
+  <p>Send a Surge XT patch (.fxp) to the FM-1. It plays at once; pick a user slot to keep it as well.</p>
+  <label for="out">FM-1 (MIDI output)</label>
+  <select id="out"></select>
+  <label for="file">Patch</label>
+  <input id="file" type="file" accept=".fxp">
+  <label for="slot">Keep it in</label>
+  <select id="slot"><option value="0">nowhere: play it only</option></select>
+  <button id="send" disabled>Send</button>
+  <progress id="prog" value="0" max="1"></progress>
+  <div id="log"></div>
+</main>
+<script>
+"use strict";
+const HEAD = [0xF0, 0x7D, 0x53, 0x46], CHUNK = 448;
+const STATUS = ["ok", "not a Surge patch", "bad patch XML", "busy: try again", "a frame out of order", "",
+                "no transfer begun"];
+const $ = (id) => document.getElementById(id);
+let midi = null, waiting = null;
+
+for (let i = 1; i <= 16; i++) $("slot").add(new Option(`user slot ${i}`, String(i)));
+
+function log(t) { $("log").textContent = t; }
+
+function enc7(b) {
+  const out = [];
+  for (let i = 0; i < b.length; i += 7) {
+    const g = b.subarray(i, i + 7);
+    let hi = 0;
+    g.forEach((x, j) => { hi |= (x >> 7) << j; });
+    out.push(hi, ...Array.from(g, (x) => x & 0x7F));
+  }
+  return out;
+}
+
+function frames(data, slot) {
+  const f = [[...HEAD, 0x01, slot, 0xF7]];
+  for (let n = 0, i = 0; i < data.length; n++, i += CHUNK)
+    f.push([...HEAD, 0x02, n & 0x7F, ...enc7(data.subarray(i, i + CHUNK)), 0xF7]);
+  f.push([...HEAD, 0x03, 0xF7]);
+  return f;
+}
+
+/* an answer: F0 7D 53 46 7F CMD STATUS ... F7 */
+function onMessage(e) {
+  const d = e.data;
+  if (d.length < 8 || d[0] !== 0xF0 || d[1] !== 0x7D || d[2] !== 0x53 || d[3] !== 0x46 || d[4] !== 0x7F) return;
+  if (waiting) { const w = waiting; waiting = null; w({ cmd: d[5], status: d[6], rest: d.slice(7, -1) }); }
+}
+
+function send(out, f) {
+  return new Promise((ok, fail) => {
+    const t = setTimeout(() => { waiting = null; fail(new Error("the FM-1 did not answer (is SurgeFM running?)")); }, 2000);
+    waiting = (a) => { clearTimeout(t); ok(a); };
+    out.send(f);
+  });
+}
+
+async function go() {
+  const out = midi.outputs.get($("out").value), file = $("file").files[0];
+  if (!out || !file) return;
+  const data = new Uint8Array(await file.arrayBuffer());
+  const fr = frames(data, Number($("slot").value));
+  $("send").disabled = true;
+  $("prog").max = fr.length;
+  try {
+    for (let i = 0; i < fr.length; i++) {
+      const a = await send(out, fr[i]);
+      $("prog").value = i + 1;
+      if (a.status) throw new Error(STATUS[a.status] || `error ${a.status}`);
+      if (i === fr.length - 1) {
+        const name = String.fromCharCode(...a.rest).replace(/\0.*$/, "");
+        log(`Loaded "${name || file.name}"` + ($("slot").value !== "0" ? `, saved to user slot ${$("slot").value}.` : "."));
+      }
+    }
+  } catch (err) {
+    log("Not loaded: " + err.message);
+  }
+  $("send").disabled = false;
+}
+
+function listPorts() {
+  const sel = $("out"), had = sel.value;
+  sel.innerHTML = "";
+  for (const o of midi.outputs.values()) sel.add(new Option(o.name, o.id));
+  for (const o of midi.outputs.values()) if (/SURGEFM|FM-1/i.test(o.name) && !had) sel.value = o.id;
+  if (had) sel.value = had;
+  for (const i of midi.inputs.values()) i.onmidimessage = onMessage;
+  $("send").disabled = !sel.value;
+}
+
+if (!navigator.requestMIDIAccess) {
+  log("This browser has no Web MIDI: use Chrome or Edge.");
+} else {
+  navigator.requestMIDIAccess({ sysex: true }).then((m) => {
+    midi = m;
+    midi.onstatechange = listPorts;
+    listPorts();
+  }, () => log("MIDI access was refused: allow it (SysEx too) and reload."));
+}
+$("send").onclick = go;
+</script>
+</body>
+</html>

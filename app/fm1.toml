@@ -8,3 +8,6 @@ o2 = ["dsp/*.c"]               # the DSP at -O2, apart from the unity build
 licence = "GPL-3.0-or-later"   # a port of Surge XT's DSP: GPL-3.0-or-later
 credits = "DSP ported from Surge XT (Surge Synth Team, GPL-3.0-or-later). Built on fm1-base and felucca-bsp."
 words = "words.tsv"
+backup = true                  # the settings and user patches to a file and back over USB (tools/fm1_backup.py)
+resources = "res/factory.bin"  # the factory bank (host/mkbank.c from Surge's factory patches): app.h APP_RES_BASE
+resources_what = "the factory patches"

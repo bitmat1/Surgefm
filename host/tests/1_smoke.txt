@@ -1,33 +1,89 @@
-# SurgeFM smoke test: every page drawn, a chord recorded, sync and the filter moved
-wait 300
-shot osc.png
-wav chord.wav
+# SurgeFM in fm1-base's host simulator: the factory bank, every page drawn, a chord recorded, a patch saved
+# (./build.sh --host && app/build/host/surgefm_host host/tests/1_smoke.txt build/host)
+wait 600
+expect nfactory 424
+expect page 0
+shot browser.png
+wav init_chord.wav
 key 0 down
 key 4 down
 key 7 down
-wait 800
+wait 1200
+expect voices 3
 key 0 up
 key 4 up
 key 7 up
-wait 600
+wait 1500
 wavstop
-tap FX
-turn K2 40
-shot filter.png
-tap ENV
-shot aeg.png
-tap ENV
-shot feg.png
-tap GLO
-turn K1 24
-shot glo.png
-wav sync.wav
-key 12 down
-wait 600
-key 12 up
-wait 500
+expect peak_db_min -40
+# the next patches, then a category on
+turn PRESET 5
+wait 100
+expect patch 5
+turn ALGO 1
+wait 100
+shot browser_cat.png
+wav patch_chord.wav
+key 0 down
+key 4 down
+key 7 down
+wait 1200
+key 0 up
+key 4 up
+key 7 up
+wait 1500
 wavstop
+# the edit pages
 tap SEL
-turn K1 -100
-turn K2 100
-shot pulse.png
+wait 60
+expect page 1
+shot osc1.png
+tap SEL
+wait 60
+shot osc2.png
+tap EDIT
+wait 60
+shot mixer.png
+tap FX
+wait 60
+shot filter1.png
+turn K3 -30
+wait 60
+shot filter1_moved.png
+turn SELECT 2
+wait 60
+shot filter_block.png
+tap ENV
+wait 60
+shot amp_eg.png
+tap ENV
+wait 60
+shot filter_eg.png
+tap LFO
+wait 60
+shot lfo1.png
+tap GLO
+wait 60
+shot global.png
+# scene B, and back
+tap PLAY
+wait 60
+expect scene 1
+shot scene_b.png
+tap PLAY
+wait 60
+expect scene 0
+# save to user slot 1: the browser then shows it there
+tap SAVE
+wait 60
+expect page 7
+shot save.png
+tap SAVE
+wait 300
+expect user_saved 1
+expect patch 424
+shot saved.png
+reboot
+wait 800
+expect user_saved 1
+expect patch 424
