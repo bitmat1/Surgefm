@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SurgeFM (app.h): Surge XT's synth engine (dsp/sfm*.c) on the M-VAVE FM-1, playing Surge patches: the factory bank
- * (the resource region), 16 user patches (the store), and any .fxp sent over USB-MIDI SysEx (below).
+/* SurgeFM (app.h): Surge XT's synth engine (dsp/sfm*.c) on the M-VAVE FM-1, playing Surge patches: the factory bank,
+ * 60 user patches (the store), and any .fxp sent over USB-MIDI SysEx (below).
+ * The factory bank is in the image, the user patches in the store's pool.
  * Part of fm1-base's unity build (device/unity.c, host/plat_host.c), after the platform: gfx.c is in scope.
  *
  * The panel (docs: README.md):
@@ -16,12 +17,18 @@
  *   SELECT turns the row of four that K1-K4 edit; OCT- / OCT+ move the keys.
  *
  * SysEx (USB-MIDI; 7D: non-commercial; 53 46: "SF"), each frame F0 7D 53 46 CMD ... F7:
- *   01 DEST          begin a patch: DEST 0 plays it; 1..16 plays it and saves it to that user slot
+ *   01 DEST          begin a patch: DEST 0 plays it; 1..60 plays it and saves it to that user slot
  *   02 SEQ DATA...   the .fxp file's next bytes (SEQ: 0..127, wrapping), 7 bytes in 8 (a byte of high bits first)
  *   03               the end: the patch loads
  *   04               who is there: the answer carries the name and version
+ *   05 NL NH         a bank begins (NL + 128 NH patches, at most 320): the built-in bank plays meanwhile
+ *   01 7F ... 03     each of its patches, in order (a patch to dest 0x7F: packed into the bank, not played; one
+ *                    that does not load is left out)
+ *   07               the bank's end: checked (CRC-32), committed; it is the factory bank from then on
+ *   08               the built-in factory bank again
+ *   09               the bank: its count (two 7-bit bytes) and 1 if it was sent, 0 built-in
  * The answers: F0 7D 53 46 7F CMD STATUS [SEQ | name...] F7, STATUS 0 ok, 1 not a Surge patch, 2 bad XML, 3 busy,
- * 4 out of order, 6 no begin. With DEST 1..16 the patch is saved once it plays; the screen says if it could not be. */
+ * 4 out of order, 6 no begin. With DEST 1..60 the patch is saved once it plays; the screen says if it could not be. */
 #include "dsp/sfm.h"
 #include "dsp/sfm_dsp.h"
 #include "dsp/sfm_fxp.h"
@@ -52,25 +59,124 @@ static sfm_patch_t stage PLAT_POOL;     /* the patch the render copies next (sfm
 static sfm_fxp_t fxp PLAT_POOL;
 static const uint8_t *bank;             /* the factory bank (resource region), 0 without one */
 static uint32_t bank_n;
-static char user_name[SFM_USER_N][32];  /* "" empty */
-static uint8_t io[PLAT_STORE_MAX] PLAT_POOL;   /* a packed patch, to the store and back */
+static char user_name[SFM_USER_N][32] PLAT_POOL;  /* "" empty */
+/* The browser shows one bank (factory or user) and one category of it at a time (the user bank also all its slots).
+ * Categories are numbered as first met; pcat holds each patch's. */
+#define BANK_MAX 320
+#define NCAT 48
+#define CAT_ALL 0xFFu
+#define CAT_NONE 0xFEu                  /* an empty user slot */
+static char cat_name[NCAT][24] PLAT_POOL;
+static int ncat;
+static uint8_t pcat[BANK_MAX + SFM_USER_N] PLAT_POOL;
+static uint16_t view[BANK_MAX + SFM_USER_N] PLAT_POOL;   /* the patches the browser shows, in order */
+static int view_n;
+static void packed_names(const uint8_t *p, uint32_t n, const char **name, const char **cat);
+static uint32_t bank_rd32(const uint8_t *p);
+static uint8_t io[PLAT_STORE_MAX] PLAT_POOL;   /* a user object (two packed patches), to the store and back */
+static uint8_t pk[PLAT_STORE_MAX] PLAT_POOL;   /* a packed patch */
+static uint8_t ob[PLAT_STORE_MAX] PLAT_POOL;   /* a user object being made */
 
 static uint32_t bank_rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
+#include "factory_bank.h"               /* (generated: app/tools/bank2h.py, in flash) */
+
+/* ================================================================ the sent bank
+ * The web librarian's bank, in place of the built-in one, in the data area's 37 free sectors (app.h):
+ *   +0   the commit record, written last: "SFC1", u32 the bank's length, u32 its CRC-32, u32 ~"SFC1"
+ *   +16  the bank, as factory.bin: "SFB1", u16 count, u16 0, u32 offsets[count + 1], the packed patches
+ * Sent as SysEx (app_sysex 05 .. 08): its count, then each .fxp as a patch to dest 0x7F (packed here, as a user
+ * patch), then its end, which checks and commits it. Erased sector by sector as the bytes reach them. */
+#define CB_BASE 0xB7000u
+#define CB_SECTORS 37u
+#define CB_HEAD 16u
+#define CB_MAGIC 0x31434653u            /* "SFC1" */
+static struct {
+    int on;
+    uint32_t count, got, at, erased;   /* at: the next patch's offset in the bank */
+} cb;
+static int bank_sent;                   /* the bank playing is the sent one */
+
+static uint32_t crc32(const uint8_t *p, uint32_t n)
+{
+    uint32_t c = 0xFFFFFFFFu, i;
+    int k;
+    for (i = 0; i < n; i++) {
+        c ^= p[i];
+        for (k = 0; k < 8; k++)
+            c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+/* bytes into the region at off (from CB_BASE), its sectors erased as they are reached */
+static int cb_write(uint32_t off, const void *src, uint32_t n)
+{
+    if (off + n > CB_SECTORS * 4096u)
+        return -1;
+    while (cb.erased < off + n) {
+        if (plat_data_erase(CB_BASE + cb.erased))
+            return -1;
+        cb.erased += 4096u;
+    }
+    return plat_data_write(CB_BASE + off, src, n) ? -1 : 0;
+}
+
+static const uint8_t *cb_bank(uint32_t *len)   /* the committed sent bank, 0 none */
+{
+    const uint8_t *h = plat_data(CB_BASE), *p = plat_data(CB_BASE + CB_HEAD);
+    uint32_t n;
+    if (!h || !p || bank_rd32(h) != CB_MAGIC || bank_rd32(h + 12) != ~CB_MAGIC)
+        return 0;
+    n = bank_rd32(h + 4);
+    if (n < 12u || n > CB_SECTORS * 4096u - CB_HEAD || crc32(p, n) != bank_rd32(h + 8))
+        return 0;
+    *len = n;
+    return p;
+}
+
 static void bank_init(void)
 {
-    uint32_t len = 0;
-    const uint8_t *p = plat_res(&len);
+    const uint8_t *p = factory_bank;
+    uint32_t len = sizeof factory_bank;
+    {
+        uint32_t cl;
+        const uint8_t *c = cb.on ? 0 : cb_bank(&cl);
+        bank_sent = c != 0;
+        if (c)
+            p = c, len = cl;
+    }
     bank = 0;
     bank_n = 0;
-    if (!p || len < 12u || p[0] != 'S' || p[1] != 'F' || p[2] != 'B' || p[3] != '1')
+    if (len < 12u || p[0] != 'S' || p[1] != 'F' || p[2] != 'B' || p[3] != '1')
         return;
     bank_n = (uint32_t)p[4] | (uint32_t)p[5] << 8;
+    if (bank_n > BANK_MAX)
+        bank_n = BANK_MAX;
     if (8u + 4u * (bank_n + 1u) > len || bank_rd32(p + 8u + 4u * bank_n) > len) {
         bank_n = 0;
         return;
     }
     bank = p;
+}
+
+static uint8_t cat_id(const char *c)
+{
+    int i, k;
+    if (!c[0])
+        c = "OTHER";
+    for (i = 0; i < ncat; i++) {
+        for (k = 0; c[k] && c[k] == cat_name[i][k]; k++)
+            ;
+        if (c[k] == cat_name[i][k])
+            return (uint8_t)i;
+    }
+    if (ncat == NCAT)
+        return (uint8_t)(NCAT - 1);
+    for (k = 0; c[k] && k < 23; k++)
+        cat_name[ncat][k] = c[k];
+    cat_name[ncat][k] = 0;
+    return (uint8_t)ncat++;
 }
 
 /* the factory patch i's packed bytes */
@@ -103,31 +209,76 @@ static void packed_names(const uint8_t *p, uint32_t n, const char **name, const 
     *cat = ct;
 }
 
+/* A user object: "SFU2", u16 the first patch's length, u16 the second's (0: empty), then the two packed patches.
+ * User slot s is object OBJ_USER0 + s / 2, half s % 2. */
+#define USER_MAGIC 0x32554653u          /* "SFU2" */
+
+int app_pool_empty(const uint8_t *p, uint32_t n)
+{
+    return n < 8u || bank_rd32(p) != USER_MAGIC || (p[4] | p[5] | p[6] | p[7]) == 0;
+}
+
+/* object o into io: its length, 0 none (or not SurgeFM's) */
+static uint32_t user_obj(int o)
+{
+    int r = plat_store_load(OBJ_USER0 + (uint32_t)o, io, sizeof io);
+    uint32_t a, b;
+    if (r < 8 || bank_rd32(io) != USER_MAGIC)
+        return 0;
+    a = (uint32_t)io[4] | (uint32_t)io[5] << 8;
+    b = (uint32_t)io[6] | (uint32_t)io[7] << 8;
+    return 8u + a + b <= (uint32_t)r ? (uint32_t)r : 0u;
+}
+
+/* slot s's packed patch, inside io after user_obj: its bytes, 0 empty */
+static const uint8_t *user_half(int s, uint32_t *n)
+{
+    uint32_t a = (uint32_t)io[4] | (uint32_t)io[5] << 8, b = (uint32_t)io[6] | (uint32_t)io[7] << 8;
+    *n = s & 1 ? b : a;
+    return *n ? io + 8u + (s & 1 ? a : 0u) : 0;
+}
+
 static void user_names(void)
 {
-    int i;
-    for (i = 0; i < SFM_USER_N; i++) {
-        uint8_t h[38];
-        int n = plat_store_head(OBJ_USER0 + (uint32_t)i, h, sizeof h), k;
-        user_name[i][0] = 0;
-        if (n == (int)sizeof h && h[0] == 'S' && h[1] == 'F' && h[2] == 'P' && h[3] == '1') {
-            for (k = 0; k < 31 && h[6 + k]; k++)
-                user_name[i][k] = (char)h[6 + k];
-            user_name[i][k] = 0;
+    int o, h;
+    for (o = 0; o < SFM_USER_OBJS; o++) {
+        int ok = user_obj(o) != 0;
+        for (h = 0; h < 2; h++) {
+            int s = o * 2 + h, k;
+            uint32_t n = 0;
+            const uint8_t *p = ok ? user_half(s, &n) : 0;
+            user_name[s][0] = 0;
+            pcat[bank_n + (uint32_t)s] = CAT_NONE;
+            if (!p || n < 8u || p[0] != 'S' || p[1] != 'F' || p[2] != 'P' || p[3] != '1')
+                continue;
+            {
+                const char *nm, *ct;
+                packed_names(p, n, &nm, &ct);
+                pcat[bank_n + (uint32_t)s] = cat_id(ct);
+            }
+            for (k = 0; k < 31 && 6u + (uint32_t)k < n && p[6 + k]; k++)
+                user_name[s][k] = (char)p[6 + k];
+            user_name[s][k] = 0;
             if (!k)
-                user_name[i][0] = '?', user_name[i][1] = 0;
+                user_name[s][0] = '-', user_name[s][1] = 0;
         }
     }
 }
 
 /* ================================================================ the state */
-enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, NPG };
+enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, NPG };
 
 static struct {
     int page, sub[NPG], row[NPG];
     int scene;                          /* edited (and, in Single mode, played) */
     int oct;
     int patch;                          /* the browser's: 0 .. bank_n - 1 factory, then the user slots */
+    int bank;                           /* the browser's bank: 0 factory, 1 user */
+    uint8_t cat;                        /* the browser's category (cat_name), CAT_ALL */
+    int last[2];                        /* the patch last played in each bank, -1 none */
+    int mod_on;                         /* REC: K1-K4 set the armed source's depth, not the value */
+    int mod_src;                        /* the armed source (MS_*) */
+    int mod_cur;                        /* the routing list's line */
     int want;                           /* a patch to load when the stage is free, -1 none */
     int save_slot;
     uint32_t keys, btn;
@@ -191,13 +342,16 @@ static int load_now(int i)
     if (i < (int)bank_n) {
         p = bank_patch((uint32_t)i, &n);
     } else {
-        int r = plat_store_load(OBJ_USER0 + (uint32_t)(i - (int)bank_n), io, sizeof io);
-        if (r > 0)
-            p = io, n = (uint32_t)r;
+        int u = i - (int)bank_n;
+        p = user_name[u][0] && user_obj(u / 2) ? user_half(u, &n) : 0;
+        if (!p || sfm_patch_unpack(&stage, p, n)) {
+            app_say("EMPTY", "NOTHING SAVED THERE YET");   /* the patch playing stays */
+            return 1;
+        }
+        n = 0;
     }
-    if (!p || sfm_patch_unpack(&stage, p, n)) {
+    if (n && sfm_patch_unpack(&stage, p, n))
         sfm_patch_init(&stage);
-    }
     ui.scene = (int)stage.v[G_SCENE_ACTIVE] == 1;
     sfm_load(&stage);
     return 1;
@@ -210,6 +364,109 @@ static void choose(int i)
     ui.want = ui.patch;
     ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
     settings_touch();
+}
+
+/* the browser's list for ui.bank and ui.cat */
+static void view_build(void)
+{
+    int a = ui.bank ? (int)bank_n : 0, b = ui.bank ? npatches() : (int)bank_n, i;
+    view_n = 0;
+    for (i = a; i < b; i++)
+        if (ui.cat == CAT_ALL || pcat[i] == ui.cat)
+            view[view_n++] = (uint16_t)i;
+    ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
+}
+
+/* the bank and category after ui.patch was set elsewhere (boot, a save) */
+static void view_sync(void)
+{
+    ui.bank = ui.patch >= (int)bank_n;
+    if (!ui.bank)
+        ui.cat = pcat[ui.patch];
+    else if (ui.cat != CAT_ALL && pcat[ui.patch] != ui.cat)
+        ui.cat = CAT_ALL;
+    view_build();
+}
+
+static int view_pos(void)                /* ui.patch's place in the list, -1 not in it */
+{
+    int k;
+    for (k = 0; k < view_n; k++)
+        if (view[k] == ui.patch)
+            return k;
+    return -1;
+}
+
+/* PRESET (and SELECT, K1 on the browser): the next patch in the list */
+static void browse(int d)
+{
+    int k = view_pos();
+    if (!view_n)
+        return;
+    k = k < 0 ? (d > 0 ? d - 1 : d) : k + d;
+    choose(view[((k % view_n) + view_n) % view_n]);
+}
+
+/* the bank's categories in order (the user bank: all its slots first); their number */
+static int bank_cats(uint8_t *out)
+{
+    int a = ui.bank ? (int)bank_n : 0, b = ui.bank ? npatches() : (int)bank_n, i, k, n = 0;
+    if (ui.bank)
+        out[n++] = CAT_ALL;
+    for (i = a; i < b; i++) {
+        if (pcat[i] >= NCAT)
+            continue;
+        for (k = 0; k < n && out[k] != pcat[i]; k++)
+            ;
+        if (k == n)
+            out[n++] = pcat[i];
+    }
+    return n;
+}
+
+/* ALGO on the browser: the next category, playing its first patch (the user bank's ALL keeps the patch) */
+static void browse_cat(int d)
+{
+    uint8_t c[NCAT + 1];
+    int n = bank_cats(c), k;
+    if (!n)
+        return;
+    for (k = 0; k < n && c[k] != ui.cat; k++)
+        ;
+    if (k == n)
+        k = 0;
+    ui.cat = c[(((k + d) % n) + n) % n];
+    view_build();
+    if (view_n && view_pos() < 0)
+        choose(view[0]);
+}
+
+/* HOME on the browser: the other bank, at the patch last played there */
+static void browse_bank(void)
+{
+    int i, to;
+    ui.last[ui.bank] = ui.patch;
+    ui.bank ^= 1;
+    to = ui.last[ui.bank];
+    if (ui.bank ? to < (int)bank_n || to >= npatches() : to < 0 || to >= (int)bank_n) {
+        to = ui.bank ? (int)bank_n : 0;
+        if (ui.bank)                     /* the first saved one */
+            for (i = 0; i < SFM_USER_N; i++)
+                if (user_name[i][0]) {
+                    to = (int)bank_n + i;
+                    break;
+                }
+    }
+    if (!bank_n && !ui.bank) {           /* no factory bank: stay */
+        ui.bank = 1;
+        return;
+    }
+    ui.cat = ui.bank ? CAT_ALL : pcat[to];
+    view_build();
+    if (!ui.bank || user_name[to - (int)bank_n][0])
+        choose(to);
+    else
+        ui.patch = to, app_say("USER PATCHES", "NONE SAVED YET");
 }
 
 static int save_user(int slot)
@@ -227,9 +484,28 @@ static int save_user(int slot)
         sfm_patch.name[k++] = (char)('0' + (slot + 1) % 10);
         sfm_patch.name[k] = 0;
     }
-    n = sfm_patch_pack(&sfm_patch, io, sizeof io);
-    if (!n || plat_store_save(OBJ_USER0 + (uint32_t)slot, io, n))
+    n = sfm_patch_pack(&sfm_patch, pk, sizeof pk);
+    if (!n)
         return -1;
+    {
+        uint32_t len[2], on = 0, k, at;
+        const uint8_t *other = user_obj(slot / 2) ? user_half(slot ^ 1, &on) : 0;
+        const uint8_t *src[2];
+        if (!other)
+            on = 0;
+        if (8u + n + on > sizeof ob)
+            return -2;                  /* the two together do not fit an object */
+        len[slot & 1] = n, src[slot & 1] = pk;
+        len[(slot & 1) ^ 1] = on, src[(slot & 1) ^ 1] = other;
+        ob[0] = 'S', ob[1] = 'F', ob[2] = 'U', ob[3] = '2';
+        ob[4] = (uint8_t)len[0], ob[5] = (uint8_t)(len[0] >> 8), ob[6] = (uint8_t)len[1], ob[7] = (uint8_t)(len[1] >> 8);
+        for (at = 8, k = 0; k < len[0]; k++)
+            ob[at++] = src[0][k];
+        for (k = 0; k < len[1]; k++)
+            ob[at++] = src[1][k];
+        if (plat_store_save(OBJ_USER0 + (uint32_t)(slot / 2), ob, at))
+            return -1;
+    }
     user_names();
     return 0;
 }
@@ -245,6 +521,8 @@ static void sx_answer(uint8_t cmd, uint8_t status, const uint8_t *extra, uint32_
     f[k++] = 0xF7;
     (void)plat_sysex_send(f, k);
 }
+
+static void banks_changed(void);
 
 int app_sysex(const uint8_t *p, uint32_t n)
 {
@@ -263,7 +541,8 @@ int app_sysex(const uint8_t *p, uint32_t n)
         rx.bytes = 0;
         rx.at = plat_ms();
         sfm_fxp_begin(&fxp, &stage);
-        app_say("RECEIVING", "SURGE PATCH");
+        if (rx.dest != 0x7F)
+            app_say("RECEIVING", "SURGE PATCH");
         sx_answer(1, 0, 0, 0);
         return 1;
     case 0x02: {
@@ -313,6 +592,30 @@ int app_sysex(const uint8_t *p, uint32_t n)
             sx_answer(3, st, 0, 0);
             return 1;
         }
+        if (rx.dest == 0x7F) {          /* the next patch of a bank being sent */
+            uint32_t n = cb.on && cb.got < cb.count ? sfm_patch_pack(&stage, pk, sizeof pk) : 0u;
+            uint8_t o[4];
+            uint32_t off = 8u + 4u * cb.got;
+            o[0] = (uint8_t)cb.at, o[1] = (uint8_t)(cb.at >> 8), o[2] = (uint8_t)(cb.at >> 16), o[3] = (uint8_t)(cb.at >> 24);
+            if (!n || cb_write(CB_HEAD + cb.at, pk, n) || cb_write(CB_HEAD + off, o, 4)) {
+                sx_answer(3, 5, 0, 0);  /* 5: the bank is full, or not begun */
+                return 1;
+            }
+            cb.at += n;
+            cb.got++;
+            {
+                char t[24], *e = t;
+                uint32_t v = cb.got, d = 1000;
+                while (d > v && d > 1)
+                    d /= 10;
+                for (; d; d /= 10)
+                    *e++ = (char)('0' + v / d % 10);
+                *e = 0;
+                app_say("BANK: PATCH", t);
+            }
+            sx_answer(3, 0, (const uint8_t *)stage.name, 31);
+            return 1;
+        }
         ui.scene = (int)stage.v[G_SCENE_ACTIVE] == 1;
         sfm_load(&stage);
         rx.loaded++;
@@ -327,19 +630,118 @@ int app_sysex(const uint8_t *p, uint32_t n)
         sx_answer(4, 0, who, sizeof who - 1u);
         return 1;
     }
+    case 0x05: {                        /* a bank begins: its count (two 7-bit bytes) */
+        uint8_t h[8];
+        uint32_t count = n > 5u ? (uint32_t)p[4] | (uint32_t)p[5] << 7 : 0u;
+        if (rx.on || !sfm_loaded() || count < 1u || count > BANK_MAX) {
+            sx_answer(5, count < 1u || count > BANK_MAX ? 2 : 3, 0, 0);
+            return 1;
+        }
+        cb.on = 1, cb.count = count, cb.got = 0, cb.erased = 0;
+        cb.at = 8u + 4u * (count + 1u);
+        banks_changed();                /* the built-in bank meanwhile: the sent one's sectors are about to go */
+        h[0] = 'S', h[1] = 'F', h[2] = 'B', h[3] = '1';   /* the count at the end: the patches that loaded */
+        if (cb_write(CB_HEAD, h, 4)) {
+            cb.on = 0;
+            sx_answer(5, 6, 0, 0);
+            return 1;
+        }
+        app_say("RECEIVING", "A BANK");
+        sx_answer(5, 0, 0, 0);
+        return 1;
+    }
+    case 0x07: {                        /* the bank's end: checked, committed, played */
+        uint8_t o[4], r[16];
+        uint32_t len, c;
+        const uint8_t *b = plat_data(CB_BASE + CB_HEAD);
+        if (!cb.on || !cb.got || !b) {
+            cb.on = 0;
+            sx_answer(7, 4, 0, 0);
+            return 1;
+        }
+        o[0] = (uint8_t)cb.at, o[1] = (uint8_t)(cb.at >> 8), o[2] = (uint8_t)(cb.at >> 16), o[3] = (uint8_t)(cb.at >> 24);
+        if (cb_write(CB_HEAD + 8u + 4u * cb.got, o, 4)) {
+            cb.on = 0;
+            sx_answer(7, 6, 0, 0);
+            return 1;
+        }
+        o[0] = (uint8_t)cb.got, o[1] = (uint8_t)(cb.got >> 8), o[2] = o[3] = 0;
+        if (cb_write(CB_HEAD + 4u, o, 4)) {
+            cb.on = 0;
+            sx_answer(7, 6, 0, 0);
+            return 1;
+        }
+        len = cb.at;
+        c = crc32(b, len);
+        r[0] = 'S', r[1] = 'F', r[2] = 'C', r[3] = '1';
+        r[4] = (uint8_t)len, r[5] = (uint8_t)(len >> 8), r[6] = (uint8_t)(len >> 16), r[7] = (uint8_t)(len >> 24);
+        r[8] = (uint8_t)c, r[9] = (uint8_t)(c >> 8), r[10] = (uint8_t)(c >> 16), r[11] = (uint8_t)(c >> 24);
+        r[12] = (uint8_t)~r[0], r[13] = (uint8_t)~r[1], r[14] = (uint8_t)~r[2], r[15] = (uint8_t)~r[3];
+        cb.on = 0;
+        if (cb_write(0, r, 16)) {
+            sx_answer(7, 6, 0, 0);
+            return 1;
+        }
+        banks_changed();
+        app_say(bank_sent ? "NEW FACTORY BANK" : "BANK NOT KEPT", bank_sent ? "FROM THE LIBRARIAN" : "IT DID NOT CHECK");
+        sx_answer(7, bank_sent ? 0 : 6, 0, 0);
+        return 1;
+    }
+    case 0x08:                          /* the built-in bank again */
+        if (rx.on || cb.on) {
+            sx_answer(8, 3, 0, 0);
+            return 1;
+        }
+        (void)plat_data_erase(CB_BASE);
+        banks_changed();
+        app_say("FACTORY BANK", "THE BUILT-IN ONE");
+        sx_answer(8, 0, 0, 0);
+        return 1;
+    case 0x09: {                        /* the bank: count (two 7-bit bytes), 1 sent / 0 built-in */
+        uint8_t a[3];
+        a[0] = (uint8_t)(bank_n & 0x7F), a[1] = (uint8_t)(bank_n >> 7), a[2] = (uint8_t)bank_sent;
+        sx_answer(9, 0, a, 3);
+        return 1;
+    }
     default:
         return 0;
     }
 }
 
 /* ================================================================ the contract */
-static float comb_pool[SFM_COMB_FLOATS] PLAT_POOL;
+static uint8_t arena[SFM_ARENA_BYTES] __attribute__((aligned(8))) PLAT_POOL;   /* comb lines and effects */
+
+/* the bank (built-in or sent) and every patch's category */
+static void banks_init(void)
+{
+    uint32_t i;
+    bank_init();
+    ncat = 0;
+    for (i = 0; i < bank_n; i++) {      /* each factory patch's category */
+        const char *nm, *ct;
+        uint32_t len;
+        const uint8_t *p = bank_patch(i, &len);
+        packed_names(p, len, &nm, &ct);
+        pcat[i] = cat_id(ct);
+    }
+}
 
 void app_init(void)
 {
-    sfm_init(comb_pool);
-    bank_init();
+    sfm_init(arena, sizeof arena);
+    banks_init();
     ui.want = -1;
+}
+
+/* the bank changed (sent, or the built-in again): the browser at its first patch */
+static void banks_changed(void)
+{
+    banks_init();
+    user_names();
+    ui.patch = 0;
+    ui.last[0] = ui.last[1] = -1;
+    view_sync();
+    choose(0);
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -367,6 +769,9 @@ void app_ui_init(void)
     if (ui.patch < 0 || ui.patch >= npatches())
         ui.patch = 0;
     ui.want = ui.patch;
+    ui.last[0] = ui.last[1] = -1;
+    ui.cat = CAT_ALL;
+    view_sync();
     ui.set_dirty_at = 0;
     ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
 }
@@ -381,6 +786,9 @@ void app_backup_hold(int on) { ui.hold = on; }
 void app_backup_restored(void)
 {
     user_names();
+    if (ui.patch >= npatches())
+        ui.patch = 0;
+    view_sync();
     ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
 }
 

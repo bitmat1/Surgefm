@@ -17,7 +17,8 @@ extern sfm_patch_t sfm_patch;           /* the patch playing: the main loop may 
 
 /* comb filters' delay lines: 4 a voice (2 filters x 2 channels), COMB_N + 16 floats each; the app gives the pool */
 #define SFM_COMB_FLOATS (SFM_VOICES * 4u * (1024u + 16u))
-void sfm_init(float *comb_pool);        /* comb_pool: SFM_COMB_FLOATS floats, or 0 for no comb filters */
+#define SFM_ARENA_BYTES 256000u        /* what sfm_init wants: the comb filters' lines (when a patch has one) and the effects' */
+void sfm_init(void *arena, uint32_t bytes);   /* arena: the pool's, 0 for no comb filters and no effects */
 
 /* load a whole patch: copied by the render at its next block (all notes stop). Keep p unchanged until sfm_loaded()
  * says the copy is done */

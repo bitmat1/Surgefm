@@ -143,7 +143,7 @@ static void coeff_biquad(sfm_filt_t *f, int kind, int four, float freq, float re
     {
         float t = 440.0f * note_to_pitch(freq - 69.0f + 69.0f) * SFM_SR_INV;   /* cycles per sample */
         sinu = f_sin_turn(t);
-        cosi = f_cos_turn(t);
+        cosi = cos_turn_lo(t);
     }
     q2inv = four ? map4pole(reso, freq, sub) : map2pole(reso, freq, sub);
     alpha = sinu * q2inv;
@@ -188,7 +188,7 @@ static void coeff_notch(sfm_filt_t *f, float freq, float reso, int mild, int all
     freq = f_clamp(freq, -55.0f, BIQ_TOP);
     t = 440.0f * note_to_pitch(freq) * SFM_SR_INV;
     sinu = f_sin_turn(t);
-    cosi = f_cos_turn(t);
+    cosi = cos_turn_lo(t);
     r2 = f_clamp(1.0f - (1.0f - reso) * (1.0f - reso), 0.0f, 1.0f);
     q2inv = mild && !allpass ? 1.0f - 0.99f * r2 : 2.5f - 2.49f * r2;
     alpha = sinu * q2inv;

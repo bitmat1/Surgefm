@@ -20,7 +20,7 @@
 #define FS 8388607.0f
 static int32_t lr[2 * 3 * 44100];
 static double x[N];
-static float comb[SFM_COMB_FLOATS];
+static uint8_t comb[SFM_ARENA_BYTES];
 static sfm_patch_t pa;
 static sfm_fxp_t fx;
 
@@ -164,7 +164,7 @@ int main(int argc, char **argv)
     int i, fail, n = 0, nanp = 0, quiet = 0, a = 1;
     const char *wdir = 0;
     double t, tmax = 0, tsum = 0;
-    sfm_init(comb);
+    sfm_init(comb, sizeof comb);
     fail = saw_test();
     if (argc > 2 && !strcmp(argv[1], "-w"))
         wdir = argv[2], a = 3;

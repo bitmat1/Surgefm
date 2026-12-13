@@ -18,6 +18,7 @@ static int page_subs(int pg)
     case PG_FILT: return 2;
     case PG_ENV: return 2;
     case PG_LFO: return 12;
+    case PG_FX: return 16;
     default: return 1;
     }
 }
@@ -90,6 +91,18 @@ static rows_t page_rows(int pg, int sub)
         r.rows = 4;
         break;
     }
+    case PG_FX: {                       /* slot sub: its type (a send's levels, the bypass), then its twelve */
+        int b = G_FX + sub * FX_N, k, kind = sub & 7;
+        r.p[0][0] = GLB(b + FX_TYPE), r.p[0][3] = GLB(G_FX_BYPASS);
+        if (kind == 4 || kind == 5) {
+            int n = (kind - 4) + (sub >= 8 ? 2 : 0);
+            r.p[0][1] = (int16_t)(S_SEND1 + n), r.p[0][2] = GLB(G_VOLUME_FX1 + n);
+        }
+        for (k = 0; k < 12; k++)
+            r.p[1 + k / 4][k % 4] = GLB(b + FX_P0 + k);
+        r.rows = 4;
+        break;
+    }
     case PG_GLO:
         r.p[0][0] = S_POLYMODE, r.p[0][1] = S_PORTA, r.p[0][2] = S_OCTAVE, r.p[0][3] = S_PITCH;
         r.p[1][0] = S_VOLUME, r.p[1][1] = S_PAN, r.p[1][2] = S_PAN2, r.p[1][3] = S_DRIFT;
@@ -113,15 +126,6 @@ static int entry_id(int e)
     if (e & 0x4000)
         return e & 0x3FFF;
     return SFM_SC(ui.scene) + e;
-}
-
-static int modulated(int id)
-{
-    int i;
-    for (i = 0; i < sfm_patch.nmod; i++)
-        if (sfm_patch.mod[i].dst == id && !sfm_patch.mod[i].muted)
-            return 1;
-    return 0;
 }
 
 /* ================================================================ text */
@@ -280,6 +284,30 @@ static int structural(int id)
            (i >= S_LFO && (i - S_LFO) % L_N == L_SHAPE);
 }
 
+/* Surge's defaults for an effect type's twelve (approximate where Surge's differ by slot) */
+static void fx_defaults(int type_id, int t)
+{
+    static const float D[10][12] = {
+        {0},
+        {-2, -2, 0.5f, 0, -24, 30, -2, 0, 0, 0, 0.5f, 0},
+        {-4, 0, 0.5f, 1, 0.2f, -24, 0, 0, 72, 0.5f, 0, 0},
+        {0, 0, 0, -2, 1, 1, 0.5f, 0, 4, 0, 1, 0},
+        {0},
+        {0, 0, 2, 64, -3, 0, 0, 0, 2, 64, 0, 0},
+        {0, -2.5f, 2, 0, 4.75f, 2, 0, 46, 2, 0, 1, 0},
+        {0},
+        {0, 0, 0, 0, 0, 0, 0, 0, -72, 0, 0, 0},
+        {-6, -2, 0.3f, 0.5f, -36, 72, 0.5f, 0, 0, 0, 0, 0}};
+    int k;
+    if (t < 0 || t >= 10)
+        return;
+    for (k = 0; k < 12; k++) {
+        sfm_patch.v[type_id + FX_P0 + k] = D[t][k];
+        sfm_patch.fl[type_id + FX_P0 + k] = 0;
+        sfm_patch.dt[type_id + FX_P0 + k] = (t == 1 && k == 2) ? 1u : 0u;   /* the delay's soft clip */
+    }
+}
+
 static void edit(int e, int32_t d)
 {
     int id = entry_id(e);
@@ -299,6 +327,8 @@ static void edit(int e, int32_t d)
     }
     v = f_clamp(v + (float)d * step, p.lo, p.hi);
     if (v != sfm_patch.v[id]) {
+        if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
+            fx_defaults(id, (int)v);    /* a new effect: Surge's defaults for it */
         sfm_patch.v[id] = v;            /* one float: the render reads it at its next block */
         if (structural(id))
             sfm_touch();
@@ -306,6 +336,225 @@ static void edit(int e, int32_t d)
             ui.scene = (int)v == 1;
         ui.dirty_main = ui.dirty_foot = 1;
     }
+}
+
+/* ================================================================ modulation (Surge's routings: source, target, depth)
+ * REC arms a source (the LFO or envelope on screen, else the last one; ALGO picks another) and K1-K4 then set its
+ * depth on the page's four, in the target's units as Surge's; a depth turned back to 0 removes the routing. SEQ lists
+ * the routings. A removed routing leaves its place (dst SFM_NP .. : skipped by the engine and not saved) for the
+ * next, so the render's tables (sfm_touch) never see entries move. */
+#define MOD_FREE 0xFFFFu
+static const uint8_t MSRC[] = {MS_LFO1, MS_LFO1 + 1, MS_LFO1 + 2, MS_LFO1 + 3, MS_LFO1 + 4, MS_LFO1 + 5,
+                               MS_SLFO1, MS_SLFO1 + 1, MS_SLFO1 + 2, MS_SLFO1 + 3, MS_SLFO1 + 4, MS_SLFO1 + 5,
+                               MS_AMPEG, MS_FILTEREG, MS_VELOCITY, MS_KEYTRACK, MS_MODWHEEL, MS_AFTERTOUCH,
+                               MS_PITCHBEND, MS_CTRL1, MS_CTRL1 + 1, MS_CTRL1 + 2, MS_CTRL1 + 3, MS_CTRL1 + 4,
+                               MS_CTRL1 + 5, MS_CTRL1 + 6, MS_CTRL1 + 7, MS_BREATH, MS_EXPRESSION, MS_RANDOM_BI,
+                               MS_ALT_BI, MS_RELVEL};
+
+static char *src_name(char *d, int src)
+{
+    if (src >= MS_LFO1 && src < MS_LFO1 + 6)
+        return put_int(put(d, "LFO "), src - MS_LFO1 + 1);
+    if (src >= MS_SLFO1 && src < MS_SLFO1 + 6)
+        return put_int(put(d, "S-LFO "), src - MS_SLFO1 + 1);
+    if (src >= MS_CTRL1 && src < MS_CTRL1 + 8)
+        return put_int(put(d, "MACRO "), src - MS_CTRL1 + 1);
+    switch (src) {
+    case MS_AMPEG: return put(d, "AMP EG");
+    case MS_FILTEREG: return put(d, "FILTER EG");
+    case MS_VELOCITY: return put(d, "VELOCITY");
+    case MS_KEYTRACK: return put(d, "KEYTRACK");
+    case MS_MODWHEEL: return put(d, "MODWHEEL");
+    case MS_AFTERTOUCH: return put(d, "AFTERTOUCH");
+    case MS_POLYAT: return put(d, "POLY AT");
+    case MS_PITCHBEND: return put(d, "PITCHBEND");
+    case MS_BREATH: return put(d, "BREATH");
+    case MS_EXPRESSION: return put(d, "EXPRESSION");
+    case MS_SUSTAIN: return put(d, "SUSTAIN");
+    case MS_RANDOM_BI: case MS_RANDOM_UNI: return put(d, "RANDOM");
+    case MS_ALT_BI: case MS_ALT_UNI: return put(d, "ALTERNATE");
+    case MS_RELVEL: return put(d, "REL VELOCITY");
+    case MS_TIMBRE: return put(d, "TIMBRE");
+    default: return put(d, "OTHER");
+    }
+}
+
+/* a target's section and name: "F1 CUTOFF" */
+static char *dst_name(char *d, int id)
+{
+    int i = id >= SC_A ? (id - SC_A) % S_N : -1;
+    if (i < 0)
+        d = put(d, "GLOBAL ");
+    else if (i >= S_OSC && i < S_OSC + 3 * O_N)
+        d = put(put_int(put(d, "OSC"), (i - S_OSC) / O_N + 1), " ");
+    else if (i >= S_FILT && i < S_FILT + 2 * F_N)
+        d = put(put_int(put(d, "F"), (i - S_FILT) / F_N + 1), " ");
+    else if (i >= S_ENV && i < S_ENV + 2 * E_N)
+        d = put(d, i < S_ENV + E_N ? "AEG " : "FEG ");
+    else if (i >= S_LFO && i < S_LFO + 12 * L_N) {
+        int l = (i - S_LFO) / L_N;
+        d = put(put_int(put(d, l < 6 ? "LFO" : "SLFO"), l % 6 + 1), " ");
+    }
+    return put(d, par_of(id).name);
+}
+
+static int modable(int id, const par_t *p)
+{
+    return id >= SC_A && id < SFM_NP && !stepped(p);
+}
+
+/* the routing of src (this scene's, for a scene source) to id, -1 none */
+static int mod_find(int src, int id)
+{
+    int i;
+    for (i = 0; i < sfm_patch.nmod; i++) {
+        const sfm_mod_t *m = &sfm_patch.mod[i];
+        if (m->dst == id && m->src == src && m->src_index == 0)
+            return i;
+    }
+    return -1;
+}
+
+/* the sums of the positive and of the negative depths on id (shown on its slider) */
+static void mod_span(int id, float *up, float *dn)
+{
+    int i;
+    *up = *dn = 0.0f;
+    for (i = 0; i < sfm_patch.nmod; i++) {
+        const sfm_mod_t *m = &sfm_patch.mod[i];
+        if (m->dst != id || m->muted)
+            continue;
+        if (m->depth > 0.0f)
+            *up += m->depth;
+        else
+            *dn -= m->depth;
+    }
+}
+
+/* a depth as Surge shows it: in the target's units */
+static void fmt_depth(char *d, const par_t *p, float v)
+{
+    float a = f_abs(v);
+    int dec = 2;
+    const char *u = "";
+    *d++ = v < 0.0f ? '-' : '+';
+    switch (p->fmt) {
+    case FM_SEMI: case FM_FREQ: dec = 1, u = " ST"; break;
+    case FM_TIME: case FM_RATE: u = " OCT"; break;
+    case FM_DB: dec = 1, u = " DB"; break;
+    case FM_CENT: dec = 0, u = " CT"; break;
+    case FM_PCT: case FM_BIP: case FM_AMP: a *= 100.0f, dec = 1, u = "%"; break;
+    default: break;
+    }
+    put(put_fix(d, a, dec), u);
+}
+
+static void mod_free(int i)
+{
+    sfm_mod_t *m = &sfm_patch.mod[i];
+    m->muted = 1;
+    m->depth = 0.0f;
+    m->dst = MOD_FREE;
+    while (sfm_patch.nmod > 0 && sfm_patch.mod[sfm_patch.nmod - 1].dst == MOD_FREE)
+        sfm_patch.nmod--;
+}
+
+/* K1-K4 with REC: the armed source's depth on the page entry e */
+static void mod_edit(int e, int32_t d)
+{
+    int id = entry_id(e), i;
+    par_t p;
+    float step;
+    sfm_mod_t *m;
+    if (id < 0)
+        return;
+    p = par_of(id);
+    if (!modable(id, &p)) {
+        app_say("NOT MODULATABLE", p.name);
+        return;
+    }
+    step = (p.hi - p.lo) * (1.0f / 200.0f) * (d > 1 || d < -1 ? 4.0f : 1.0f);
+    i = mod_find(ui.mod_src, id);
+    if (i < 0) {
+        for (i = 0; i < sfm_patch.nmod && sfm_patch.mod[i].dst != MOD_FREE; i++)
+            ;
+        if (i >= SFM_NMOD) {
+            app_say("NO ROOM", "128 ROUTINGS ALREADY");
+            return;
+        }
+        m = &sfm_patch.mod[i];
+        m->depth = 0.0f, m->src = (uint8_t)ui.mod_src, m->src_index = 0, m->src_scene = (uint8_t)ui.scene;
+        m->muted = 0;
+        m->dst = (uint16_t)id;          /* (the place is the engine's once nmod covers it and sfm_touch) */
+        if (i == sfm_patch.nmod)
+            sfm_patch.nmod++;
+    }
+    m = &sfm_patch.mod[i];
+    m->depth = f_clamp(m->depth + (float)d * step, p.lo - p.hi, p.hi - p.lo);
+    if (f_abs(m->depth) < 0.5f * step)
+        mod_free(i);
+    sfm_touch();
+    ui.dirty_main = ui.dirty_foot = 1;
+}
+
+/* REC: the source on screen armed (an LFO's page: that LFO; an envelope's: that envelope) */
+static void mod_arm(void)
+{
+    if (ui.page == PG_LFO)
+        ui.mod_src = ui.sub[PG_LFO] < 6 ? MS_LFO1 + ui.sub[PG_LFO] : MS_SLFO1 + ui.sub[PG_LFO] - 6;
+    else if (ui.page == PG_ENV)
+        ui.mod_src = ui.sub[PG_ENV] ? MS_FILTEREG : MS_AMPEG;
+    else if (!ui.mod_src)
+        ui.mod_src = MS_LFO1;
+}
+
+static void mod_next_src(int d)
+{
+    int n = (int)sizeof MSRC, k;
+    for (k = 0; k < n && MSRC[k] != ui.mod_src; k++)
+        ;
+    ui.mod_src = MSRC[(((k == n ? 0 : k) + d) % n + n) % n];
+    ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
+}
+
+/* the routing list: this scene's targets and the globals */
+static int mods_list(int *out)
+{
+    int i, n = 0;
+    for (i = 0; i < sfm_patch.nmod; i++) {
+        int dst = sfm_patch.mod[i].dst;
+        if (dst == MOD_FREE)
+            continue;
+        if (dst >= SC_A && (dst >= SC_B) != ui.scene)
+            continue;
+        out[n++] = i;
+    }
+    return n;
+}
+
+static void mods_input(int j, int32_t d)
+{
+    static int l[SFM_NMOD];
+    int n = mods_list(l), i;
+    sfm_mod_t *m;
+    if (!n)
+        return;
+    if (ui.mod_cur >= n)
+        ui.mod_cur = n - 1;
+    i = l[ui.mod_cur];
+    m = &sfm_patch.mod[i];
+    if (j == 0) {
+        par_t p = par_of(m->dst);
+        float step = (p.hi - p.lo) * (1.0f / 200.0f) * (d > 1 || d < -1 ? 4.0f : 1.0f);
+        m->depth = f_clamp(m->depth + (float)d * step, p.lo - p.hi, p.hi - p.lo);
+    } else if (j == 1) {
+        m->muted = d > 0;
+    } else if (j == 3 && d > 0) {
+        mod_free(i);
+        app_say("ROUTING", "REMOVED");
+    }
+    sfm_touch();
+    ui.dirty_main = ui.dirty_foot = 1;
 }
 
 /* ================================================================ input */
@@ -378,7 +627,7 @@ static void set_scene(int sc)
 
 static void input(void)
 {
-    static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE};
+    static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP};
     uint32_t b = plat_buttons(), press = b & ~ui.btn;
     int32_t d;
     int j, pg;
@@ -390,17 +639,31 @@ static void input(void)
         ui.oct++, ui.dirty_top = 1, settings_touch();
     if (press & 1u << B_PLAY)
         set_scene(!ui.scene);
+    if (press & 1u << B_REC) {          /* modulation: on, with the source on screen armed; off */
+        ui.mod_on = !ui.mod_on;
+        if (ui.mod_on) {
+            char t[24];
+            mod_arm();
+            src_name(t, ui.mod_src);
+            app_say("MOD: K1-K4 SET DEPTH", t);
+        }
+        ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
+    }
     if (ui.page == PG_SAVE && press & 1u << B_SAVE) {
         app_say(save_user(ui.save_slot) ? "NOT SAVED" : "SAVED", sfm_patch.name);
         if (!user_name[ui.save_slot][0])
             app_say("NOT SAVED", "THE STORE IS FULL");
         else
-            ui.patch = (int)bank_n + ui.save_slot, settings_save();
+            ui.patch = (int)bank_n + ui.save_slot, view_sync(), settings_save();
         go_page(PG_BROWSE);
         press = 0;
     }
     for (pg = 0; pg < NPG; pg++)
         if (press & 1u << PB[pg]) {
+            if (ui.page == pg && pg == PG_BROWSE) {   /* HOME again: factory or user patches */
+                browse_bank();
+                break;
+            }
             if (ui.page == pg) {        /* the page's button again: its next oscillator, filter, envelope, LFO */
                 ui.sub[pg] = (ui.sub[pg] + 1) % page_subs(pg);
                 ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
@@ -423,48 +686,15 @@ static void input(void)
             ui.save_slot = ((ui.save_slot + d) % SFM_USER_N + SFM_USER_N) % SFM_USER_N;
             ui.dirty_main = ui.dirty_foot = 1;
         } else {
-            choose(ui.patch + d);
+            browse(d);
         }
     }
     d = plat_enc(EN_ALGO);
     if (d) {
-        if (ui.page == PG_BROWSE) {     /* the first patch of the next (or this, back) category */
-            const char *nm, *ct;
-            char cur[24];
-            int i = ui.patch, n = npatches(), k, step = d > 0 ? 1 : -1;
-            uint32_t len;
-            const uint8_t *p = bank_patch((uint32_t)i, &len);
-            cur[0] = 0;
-            if (p) {
-                packed_names(p, len, &nm, &ct);
-                for (k = 0; ct[k] && k < 23; k++)
-                    cur[k] = ct[k];
-                cur[k] = 0;
-            }
-            for (k = 0; k < n; k++) {
-                i += step;
-                if (i < 0 || i >= (int)bank_n)
-                    break;
-                p = bank_patch((uint32_t)i, &len);
-                packed_names(p, len, &nm, &ct);
-                if (!ui_eq(ct, cur))
-                    break;
-            }
-            if (step < 0 && i >= 0 && i < (int)bank_n) {   /* back: that category's first */
-                p = bank_patch((uint32_t)i, &len);
-                packed_names(p, len, &nm, &ct);
-                for (k = 0; ct[k] && k < 23; k++)
-                    cur[k] = ct[k];
-                cur[k] = 0;
-                while (i > 0) {
-                    p = bank_patch((uint32_t)(i - 1), &len);
-                    packed_names(p, len, &nm, &ct);
-                    if (!ui_eq(ct, cur))
-                        break;
-                    i--;
-                }
-            }
-            choose(i < 0 ? npatches() - 1 : i >= npatches() ? 0 : i);
+        if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {
+            mod_next_src(d > 0 ? 1 : -1);
+        } else if (ui.page == PG_BROWSE) {
+            browse_cat(d > 0 ? 1 : -1);
         } else if (page_subs(ui.page) > 1) {
             int n = page_subs(ui.page);
             ui.sub[ui.page] = ((ui.sub[ui.page] + d) % n + n) % n;
@@ -474,7 +704,13 @@ static void input(void)
     d = plat_enc(EN_SELECT);
     if (d) {
         if (ui.page == PG_BROWSE) {
-            choose(ui.patch + d);
+            browse(d);
+        } else if (ui.page == PG_MODS) {
+            static int l[SFM_NMOD];
+            int n = mods_list(l);
+            if (n)
+                ui.mod_cur = ((ui.mod_cur + d) % n + n) % n;
+            ui.dirty_main = ui.dirty_foot = 1;
         } else if (ui.page != PG_SAVE) {
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             ui.row[ui.page] = ((ui.row[ui.page] + d) % r.rows + r.rows) % r.rows;
@@ -487,16 +723,21 @@ static void input(void)
             continue;
         if (ui.page == PG_BROWSE) {
             if (j == 0)
-                choose(ui.patch + d);
+                browse(d);
         } else if (ui.page == PG_SAVE) {
             if (j == 0) {
                 ui.save_slot = ((ui.save_slot + d) % SFM_USER_N + SFM_USER_N) % SFM_USER_N;
                 ui.dirty_main = ui.dirty_foot = 1;
             }
+        } else if (ui.page == PG_MODS) {
+            mods_input(j, d);
         } else {
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             int row = ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0;
-            edit(r.p[row][j], d);
+            if (ui.mod_on)
+                mod_edit(r.p[row][j], d);
+            else
+                edit(r.p[row][j], d);
         }
     }
 }
@@ -517,7 +758,7 @@ static void text_in(int32_t x, int32_t y, const felucca_font_t *f, const char *s
 /* ================================================================ pictures */
 static int16_t pic[240];                /* y of each column in the picture, -1 none */
 static int16_t pic2[240];               /* a second trace (filter 2), -1 none */
-#define PIC_H 92
+#define PIC_H (MAIN_H - HEAD_H - 2)   /* the whole page under its title: K1-K4's names are in the footer */
 
 static void pic_clear(void)
 {
@@ -579,6 +820,8 @@ static void filt_resp(int f, int16_t *out)
     filt_set(&ft, t, (int)sc[S_FILT + f * F_N + F_SUBTYPE], cut, res);
     if (ft.unit == FU_NONE || ft.unit == FU_COMB || ft.unit == FU_SNH)
         return;
+    (void)filt_tick(&ft, 0.0f);         /* (a reset filter's saturation state is 0 until its first sample, as Surge's:
+                                         * an impulse there would be lost) */
     for (k = 0; k < 512; k++)
         ir[k] = filt_tick(&ft, k == 0 ? 1.0f : 0.0f);
     for (x = 0; x < 240; x += 2) {      /* 20 Hz .. 20 kHz, Goertzel at each */
@@ -697,6 +940,10 @@ static void draw_top(void)
     cv_blit(0, 0);
 }
 
+static const char *const FXSLOT[16] = {"A INSERT 1", "A INSERT 2", "B INSERT 1", "B INSERT 2", "SEND 1", "SEND 2",
+                                        "GLOBAL 1", "GLOBAL 2", "A INSERT 3", "A INSERT 4", "B INSERT 3", "B INSERT 4",
+                                        "SEND 3", "SEND 4", "GLOBAL 3", "GLOBAL 4"};
+
 static void page_title(char *t)
 {
     static const char *const LN[12] = {"LFO 1", "LFO 2", "LFO 3", "LFO 4", "LFO 5", "LFO 6",
@@ -705,7 +952,10 @@ static void page_title(char *t)
     char *e;
     int s = ui.sub[ui.page];
     switch (ui.page) {
-    case PG_BROWSE: put(t, "PATCH BROWSER"); break;
+    case PG_BROWSE:
+        e = put(t, ui.bank ? "USER: " : "FACTORY: ");
+        put(e, ui.cat == CAT_ALL ? "ALL" : ui.cat < NCAT ? cat_name[ui.cat] : "");
+        break;
     case PG_OSC: {
         int ty = (int)sc[S_OSC + s * O_N + O_TYPE];
         e = put(t, "OSC ");
@@ -731,6 +981,9 @@ static void page_title(char *t)
     }
     case PG_GLO: put(t, "SCENE / GLOBAL"); break;
     case PG_SAVE: put(t, "SAVE PATCH"); break;
+    case PG_MODS: put(put(t, ui.scene ? "SCENE B" : "SCENE A"), " MOD ROUTINGS"); break;
+    case PG_FX: put(put(put(t, "FX "), FXSLOT[s]), sfm_fx_played((int)sfm_patch.v[G_FX + s * FX_N]) ||
+                    !(int)sfm_patch.v[G_FX + s * FX_N] ? "" : " (NOT PLAYED)"); break;
     default: t[0] = 0; break;
     }
 }
@@ -755,14 +1008,14 @@ static void patch_line(int i, const char **nm, const char **ct)
 
 static void draw_list(int32_t oy)
 {
-    int n = npatches(), first = ui.patch - 4, line;
+    int pos = view_pos(), first = (pos < 0 ? 0 : pos) - 4, line;
     (void)oy;
+    if (first > view_n - 9)
+        first = view_n - 9;
     if (first < 0)
         first = 0;
-    if (first > n - 9)
-        first = n - 9 < 0 ? 0 : n - 9;
-    for (line = 0; line < 9 && first + line < n; line++) {
-        int i = first + line, y = HEAD_H + 2 + line * 16, cur = i == ui.patch;
+    for (line = 0; line < 9 && first + line < view_n; line++) {
+        int i = view[first + line], y = HEAD_H + 2 + line * 16, cur = i == ui.patch;
         const char *nm, *ct;
         patch_line(i, &nm, &ct);
         if (cur)
@@ -789,6 +1042,57 @@ static void draw_save(void)
             cv_rect(0, y, 240, 17, S_ORANGE);
         cv_text(4, y, &FONT_XS, t, cur ? S_BLACK : S_LABEL);
         cv_text(70, y, &FONT_XS, user_name[s][0] ? user_name[s] : "(EMPTY)", cur ? S_BLACK : S_TEXT);
+    }
+}
+
+/* Surge's FX grid: scene A's inserts, scene B's, the sends, the globals; the slot edited in orange */
+static void draw_fx(void)
+{
+    static const char *const COL[4] = {"A INSERT", "B INSERT", "SEND", "GLOBAL"};
+    int c, r;
+    for (c = 0; c < 4; c++) {
+        cv_text(4 + c * 59, HEAD_H + 4, &FONT_T, COL[c], S_LABEL);
+        for (r = 0; r < 4; r++) {
+            int s = (r < 2 ? 0 : 8) + c * 2 + (r & 1), t = (int)sfm_patch.v[G_FX + s * FX_N], y = HEAD_H + 20 + r * 30;
+            int cur = s == ui.sub[PG_FX], off = !t || ((int)sfm_patch.v[G_FX_DISABLE] >> s & 1);
+            uint16_t bg = cur ? S_ORANGE : off ? S_LINE : S_PANEL, fg = cur ? S_BLACK : off ? S_LABEL : S_TEXT;
+            cv_rect(2 + c * 59, y, 56, 26, bg);
+            text_in(5 + c * 59, y + 6, &FONT_T, t > 0 && t < NFXT ? N_FXT[t] : "-", 52, fg);
+        }
+    }
+}
+
+static void draw_mods(void)
+{
+    static int l[SFM_NMOD];
+    int n = mods_list(l), first, line;
+    if (!n) {
+        cv_text(8, HEAD_H + 20, &FONT_XS, "NO ROUTINGS IN THIS SCENE", S_LABEL);
+        cv_text(8, HEAD_H + 44, &FONT_T, "REC ON A PAGE ARMS A SOURCE (ALGO", S_LABEL);
+        cv_text(8, HEAD_H + 58, &FONT_T, "PICKS ANOTHER), THEN K1-K4 SET DEPTH", S_LABEL);
+        return;
+    }
+    if (ui.mod_cur >= n)
+        ui.mod_cur = n - 1;
+    first = ui.mod_cur - 4;
+    if (first > n - 9)
+        first = n - 9;
+    if (first < 0)
+        first = 0;
+    for (line = 0; line < 9 && first + line < n; line++) {
+        const sfm_mod_t *m = &sfm_patch.mod[l[first + line]];
+        int y = HEAD_H + 2 + line * 16, cur = first + line == ui.mod_cur;
+        uint16_t c = cur ? S_BLACK : m->muted ? S_LABEL : S_TEXT;
+        char a[24], b[40], dp[16];
+        par_t p = par_of(m->dst);
+        src_name(a, m->src);
+        dst_name(b, m->dst);
+        fmt_depth(dp, &p, m->depth);
+        if (cur)
+            cv_rect(0, y, 240, 16, S_MOD);
+        text_in(4, y + 2, &FONT_T, a, 62, c);
+        text_in(68, y + 2, &FONT_T, b, 110, c);
+        text_in(180, y + 2, &FONT_T, m->muted ? "MUTED" : dp, 58, c);
     }
 }
 
@@ -848,27 +1152,6 @@ static void draw_glo(void)
     }
 }
 
-/* the rows of the page, in the main area's lower part */
-static void draw_rows(void)
-{
-    rows_t r = page_rows(ui.page, ui.sub[ui.page]);
-    int i, cur = ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0, y0 = HEAD_H + PIC_H + 2;
-    int first = cur > 2 ? cur - 2 : 0;
-    for (i = first; i < r.rows && i < first + 3; i++) {
-        int y = y0 + (i - first) * 18, j;
-        if (i == cur)
-            cv_rect(0, y, 3, 16, S_ORANGE);
-        for (j = 0; j < 4; j++) {
-            int id = entry_id(r.p[i][j]);
-            par_t p;
-            if (id < 0)
-                continue;
-            p = par_of(id);
-            text_in(6 + j * 59, y + 2, &FONT_T, p.name, 56, i == cur ? S_TEXT : S_LABEL);
-        }
-    }
-}
-
 static void draw_trace(const int16_t *tr, uint16_t c, int32_t oy)
 {
     int x, py = -1;
@@ -898,10 +1181,29 @@ static void draw_main(void)
         cv_begin(240, MAIN_H / 2, S_BG);
         cv_oy = -oy;                    /* the whole area's coordinates; this half keeps its own rows */
         cv_rect(0, 0, 240, HEAD_H, S_PANEL);
-        cv_text(4, 1, &FONT_XS, t, S_ORANGE);
+        if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {
+            char m[24];                 /* the armed source, in Surge's modulation green */
+            int w;
+            src_name(m, ui.mod_src);
+            w = text_w(&FONT_XS, m);
+            cv_rect(0, 0, w + 8, HEAD_H, S_MOD);
+            cv_text(4, 1, &FONT_XS, m, S_BLACK);
+            text_in(w + 12, 1, &FONT_XS, t, 160 - w, S_ORANGE);
+        } else
+            cv_text(4, 1, &FONT_XS, t, S_ORANGE);
+        if (ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {   /* SELECT turns the pages of four */
+            rows_t r = page_rows(ui.page, ui.sub[ui.page]);
+            char pg[16], *e = put(pg, "PAGE ");
+            e = put_int(e, (ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0) + 1);
+            e = put(e, "/");
+            put_int(e, r.rows);
+            cv_text(236 - text_w(&FONT_XS, pg), 1, &FONT_XS, pg, S_TEXT);
+        }
         switch (ui.page) {
         case PG_BROWSE: draw_list(oy); break;
         case PG_SAVE: draw_save(); break;
+        case PG_MODS: draw_mods(); break;
+        case PG_FX: draw_fx(); break;
         case PG_MIX: draw_mix(); break;
         case PG_GLO: draw_glo(); break;
         default:
@@ -910,12 +1212,9 @@ static void draw_main(void)
                 draw_trace(pic2, S_LABEL, oy);
             draw_trace(pic, S_ORANGE, oy);
             if (ui.page == PG_FILT && pic[0] < 0)
-                cv_text(70, HEAD_H + 36, &FONT_XS, "NO RESPONSE TO DRAW", S_LABEL);
-            draw_rows();
+                cv_text(70, HEAD_H + 60, &FONT_XS, "NO RESPONSE TO DRAW", S_LABEL);
             break;
         }
-        if (ui.page == PG_MIX || ui.page == PG_GLO)
-            draw_rows();
         cv_oy = 0;
         cv_blit(0, MAIN_Y + (uint32_t)oy);
     }
@@ -928,17 +1227,21 @@ static void draw_foot(void)
     int j;
     cv_begin(240, FOOT_H, S_BG);
     cv_rect(0, 0, 240, 1, S_PANEL);
-    if (ui.page == PG_BROWSE || ui.page == PG_SAVE) {
+    if (ui.page == PG_BROWSE || ui.page == PG_SAVE || ui.page == PG_MODS) {
         char *e;
         if (ui.page == PG_BROWSE) {
-            e = put(t, ui.patch < (int)bank_n ? "FACTORY " : "USER ");
-            e = put_int(e, ui.patch < (int)bank_n ? ui.patch + 1 : ui.patch - (int)bank_n + 1);
-            e = put(e, "/");
-            put_int(e, ui.patch < (int)bank_n ? (int)bank_n : SFM_USER_N);
+            int k = view_pos();
+            e = put_int(t, k < 0 ? 0 : k + 1);
+            e = put(e, " / ");
+            put_int(e, view_n);
             cv_text(4, 4, &FONT_XS, t, S_TEXT);
-            cv_text(4, 21, &FONT_T, "PRESET: PATCH   ALGO: CATEGORY", S_LABEL);
+            cv_text(4, 21, &FONT_T, ui.bank ? "PRESET: PATCH  ALGO: CATEGORY  HOME: FACTORY"
+                                             : "PRESET: PATCH  ALGO: CATEGORY  HOME: USER", S_LABEL);
             if (!bank)
                 cv_text(150, 4, &FONT_T, "NO FACTORY BANK", S_ORANGE);
+        } else if (ui.page == PG_MODS) {
+            cv_text(4, 4, &FONT_XS, "K1 DEPTH  K2 MUTE  K4 REMOVE", S_TEXT);
+            cv_text(4, 21, &FONT_T, "SELECT: ROUTING   REC ON A PAGE: ADD", S_LABEL);
         } else {
             cv_text(4, 4, &FONT_XS, "SAVE: SAVE HERE", S_TEXT);
             cv_text(4, 21, &FONT_T, "PRESET / K1: SLOT  OTHER: LEAVE", S_LABEL);
@@ -960,8 +1263,17 @@ static void draw_foot(void)
             p = par_of(id);
             v = sfm_patch.v[id];
             text_in(x + 3, 2, &FONT_T, p.name, 50, S_LABEL);
-            fmt_val(t, &p, v);
-            text_in(x + 3, 15, &FONT_T, t, 56, S_TEXT);
+            if (ui.mod_on) {            /* the armed source's depth here, in green */
+                int k = mod_find(ui.mod_src, id);
+                if (!modable(id, &p))
+                    put(t, "-");
+                else
+                    fmt_depth(t, &p, k < 0 ? 0.0f : sfm_patch.mod[k].depth);
+                text_in(x + 3, 15, &FONT_T, t, 56, S_MOD);
+            } else {
+                fmt_val(t, &p, v);
+                text_in(x + 3, 15, &FONT_T, t, 56, S_TEXT);
+            }
             /* the slider: its track, the value from zero (or the bottom), Surge's handle */
             cv_rect(x + 3, 32, 54, 3, S_PANEL);
             a = (v - p.lo) / (p.hi - p.lo);
@@ -972,8 +1284,22 @@ static void draw_foot(void)
                 cv_rect(x0, 32, x1 - x0 + 1, 3, S_ORANGE);
                 cv_rect(x + 2 + (int)(a * 54.0f), 30, 3, 7, S_TEXT);
             }
-            if (modulated(id))
-                cv_rect(x + 53, 4, 4, 4, S_MOD);
+            {                           /* modulation, as Surge draws it: a green bar from the value as far as the
+                                         * depths reach (with REC, the armed source's alone) */
+                float up, dn, r = p.hi - p.lo;
+                if (ui.mod_on) {
+                    int k = mod_find(ui.mod_src, id);
+                    float dd = k < 0 ? 0.0f : sfm_patch.mod[k].depth;
+                    up = dd > 0.0f ? dd : 0.0f, dn = dd < 0.0f ? -dd : 0.0f;
+                } else
+                    mod_span(id, &up, &dn);
+                if (up > 0.0f || dn > 0.0f) {
+                    float lo = f_clamp(a - dn / r, 0.0f, 1.0f), hi = f_clamp(a + up / r, 0.0f, 1.0f);
+                    int x0 = x + 3 + (int)(lo * 54.0f), x1 = x + 3 + (int)(hi * 54.0f);
+                    cv_rect(x0, 27, x1 - x0 + 1, 2, S_MOD);
+                    cv_rect(x + 53, 4, 4, 4, S_MOD);
+                }
+            }
         }
     }
     cv_blit(0, FOOT_Y);
@@ -983,12 +1309,17 @@ static void draw_foot(void)
 void app_frame(void)
 {
     static uint32_t msg_was, cpu_at;
+    static int was_loaded = 1;
     int v;
     input();
     if (ui.want >= 0 && load_now(ui.want)) {
         ui.want = -1;
         ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
     }
+    v = sfm_loaded();
+    if (v && !was_loaded)               /* the render took the patch: draw its name, its pages */
+        ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
+    was_loaded = v;
     if (rx.save && sfm_loaded()) {
         int s = rx.save - 1;
         rx.save = 0;
@@ -996,6 +1327,7 @@ void app_frame(void)
             app_say("LOADED, NOT SAVED", "THE STORE IS FULL");
         else {
             ui.patch = (int)bank_n + s;
+            view_sync();
             settings_save();
             app_say("SAVED TO USER", user_name[s]);
             ui.dirty_main = ui.dirty_foot = 1;
@@ -1039,8 +1371,9 @@ void app_frame(void)
         draw_foot();
     }
     {
-        static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE};
-        plat_leds(1u << PB[ui.page] | (ui.scene ? 1u << B_PLAY : LED_PLAY_GREEN), ui.keys);
+        static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP};
+        plat_leds(1u << PB[ui.page] | (ui.mod_on ? 1u << B_REC : 0u) | (ui.scene ? 1u << B_PLAY : LED_PLAY_GREEN),
+                  ui.keys);
         plat_play_red(ui.scene);
     }
 }
@@ -1070,6 +1403,19 @@ int app_expect(const char *what, int *got)
         if (id >= SFM_NP)
             return 0;
         *got = (int)(sfm_patch.v[id] * 100.0f + (sfm_patch.v[id] < 0.0f ? -0.5f : 0.5f));
+    } else if (ui_eq(what, "nmod")) {
+        int i, n = 0;
+        for (i = 0; i < sfm_patch.nmod; i++)
+            n += sfm_patch.mod[i].dst != MOD_FREE;
+        *got = n;
+    } else if (ui_eq(what, "mod_on")) {
+        *got = ui.mod_on;
+    } else if (ui_eq(what, "bank")) {
+        *got = ui.bank;
+    } else if (ui_eq(what, "view_n")) {
+        *got = view_n;
+    } else if (ui_eq(what, "in_view")) {
+        *got = view_pos() >= 0;
     } else if (ui_eq(what, "user_saved")) {
         int i, n = 0;
         for (i = 0; i < SFM_USER_N; i++)

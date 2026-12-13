@@ -534,8 +534,9 @@ void sfm_patch_limits(sfm_patch_t *p)
         }
     }
     for (i = 0; i < 16; i++)
-        if ((int)p->v[G_FX + i * FX_N] != 0 && !((int)p->v[G_FX_DISABLE] >> i & 1))
-            lim |= LIM_FX;
+        if ((int)p->v[G_FX + i * FX_N] != 0 && !((int)p->v[G_FX_DISABLE] >> i & 1) &&
+            !sfm_fx_played((int)p->v[G_FX + i * FX_N]))
+            lim |= LIM_FX;              /* an effect SurgeFM does not play yet */
     if ((int)p->v[G_POLYLIMIT] > 8)
         lim |= 0;                       /* the FM-1 plays 8 voices: not flagged, every patch would be */
     p->limited = (uint16_t)lim;
@@ -626,6 +627,8 @@ uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n)
     }
     for (i = 0; i < p->nmod; i++) {
         const sfm_mod_t *m = &p->mod[i];
+        if (m->dst >= SFM_NP)
+            continue;                   /* (a routing removed in the editor: its place kept free) */
         ROOM(11);
         w8(&o, 3), w16(&o, sfm_pkey(m->dst)), w8(&o, m->src), w8(&o, m->src_scene), w8(&o, m->src_index),
             w8(&o, m->muted), wf(&o, m->depth);

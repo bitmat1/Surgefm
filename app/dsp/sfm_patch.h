@@ -22,6 +22,8 @@ enum {
     G_N = G_FX + 16 * 13
 };
 enum { FX_TYPE, FX_P0, FX_N = 13 };
+/* the Surge effect types SurgeFM plays (sfm_fx.c): delay, reverb 1, phaser, distortion, EQ, conditioner, chorus */
+static inline int sfm_fx_played(int t) { return t == 1 || t == 2 || t == 3 || t == 5 || t == 6 || t == 8 || t == 9; }
 enum { SM_SINGLE, SM_SPLIT, SM_DUAL, SM_CHSPLIT };
 
 /* ---------------------------------------------------------------- a scene's parameters */

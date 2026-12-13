@@ -233,10 +233,80 @@ static par_t par_scene(const float *sc, int i)
     return p;
 }
 
+/* the effects: Surge's types (sfm_fx.c plays those marked) and each one's twelve parameters, in Surge's units */
+static const char *const N_FXT[] = {"OFF", "DELAY", "REVERB 1", "PHASER", "ROTARY*", "DISTORTION", "EQ", "FREQ SHIFT*",
+                                    "CONDITIONER", "CHORUS", "VOCODER*", "REVERB 2*", "FLANGER*", "RING MOD*",
+                                    "AIRWINDOWS*", "NEURON*", "GRAPHIC EQ*", "RESONATOR*", "CHOW*", "EXCITER*",
+                                    "ENSEMBLE*", "COMBULATOR*", "NIMBUS*", "TAPE*", "TREEMONSTER*", "WAVESHAPER*",
+                                    "MS TOOL*", "SPRING VERB*", "BONSAI*", "AUDIO IN*", "FLOATY DLY*", "CONVOLUTION*"};
+#define NFXT ((int)(sizeof N_FXT / sizeof N_FXT[0]))
+static const char *const N_FXWS[] = {"SOFT", "HARD", "ASYM", "SINE", "DIGITAL"};
+static const char *const N_PHW[] = {"SINE", "TRI", "SAW", "RAMP", "SQUARE", "NOISE", "S&H"};
+typedef struct {
+    const char *name;
+    int8_t lo, hi;
+    uint8_t fmt;
+} fxp_t;
+#define T_ FM_TIME
+static const fxp_t FXP[10][12] = {
+    {{0}},
+    {{"LEFT", -8, 5, T_}, {"RIGHT", -8, 5, T_}, {"FEEDBACK", 0, 1, FM_PCT}, {"CROSSFEED", 0, 1, FM_PCT},
+     {"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MOD RATE", -7, 9, FM_RATE},
+     {"MOD DEPTH", 0, 2, FM_SEMI}, {"CHANNEL", -1, 1, FM_BIP}, {0}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB}},
+    {{"PRE-DELAY", -8, 1, T_}, {"SHAPE", 0, 3, FM_INT}, {"SIZE", 0, 1, FM_PCT}, {"DECAY", -4, 6, T_},
+     {"DAMPING", 0, 1, FM_PCT}, {"LOW CUT", -72, 70, FM_FREQ}, {"PEAK FREQ", -72, 70, FM_FREQ},
+     {"PEAK GAIN", -24, 24, FM_DB}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
+     {0}},
+    {{"CENTER", -1, 1, FM_BIP}, {"FEEDBACK", -1, 1, FM_BIP}, {"SHARPNESS", -1, 1, FM_BIP}, {"RATE", -7, 9, FM_RATE},
+     {"DEPTH", 0, 2, FM_PCT}, {"STEREO", 0, 1, FM_PCT}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
+     {"STAGES", 1, 16, FM_INT}, {"SPREAD", 0, 1, FM_PCT}, {"WAVE", 0, 6, FM_LIST}, {"TONE", -1, 1, FM_BIP}},
+    {{0}},
+    {{"PRE GAIN", -48, 48, FM_DB}, {"PRE FREQ", -72, 70, FM_FREQ}, {"PRE BW", 0, 5, FM_RATIO},
+     {"PRE HICUT", -72, 70, FM_FREQ}, {"DRIVE", -24, 24, FM_DB}, {"FEEDBACK", -1, 1, FM_BIP},
+     {"POST GAIN", -48, 48, FM_DB}, {"POST FREQ", -72, 70, FM_FREQ}, {"POST BW", 0, 5, FM_RATIO},
+     {"POST HICUT", -72, 70, FM_FREQ}, {"GAIN", -24, 24, FM_DB}, {"MODEL", 0, 4, FM_LIST}},
+    {{"GAIN 1", -48, 48, FM_DB}, {"FREQ 1", -72, 70, FM_FREQ}, {"BW 1", 0, 5, FM_RATIO}, {"GAIN 2", -48, 48, FM_DB},
+     {"FREQ 2", -72, 70, FM_FREQ}, {"BW 2", 0, 5, FM_RATIO}, {"GAIN 3", -48, 48, FM_DB},
+     {"FREQ 3", -72, 70, FM_FREQ}, {"BW 3", 0, 5, FM_RATIO}, {"GAIN", -48, 48, FM_DB}, {"MIX", 0, 1, FM_PCT}, {0}},
+    {{0}},
+    {{"BASS", -12, 12, FM_DB}, {"TREBLE", -12, 12, FM_DB}, {"WIDTH", -1, 1, FM_BIP}, {"BALANCE", -1, 1, FM_BIP},
+     {"THRESHOLD", -48, 0, FM_DB}, {"ATTACK", -1, 1, FM_BIP}, {"RELEASE", -1, 1, FM_BIP}, {"GAIN", -48, 48, FM_DB},
+     {"SIDE LOW CUT", -72, 70, FM_FREQ}, {0}, {0}, {0}},
+    {{"TIME", -11, -3, T_}, {"RATE", -7, 9, FM_RATE}, {"DEPTH", 0, 1, FM_PCT}, {"FEEDBACK", 0, 1, FM_PCT},
+     {"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
+     {0}, {0}, {0}, {0}},
+};
+#undef T_
+
+static par_t par_fx(int i)              /* G_FX + slot * FX_N + k */
+{
+    int s = (i - G_FX) / FX_N, k = (i - G_FX) % FX_N, t = (int)sfm_patch.v[G_FX + s * FX_N + FX_TYPE];
+    par_t p = {"-", 0, 1, FM_PCT, 0, 0};
+    if (k == FX_TYPE) {
+        p.name = "TYPE", p.hi = (float)(NFXT - 1), p.fmt = FM_LIST, p.n = NFXT, p.names = N_FXT;
+        return p;
+    }
+    if (t < 0 || t >= 10 || !FXP[t][k - 1].name)
+        return p;
+    p.name = FXP[t][k - 1].name, p.lo = FXP[t][k - 1].lo, p.hi = FXP[t][k - 1].hi, p.fmt = FXP[t][k - 1].fmt;
+    if (t == 5 && k - 1 == 11)
+        p.n = 5, p.names = N_FXWS;
+    if (t == 3 && k - 1 == 10)
+        p.n = 7, p.names = N_PHW;
+    return p;
+}
+
+static const char *const N_FXBY[] = {"ALL FX", "NO SENDS", "SCENE ONLY", "NO FX"};
 static par_t par_global(int i)
 {
     par_t p = {"-", 0, 1, FM_PCT, 0, 0};
+    if (i >= G_FX && i < G_N)
+        return par_fx(i);
     switch (i) {
+    case G_VOLUME_FX1: case G_VOLUME_FX2: case G_VOLUME_FX3: case G_VOLUME_FX4:
+        p.name = "RETURN", p.fmt = FM_AMP;
+        break;
+    case G_FX_BYPASS: p.name = "FX BYPASS", p.hi = 3, p.fmt = FM_LIST, p.n = 4, p.names = N_FXBY; break;
     case G_VOLUME: p.name = "VOLUME", p.lo = -48, p.hi = 0, p.fmt = FM_DB; break;
     case G_SCENE_ACTIVE: p.name = "ACTIVE SCENE", p.fmt = FM_LIST, p.n = 2, p.names = N_SCENE; break;
     case G_SCENEMODE: p.name = "SCENE MODE", p.hi = 3, p.fmt = FM_LIST, p.n = 4, p.names = N_SMODE; break;

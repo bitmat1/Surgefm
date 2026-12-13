@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SurgeFM's librarian: every Surge XT patch it can find online (Surge's own repository: the factory patches and the
+     third-party ones), sorted and filtered by category, auditioned on the FM-1, and a factory bank built from them
+     sent to it in place of the built-in one (app/app.c's SysEx: 05, patches to 0x7F, 07; 08 the built-in bank again).
+     Open it in Chrome or Edge with the FM-1 on USB. factory_bank.js (host/mkbank.c --list) is the built-in bank. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SurgeFM librarian</title>
+<script src="factory_bank.js"></script>
+<style>
+  :root { --bg: #151515; --panel: #393b45; --row: #1e1f24; --label: #979797; --text: #cdced4; --orange: #ff9000;
+          --green: #2bd96b; --red: #ff4a4a; }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; margin: 0; height: 100vh;
+         display: flex; flex-direction: column; }
+  header { background: var(--panel); padding: 8px 16px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  header h1 { color: var(--orange); font-size: 17px; margin: 0 8px 0 0; }
+  header .dev { color: var(--label); }
+  main { flex: 1; display: grid; grid-template-columns: 3fr 2fr; gap: 12px; padding: 12px; min-height: 0; }
+  section { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: #1a1b20; border: 1px solid var(--panel); }
+  section h2 { font-size: 14px; margin: 0; padding: 8px 10px; background: var(--panel); color: var(--orange);
+               display: flex; justify-content: space-between; }
+  section h2 span { color: var(--label); font-weight: 400; }
+  .tools { display: flex; gap: 6px; padding: 8px 10px; flex-wrap: wrap; align-items: center; }
+  .list { flex: 1; overflow: auto; min-height: 0; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  #bank th:first-child { width: 3.5em; }
+  th { position: sticky; top: 0; background: #26272e; color: var(--label); text-align: left; font-weight: 500;
+       padding: 5px 8px; cursor: pointer; user-select: none; white-space: nowrap; }
+  th.on { color: var(--orange); }
+  td { padding: 3px 8px; border-bottom: 1px solid var(--row); white-space: nowrap; overflow: hidden;
+       text-overflow: ellipsis; }
+  tr { cursor: default; }
+  tr.sel td { background: #4a3410; color: #fff; }
+  tr:hover td { background: #2a2b33; }
+  tr.sel:hover td { background: #5a4012; }
+  td.n { color: var(--label); width: 3em; text-align: right; }
+  td.new { color: var(--green); }
+  select, input, button { font: inherit; }
+  select, input[type=search] { background: #222; color: var(--text); border: 1px solid var(--panel); padding: 4px 6px; }
+  input[type=search] { flex: 1; min-width: 140px; }
+  button { background: var(--panel); color: var(--text); border: 0; padding: 5px 12px; cursor: pointer; }
+  button.go { background: var(--orange); color: #000; font-weight: 600; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  footer { padding: 6px 16px; color: var(--label); display: flex; gap: 12px; align-items: center; min-height: 34px; }
+  footer progress { width: 240px; height: 8px; accent-color: var(--orange); }
+  #log { white-space: pre-wrap; }
+  .err { color: var(--red); }
+  label.file { background: var(--panel); padding: 5px 12px; cursor: pointer; }
+  label.file input { display: none; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-auto-rows: minmax(320px, 1fr); }
+                              body { height: auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SurgeFM librarian</h1>
+  <label>FM-1 <select id="out"></select></label>
+  <span class="dev" id="dev">not connected</span>
+</header>
+<main>
+  <section>
+    <h2>Library <span id="libcount">loading…</span></h2>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Search names, categories, authors">
+      <select id="fcat"><option value="">every category</option></select>
+      <select id="fsrc"><option value="">every source</option></select>
+    </div>
+    <div class="tools">
+      <button id="play" title="Plays the patch on the FM-1 (not kept)">Play</button>
+      <button id="add" title="Adds the selected patches to the end of the bank">Add to bank</button>
+      <button id="rep" title="Puts the selected patches in place of the bank's selected slots, in order">Replace selected slots</button>
+      <label class="file" title="Your own .fxp files, into the library">Add files… <input id="files" type="file" accept=".fxp" multiple></label>
+    </div>
+    <div class="list"><table id="lib"><thead><tr>
+      <th data-k="name">Name</th><th data-k="cat">Category</th><th data-k="src">Source</th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <section>
+    <h2>Factory bank for the FM-1 <span id="bankcount"></span></h2>
+    <div class="tools">
+      <button id="up" title="Moves the selected slots up">▲</button>
+      <button id="down" title="Moves the selected slots down">▼</button>
+      <button id="del" title="Takes the selected slots out of the bank">Remove</button>
+      <button id="bysort" title="Sorts the bank by category, then name">Sort by category</button>
+      <button id="reset" title="Starts again from the built-in bank">Start from built-in</button>
+    </div>
+    <div class="tools">
+      <button id="send" class="go">Send bank to FM-1</button>
+      <button id="builtin" title="The FM-1 plays its built-in bank again">Restore built-in bank</button>
+    </div>
+    <div class="list"><table id="bank"><thead><tr><th>#</th><th>Name</th><th>Category</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
+<footer><progress id="prog" value="0" max="1"></progress><span id="log"></span></footer>
+<script>
+"use strict";
+/* ---------------------------------------------------------------- the library: Surge's repository */
+const REPO = "surge-synthesizer/surge", BRANCH = "main";
+const TREE = `https://api.github.com/repos/${REPO}/git/trees/${BRANCH}:resources/data?recursive=1`;
+const RAW = (path) => `https://raw.githubusercontent.com/${REPO}/${BRANCH}/resources/data/` +
+  path.split("/").map(encodeURIComponent).join("/");
+const CACHE = "surgefm.tree.v1", DAY = 24 * 3600 * 1000, BANKMAX = 320;
+const $ = (id) => document.getElementById(id);
+const lib = [], byPath = new Map(), local = new Map();   /* local: a file's path ("file:NAME") to its bytes */
+let sortKey = "cat", sortDir = 1, libSel = new Set(), bankSel = new Set(), anchorLib = -1, anchorBank = -1, shown = [];
+let bank = [];                                           /* paths, in slot order */
+
+function log(t, bad) { $("log").textContent = t; $("log").className = bad ? "err" : ""; }
+
+function entry(path) {                                    /* a path's name, category and source */
+  const s = path.split("/"), name = s[s.length - 1].replace(/\.fxp$/i, "");
+  if (path.startsWith("file:")) return { path, name, cat: "Your files", src: "your files" };
+  if (s[0] === "patches_factory") return { path, name, cat: s[1], src: "Surge factory" };
+  if (s[0] === "patches_3rdparty") return { path, name, cat: s.length > 3 ? s[2] : "Other", src: s[1] };
+  return { path, name, cat: s[s.length - 2] || "Other", src: s[0] };
+}
+
+function addLib(path) {
+  if (byPath.has(path)) return byPath.get(path);
+  const e = entry(path);
+  lib.push(e);
+  byPath.set(path, e);
+  return e;
+}
+
+async function loadTree() {
+  let paths = null;
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE) || "null");
+    if (c && Date.now() - c.at < DAY) paths = c.paths;
+  } catch (e) { /* none kept */ }
+  if (!paths) {
+    const r = await fetch(TREE);
+    if (!r.ok) throw new Error(r.status === 403 ? "GitHub's limit for this hour: try again later" : `GitHub said ${r.status}`);
+    const t = await r.json();
+    paths = t.tree.filter((x) => x.type === "blob" && /\.fxp$/i.test(x.path)).map((x) => x.path);
+    try { localStorage.setItem(CACHE, JSON.stringify({ at: Date.now(), paths })); } catch (e) { /* too big: not kept */ }
+  }
+  paths.forEach(addLib);
+}
+
+/* ---------------------------------------------------------------- the library's table */
+function fill(sel, values, first) {
+  const had = sel.value;
+  sel.innerHTML = "";
+  sel.add(new Option(first, ""));
+  values.forEach((v) => sel.add(new Option(v, v)));
+  sel.value = values.includes(had) ? had : "";
+}
+
+function filters() {
+  const cats = [...new Set(lib.map((e) => e.cat))].sort((a, b) => a.localeCompare(b));
+  const srcs = [...new Set(lib.map((e) => e.src))].sort((a, b) =>
+    (a === "Surge factory" ? -1 : b === "Surge factory" ? 1 : a.localeCompare(b)));
+  fill($("fcat"), cats, `every category (${cats.length})`);
+  fill($("fsrc"), srcs, `every source (${srcs.length})`);
+}
+
+function drawLib() {
+  const q = $("q").value.trim().toLowerCase(), cat = $("fcat").value, src = $("fsrc").value;
+  shown = lib.filter((e) => (!cat || e.cat === cat) && (!src || e.src === src) &&
+    (!q || (e.name + " " + e.cat + " " + e.src).toLowerCase().includes(q)));
+  shown.sort((a, b) => sortDir * (a[sortKey].localeCompare(b[sortKey]) ||
+    a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name)));
+  const tb = $("lib").tBodies[0], rows = [];
+  shown.forEach((e, i) => {
+    rows.push(`<tr data-i="${i}"${libSel.has(e.path) ? ' class="sel"' : ""}><td>${esc(e.name)}</td>` +
+      `<td>${esc(e.cat)}</td><td>${esc(e.src)}</td></tr>`);
+  });
+  tb.innerHTML = rows.join("");
+  document.querySelectorAll("#lib th").forEach((th) => {
+    th.className = th.dataset.k === sortKey ? "on" : "";
+    th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.k === sortKey ? (sortDir > 0 ? " ▲" : " ▼") : "");
+  });
+  $("libcount").textContent = `${shown.length} of ${lib.length} patches` + (libSel.size ? `, ${libSel.size} selected` : "");
+  buttons();
+}
+
+function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+/* a click selects; Ctrl/Cmd adds or takes away; Shift a run (both tables) */
+function pick(ev, i, list, sel, anchor) {
+  const key = list[i];
+  if (ev.shiftKey && anchor >= 0) {
+    if (!(ev.ctrlKey || ev.metaKey)) sel.clear();
+    for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) sel.add(list[k]);
+  } else if (ev.ctrlKey || ev.metaKey) {
+    if (sel.has(key)) sel.delete(key); else sel.add(key);
+  } else {
+    sel.clear();
+    sel.add(key);
+  }
+}
+
+$("lib").tBodies[0].addEventListener("mousedown", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (!tr) return;
+  const i = Number(tr.dataset.i);
+  ev.preventDefault();
+  pick(ev, i, shown.map((e) => e.path), libSel, anchorLib);
+  if (!ev.shiftKey) anchorLib = i;
+  drawLib();
+});
+$("lib").tBodies[0].addEventListener("dblclick", () => play());
+document.querySelectorAll("#lib th").forEach((th) => th.addEventListener("click", () => {
+  if (sortKey === th.dataset.k) sortDir = -sortDir; else sortKey = th.dataset.k, sortDir = 1;
+  drawLib();
+}));
+["q", "fcat", "fsrc"].forEach((id) => $(id).addEventListener("input", drawLib));
+
+/* ---------------------------------------------------------------- the bank */
+const BANK_KEY = "surgefm.bank.v1";
+function saveBank() { try { localStorage.setItem(BANK_KEY, JSON.stringify(bank.filter((p) => !p.startsWith("file:")))); } catch (e) { /* not kept */ } }
+
+function drawBank() {
+  const tb = $("bank").tBodies[0], rows = [];
+  bank.forEach((p, i) => {
+    const e = byPath.get(p) || addLib(p), fresh = !(typeof FACTORY_BANK !== "undefined" && FACTORY_BANK.includes(p));
+    rows.push(`<tr data-i="${i}"${bankSel.has(i) ? ' class="sel"' : ""}><td class="n">${i + 1}</td>` +
+      `<td${fresh ? ' class="new" title="not in the built-in bank"' : ""}>${esc(e.name)}</td><td>${esc(e.cat)}</td></tr>`);
+  });
+  tb.innerHTML = rows.join("");
+  $("bankcount").textContent = `${bank.length} / ${BANKMAX}` + (bankSel.size ? `, ${bankSel.size} selected` : "");
+  saveBank();
+  buttons();
+}
+
+$("bank").tBodies[0].addEventListener("mousedown", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (!tr) return;
+  const i = Number(tr.dataset.i);
+  ev.preventDefault();
+  pick(ev, i, bank.map((_, k) => k), bankSel, anchorBank);
+  if (!ev.shiftKey) anchorBank = i;
+  drawBank();
+});
+$("bank").tBodies[0].addEventListener("dblclick", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (tr) play(bank[Number(tr.dataset.i)]);
+});
+
+function chosen() {                                       /* the library's selection, in the table's order */
+  return shown.filter((e) => libSel.has(e.path)).map((e) => e.path)
+    .concat([...libSel].filter((p) => !shown.some((e) => e.path === p)));
+}
+
+$("add").onclick = () => {
+  const add = chosen().slice(0, BANKMAX - bank.length);
+  const from = bank.length;
+  bank.push(...add);
+  bankSel = new Set(add.map((_, k) => from + k));
+  drawBank();
+  log(add.length < libSel.size ? `The bank holds ${BANKMAX}: ${add.length} added.` : `${add.length} added to the bank.`);
+};
+$("rep").onclick = () => {
+  const slots = [...bankSel].sort((a, b) => a - b), src = chosen();
+  let n = 0;
+  slots.forEach((s, k) => { if (k < src.length) bank[s] = src[k], n++; });
+  /* more patches than slots: the rest go after the last slot */
+  const rest = src.slice(slots.length, slots.length + BANKMAX - bank.length);
+  if (rest.length) bank.splice(slots[slots.length - 1] + 1, 0, ...rest);
+  bankSel = new Set();
+  drawBank();
+  log(`${n} slot${n === 1 ? "" : "s"} replaced` + (rest.length ? `, ${rest.length} more inserted after them.` : "."));
+};
+$("del").onclick = () => {
+  bank = bank.filter((_, i) => !bankSel.has(i));
+  bankSel = new Set();
+  drawBank();
+};
+function move(d) {
+  const idx = [...bankSel].sort((a, b) => d * (b - a));
+  if (idx.some((i) => i + d < 0 || i + d >= bank.length)) return;
+  idx.forEach((i) => { [bank[i], bank[i + d]] = [bank[i + d], bank[i]]; });
+  bankSel = new Set(idx.map((i) => i + d));
+  drawBank();
+}
+$("up").onclick = () => move(-1);
+$("down").onclick = () => move(1);
+$("bysort").onclick = () => {
+  bank.sort((a, b) => { const x = byPath.get(a), y = byPath.get(b); return x.cat.localeCompare(y.cat) || x.name.localeCompare(y.name); });
+  bankSel = new Set();
+  drawBank();
+};
+$("reset").onclick = () => {
+  if (bank.length && !confirm("Start the bank again from the built-in one? Your changes to it go.")) return;
+  bank = typeof FACTORY_BANK !== "undefined" ? FACTORY_BANK.slice() : [];
+  bankSel = new Set();
+  drawBank();
+};
+
+/* your own files */
+$("files").onchange = async () => {
+  const fs = [...$("files").files];
+  for (const f of fs) {
+    const path = "file:" + f.name;
+    local.set(path, new Uint8Array(await f.arrayBuffer()));
+    addLib(path);
+  }
+  filters();
+  $("fsrc").value = "your files";
+  drawLib();
+  $("files").value = "";
+  log(`${fs.length} file${fs.length === 1 ? "" : "s"} added to the library (for this visit).`);
+};
+
+/* ---------------------------------------------------------------- MIDI: app/app.c's SysEx */
+const HEAD = [0xF0, 0x7D, 0x53, 0x46], CHUNK = 448;
+const STATUS = ["ok", "not a Surge patch", "bad patch", "busy: try again", "a frame out of order",
+                "the bank is full", "the flash would not take it"];
+let midi = null, waiting = null, busy = false;
+
+function enc7(b) {
+  const out = [];
+  for (let i = 0; i < b.length; i += 7) {
+    const g = b.subarray(i, i + 7);
+    let hi = 0;
+    g.forEach((x, j) => { hi |= (x >> 7) << j; });
+    out.push(hi, ...Array.from(g, (x) => x & 0x7F));
+  }
+  return out;
+}
+
+function frames(data, dest) {
+  const f = [[...HEAD, 0x01, dest, 0xF7]];
+  for (let n = 0, i = 0; i < data.length; n++, i += CHUNK)
+    f.push([...HEAD, 0x02, n & 0x7F, ...enc7(data.subarray(i, i + CHUNK)), 0xF7]);
+  f.push([...HEAD, 0x03, 0xF7]);
+  return f;
+}
+
+function onMessage(e) {                                   /* an answer: F0 7D 53 46 7F CMD STATUS ... F7 */
+  const d = e.data;
+  if (d.length < 8 || d[0] !== 0xF0 || d[1] !== 0x7D || d[2] !== 0x53 || d[3] !== 0x46 || d[4] !== 0x7F) return;
+  if (waiting) { const w = waiting; waiting = null; w({ cmd: d[5], status: d[6], rest: d.slice(7, -1) }); }
+}
+
+function out() { return midi && midi.outputs.get($("out").value); }
+
+function send(f, ms = 3000) {
+  return new Promise((ok, fail) => {
+    const o = out();
+    if (!o) return fail(new Error("no FM-1 chosen"));
+    const t = setTimeout(() => { waiting = null; fail(new Error("the FM-1 did not answer (is SurgeFM running?)")); }, ms);
+    waiting = (a) => { clearTimeout(t); ok(a); };
+    o.send(f);
+  });
+}
+
+async function bytesOf(path) {
+  if (local.has(path)) return local.get(path);
+  const r = await fetch(RAW(path));
+  if (!r.ok) throw new Error(`could not fetch ${entry(path).name} (${r.status})`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+/* one patch, frame by frame; the answer to its end (0 ok) */
+async function sendPatch(data, dest) {
+  const fr = frames(data, dest);
+  let a = null;
+  for (let i = 0; i < fr.length; i++) {
+    a = await send(fr[i]);
+    if (a.status && i < fr.length - 1) return a;
+  }
+  return a;
+}
+
+async function ask() {                                    /* what the FM-1 plays: 09 */
+  try {
+    const a = await send([...HEAD, 0x09, 0xF7], 1500);
+    const n = a.rest[0] | a.rest[1] << 7;
+    $("dev").textContent = `connected: ${n} factory patches, ${a.rest[2] ? "a sent bank" : "the built-in bank"}`;
+  } catch (e) {
+    $("dev").textContent = "no answer (is SurgeFM running?)";
+  }
+}
+
+async function play(path) {
+  path = path || chosen()[0];
+  if (!path || busy) return;
+  busy = true;
+  buttons();
+  try {
+    const a = await sendPatch(await bytesOf(path), 0);
+    if (a.status) throw new Error(STATUS[a.status] || `error ${a.status}`);
+    log(`Playing "${entry(path).name}" on the FM-1.`);
+  } catch (e) {
+    log("Not played: " + e.message, true);
+  }
+  busy = false;
+  buttons();
+}
+$("play").onclick = () => play();
+
+$("send").onclick = async () => {
+  if (!bank.length || busy) return;
+  if (!confirm(`Send these ${bank.length} patches to the FM-1 as its factory bank? It replaces the bank there now ` +
+               "(the built-in one can be restored; your user slots are not touched).")) return;
+  busy = true;
+  buttons();
+  const skipped = [];
+  let kept = 0, full = false;
+  $("prog").max = bank.length + 1;
+  $("prog").value = 0;
+  try {
+    let a = await send([...HEAD, 0x05, bank.length & 0x7F, bank.length >> 7, 0xF7], 8000);
+    if (a.status) throw new Error(STATUS[a.status] || `error ${a.status}`);
+    for (let i = 0; i < bank.length; i++) {
+      const e = byPath.get(bank[i]);
+      log(`Sending ${i + 1} / ${bank.length}: ${e.name}`);
+      let data;
+      try { data = await bytesOf(bank[i]); } catch (err) { skipped.push(`${e.name} (${err.message})`); continue; }
+      a = await sendPatch(data, 0x7F);
+      $("prog").value = i + 1;
+      if (a.status === 5) { full = true; break; }
+      if (a.status) skipped.push(`${e.name} (${STATUS[a.status] || a.status})`); else kept++;
+    }
+    a = await send([...HEAD, 0x07, 0xF7], 8000);
+    $("prog").value = bank.length + 1;
+    if (a.status) throw new Error(STATUS[a.status] || `error ${a.status}`);
+    log(`The FM-1's factory bank is now these ${kept} patches.` +
+        (full ? ` Its flash was full: the bank stops at slot ${kept + skipped.length}.` : "") +
+        (skipped.length ? `\nLeft out: ${skipped.join(", ")}` : ""), skipped.length > 0 || full);
+  } catch (e) {
+    log("Bank not sent: " + e.message + ". The FM-1 plays its built-in bank until a bank arrives whole.", true);
+  }
+  busy = false;
+  buttons();
+  ask();
+};
+
+$("builtin").onclick = async () => {
+  if (busy || !confirm("Have the FM-1 play its built-in factory bank again?")) return;
+  busy = true;
+  buttons();
+  try {
+    const a = await send([...HEAD, 0x08, 0xF7], 5000);
+    if (a.status) throw new Error(STATUS[a.status] || `error ${a.status}`);
+    log("The FM-1 plays its built-in factory bank again.");
+  } catch (e) {
+    log("Not restored: " + e.message, true);
+  }
+  busy = false;
+  buttons();
+  ask();
+};
+
+function buttons() {
+  const o = !!out() && !busy;
+  $("play").disabled = !o || !libSel.size;
+  $("add").disabled = !libSel.size || bank.length >= BANKMAX;
+  $("rep").disabled = !libSel.size || !bankSel.size;
+  $("del").disabled = $("up").disabled = $("down").disabled = !bankSel.size;
+  $("send").disabled = !o || !bank.length;
+  $("builtin").disabled = !o;
+}
+
+function listPorts() {
+  const sel = $("out"), had = sel.value;
+  sel.innerHTML = "";
+  for (const o of midi.outputs.values()) sel.add(new Option(o.name, o.id));
+  if (had && midi.outputs.get(had)) sel.value = had;
+  else for (const o of midi.outputs.values()) if (/SURGEFM|FM-1|FM1/i.test(o.name)) sel.value = o.id;
+  for (const i of midi.inputs.values()) i.onmidimessage = onMessage;
+  buttons();
+  if (sel.value) ask();
+}
+$("out").onchange = () => { buttons(); ask(); };
+
+/* ---------------------------------------------------------------- start */
+try { bank = JSON.parse(localStorage.getItem(BANK_KEY) || "null"); } catch (e) { bank = null; }
+if (!Array.isArray(bank)) bank = typeof FACTORY_BANK !== "undefined" ? FACTORY_BANK.slice() : [];
+if (navigator.requestMIDIAccess)
+  navigator.requestMIDIAccess({ sysex: true }).then((m) => {
+    midi = m;
+    midi.onstatechange = listPorts;
+    listPorts();
+  }, () => log("MIDI access was refused: allow it (SysEx too) and reload.", true));
+else log("This browser has no Web MIDI: use Chrome or Edge to send to the FM-1.", true);
+loadTree().then(() => { filters(); drawLib(); drawBank(); log(`${lib.length} patches found in Surge's repository.`); },
+  (e) => { lib.length || bank.forEach(addLib); filters(); drawLib(); drawBank(); log("The library did not load: " + e.message, true); });
+drawBank();
+</script>
+</body>
+</html>

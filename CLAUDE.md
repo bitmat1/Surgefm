@@ -13,11 +13,15 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 
 ## Current state
 
+- **S1 works on the FM-1** (the owner's word). Since then, not yet tried there: the effects (`sfm_fx.c`), modulation
+  editing (REC, SEQ), four-parameter pages, the FX page (ARP), the sent factory bank and `web/librarian.html`.
+  Filters whose cutoff is far below 20 Hz were unstable in float (cos near 0): use `cos_turn_lo`, not `f_cos_turn`, for
+  a filter's cosine.
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the
   classic waveshapers; both ADSR modes; 12 LFOs with the step sequencer; modulation routing. A streaming `.fxp`
-  loader, a 424-patch factory bank in the resource region, 16 user slots, SysEx loading and a Surge-styled UI.
+  loader, a 256-patch factory bank in the image, 60 user slots, SysEx loading and a Surge-styled UI.
   Every device check is `ok`, and the host tests pass on all 627 factory patches. **None of it has been tried on an
   FM-1 yet: the CPU load there is the first unknown.**
 
@@ -32,10 +36,12 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `app/dsp/sfm.[ch]` | The engine core: the note ring, voices, scenes, the filter block, modulation, `sfm_render` (audio interrupt) |
 | `app/dsp/sfm_osc.c`, `sfm_filter.c`, `sfm_mod.c`, `sfm_dsp.h` | Oscillators; filters and waveshapers; envelopes and LFOs |
 | `app/dsp/fmath.h` | Freestanding float maths, from FractalScope (MPL-2.0) |
-| `app/res/factory.bin` | The factory bank (`host/mkbank.c`), written to the resource region by the installer |
-| `web/loader.html` | Sends an `.fxp` to the FM-1 over Web MIDI |
+| `app/res/factory.bin`, `app/tools/bank2h.py` | The factory bank (`host/mkbank.c`), compiled into the image by the build's `gen` step |
+| `app/dsp/sfm_fx.c` | Surge's effects: delay, reverb 1, phaser, distortion, EQ, conditioner, chorus; the 16 slots and their routing |
+| `web/librarian.html`, `web/factory_bank.js` | Surge's repository's patches (GitHub API), by category; builds and sends a factory bank (SysEx 05/07/08) |
+| `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
 | `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
-| `host/engine_test.c`, `fxp_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; the bank builder; `.fxp` to SysEx |
+| `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events; the bank builder; `.fxp` to SysEx |
 
 ## Build and test
 
@@ -43,13 +49,15 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 ./build.sh --host && for t in host/tests/*.txt; do app/build/host/surgefm_host $t build/host; done
 cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine_test && build/engine_test [PATCHES.fxp]
 cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/fxp_test && build/fxp_test PATCHES.fxp
+cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test && build/click_test -j PATCHES.fxp
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)
 ```
 
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
 - The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/mkbank`,
-  then `build/mkbank app/res/factory.bin 208800 SURGE/resources/data/patches_factory/*/*.fxp` (51 sectors less the
-  header). Changing the stored form means rebuilding it.
+  then `build/mkbank --list web/factory_bank.js app/res/factory.bin 256 SURGE/resources/data/patches_factory/*/*.fxp`.
+  Changing the stored form means rebuilding it. A bank sent from the librarian lives at 0xB7000..0xDBFFF (`app.c`,
+  "the sent bank"), its commit record written last. (Not the resource region: the FM-1 showed no bank from it, installed with M-Flasher.)
 - Every device check must say `ok`. The owner installs `app/build/surgefm.fwsc` with M-Flasher. You can't test on
   hardware: give the owner a short list of what to try, and **never say something works on the FM-1 until they
   confirm it.**

@@ -12,27 +12,34 @@
 #define APP_CANVAS_PX (240u * 82u)       /* the largest strip drawn at once: half the main area */
 
 /* The data area (0x97000 .. 0xDBFFF; the panel's pair at 0xDC000, the settings in Felucca's pair at 0xFC000):
- *   0x97000 .. 0xC9FFF  the factory bank, the resource region (51 sectors: fm1.toml resources, host/mkbank.c)
- *   0xCA000 .. 0xDBFFF  the user patches: 16 objects pooled in 18 sectors
- * Object numbers are stored: never renumber them, only add. */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_USER0, OBJ_NOBJ = OBJ_USER0 + 16 };
-#define SFM_USER_N 16
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+ *   0x97000 .. 0xB6FFF  the user patches: 30 objects of two patches each ("SFU2", app.c), pooled in 32 sectors (fm1-base's
+ *                       backup takes a pool of 32 sectors at most)
+ *   0xB7000 .. 0xDBFFF  a bank sent from the web librarian, in place of the built-in factory bank (37 sectors, raw:
+ *                       plat_data_*; app.c "the sent bank")
+ * The factory bank is in the image (app/tools/bank2h.py). Object numbers are stored: never renumber them, only add. */
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_USER0, OBJ_NOBJ = OBJ_USER0 + 30 };
+#define SFM_USER_OBJS 30
+#define SFM_USER_N 60                    /* two a store object */
+#define APP_STORE_MAP {0xFC000u, 0xDC000u}   /* (the pooled objects' entries are not used) */
 #define APP_STORE_POOL 1
-#define APP_STORE_POOL_BASE 0xCA000u
-#define APP_STORE_POOL_N 18u
+#define APP_STORE_POOL_BASE 0x97000u
+#define APP_STORE_POOL_N 32u
 #define APP_STORE_POOL_OBJ0 OBJ_USER0
-#define APP_STORE_POOL_OBJN SFM_USER_N
-#define APP_STORE_POOL_OLD 18u           /* (no layout before the pool: its own sectors) */
-#define APP_RES_BASE 0x97000u
-#define APP_RES_SECTORS 51u
+#define APP_STORE_POOL_OBJN SFM_USER_OBJS
+#define APP_STORE_POOL_OLD 32u           /* (no layout before the pool: its own sectors) */
+/* a pooled copy that is not SurgeFM's (another firmware's old data in these sectors): dropped at boot */
+int app_pool_empty(const uint8_t *p, uint32_t n);
+#define APP_STORE_POOL_EMPTY(obj, p, n) app_pool_empty((const uint8_t *)(p), (n))
 
 /* backup and restore over USB (fm1.toml backup = true; fm1-base tools/fm1_backup.py): the settings and user patches */
 #define APP_BACKUP_OBJS {OBJ_SETTINGS, OBJ_USER0, OBJ_USER0 + 1, OBJ_USER0 + 2, OBJ_USER0 + 3, OBJ_USER0 + 4, \
                          OBJ_USER0 + 5, OBJ_USER0 + 6, OBJ_USER0 + 7, OBJ_USER0 + 8, OBJ_USER0 + 9, OBJ_USER0 + 10, \
-                         OBJ_USER0 + 11, OBJ_USER0 + 12, OBJ_USER0 + 13, OBJ_USER0 + 14, OBJ_USER0 + 15}
+                         OBJ_USER0 + 11, OBJ_USER0 + 12, OBJ_USER0 + 13, OBJ_USER0 + 14, OBJ_USER0 + 15, \
+                         OBJ_USER0 + 16, OBJ_USER0 + 17, OBJ_USER0 + 18, OBJ_USER0 + 19, OBJ_USER0 + 20, \
+                         OBJ_USER0 + 21, OBJ_USER0 + 22, OBJ_USER0 + 23, OBJ_USER0 + 24, OBJ_USER0 + 25, \
+                         OBJ_USER0 + 26, OBJ_USER0 + 27, OBJ_USER0 + 28, OBJ_USER0 + 29}
 #define APP_BACKUP_MAGIC 0x42464D53u     /* "SMFB" */
-#define APP_BACKUP_VERSION 1
+#define APP_BACKUP_VERSION 2              /* 2: two patches an object (SFU2) */
 #define APP_BACKUP_WHAT "REPLACES USER PATCHES"
 int app_backup_playing(void);
 void app_backup_flush(void);

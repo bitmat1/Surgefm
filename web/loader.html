@@ -44,7 +44,7 @@ const STATUS = ["ok", "not a Surge patch", "bad patch XML", "busy: try again", "
 const $ = (id) => document.getElementById(id);
 let midi = null, waiting = null;
 
-for (let i = 1; i <= 16; i++) $("slot").add(new Option(`user slot ${i}`, String(i)));
+for (let i = 1; i <= 60; i++) $("slot").add(new Option(`user slot ${i}`, String(i)));
 
 function log(t) { $("log").textContent = t; }
 

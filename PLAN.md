@@ -49,17 +49,19 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 | Unison | `UnisonSetup` | **S1**: up to 4 voices an oscillator (Surge: 16), flagged above that |
 | Wavetable / Window | `WavetableOscillator.cpp` | Not yet: they play as Classic (flagged). Tables in flash, S3 |
 | String, Twist, Alias | | Not yet: Classic stands in (flagged) |
-| Effects | sst-effects | Not yet: kept in the patch, not played. S4: delay, chorus, reverb 1 first |
+| Effects | sst-effects | `sfm_fx.c`: delay, reverb 1, phaser, distortion, EQ, conditioner, chorus, in a 256,000-byte pool arena (int16 delay lines). The rest kept, not played |
 | The GUI | JUCE | Our own pages in Surge's colours (`app/ui.c`) |
 
 ## 4. Phases
 
 - **S0, done: the proof.** One scene, 8 voices, Modern oscillator, SVF, two ADSRs.
-- **S1, written: Surge patches.** Everything marked S1 above, plus: the factory bank (424 patches: those whose sound
-  doesn't depend on a Wavetable, Window or Audio In oscillator) in the resource region (0x97000, 51 sectors); 16 user
-  slots pooled in 18 sectors (0xCA000); settings; SysEx loading (`app/app.c`, `web/loader.html`, `host/fxp2syx.py`);
-  a CPU meter in the top bar, and a voice let go when the render runs late. Device build: image 166,668 B, RAM 86,088
-  B of 98,304, pool 192,824 B of 344,064, RAM code 3,408 B. **Not tried on an FM-1.**
+- **S1, written: Surge patches.** Everything marked S1 above, plus: a factory bank of 256 patches in the image (121 KB:
+  every category's share, all of them played as Surge plays them, effects aside); 60 user slots, two patches a store
+  object, pooled in 32 sectors at 0x97000 (fm1-base's backup takes 32 at most), which leaves 0xB7000..0xDBFFF (148 KB)
+  free; settings; SysEx loading (`app/app.c`, `web/loader.html`, `host/fxp2syx.py`); a CPU meter in the top bar, and
+  a voice let go when the render runs late. Device build: image 287,644 B of the 568 KB slot, RAM 87,816 B of 98,304,
+  pool 200,504 B of 344,064, RAM code 3,408 B. On the FM-1 the first S1 build showed "NO FACTORY BANK": its bank was
+  in the resource region, which the install did not write; the image now carries it. **Not otherwise tried.**
 - **S2: the CPU on the device.** Measure it with the meter on heavy patches. If it is too slow: the voice loop in RAM
   (`PLAT_RAM_CODE`), the second core (fm1-base `cpu2`: one scene or half the voices each), fewer voices.
 - **S3: more of Surge's sounds**: wavetables in flash, Window, String, the remaining filters, MSEG.
@@ -69,12 +71,14 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 
 - **CPU.** On a Mac, a factory patch's three-note chord takes 0.4 % of real time on average and 2.2 % at most. The
   FM-1's pi32v2 at 360 MHz, running from flash, is far slower; how much slower is the first thing to learn.
-- **RAM.** 86 KB of 96 KB is used: two copies of the patch (the engine's and the stage's in the pool), 8 voices with
+- **RAM.** 88 KB of 96 KB is used: two copies of the patch (the engine's and the stage's in the pool), 8 voices with
   their own copies of the scene's values. More voices would need the per-voice copies made smaller.
 - **No 2× oversampling, and polyBLEP for Classic.** The host test puts Init Saw's off-harmonic energy at -45 dB at
   110 Hz and -27 dB at 2.6 kHz: 13 to 17 dB below a naive saw, but more aliasing than Surge's BLIT at 2×.
 - **The sound against Surge's.** Nothing has been compared by ear or by null test against Surge itself yet. The
   filter coefficients target the base rate (Surge's are at 2×), with three caps moved to stay inside the band
   (`sfm_filter.c`); resonant patches near the top may differ most.
-- **Voice stealing** cuts the stolen voice at once (a click); Surge fades it.
+- **Voice stealing** fades the stolen voice over 2.9 ms and then starts the new note in it (Surge plays the new one
+  at once beside the old one's 11 ms fade). A new voice's gain rises from 0 over its first block, as Surge's.
+  `host/click_test.c -j`: steps at note events in 3 of 627 factory patches (before: 24), all on a nine-note chord.
 - **Sync in float.** Modern's sync takes a second difference divided by dp²: about -56 dB of noise at 55 Hz.

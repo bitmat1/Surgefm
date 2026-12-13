@@ -18,6 +18,13 @@ static inline float db_to_linear(float db) { return f_exp2(db * 0.16609640474f);
 static inline float amp_to_linear(float x) { x = x < 0.0f ? 0.0f : x; return x * x * x; }
 static inline float note_to_pitch(float n) { return f_exp2(n * (1.0f / 12.0f)); }          /* 2^(n/12) */
 /* Surge's envelope_rate_linear_nowrap: phase per block for a time of 2^x seconds */
+/* cos(2 pi t) as 1 - 2 sin^2(pi t): exact near t = 0, where f_cos_turn's 2e-6 would put a low filter's poles outside the
+ * unit circle (a low cut at 20 Hz needs 1 - cos to 3e-6) */
+static inline float cos_turn_lo(float t)
+{
+    float h = f_sin_turn(0.5f * t);
+    return 1.0f - 2.0f * h * h;
+}
 static inline float env_rate(float x) { return (float)BLK * SFM_SR_INV * f_exp2(-x); }
 static inline float megapan_l(float p) { p = f_clamp(p, -1.0f, 1.0f); return 1.0f - 0.75f * p - 0.25f * p * p; }
 static inline float megapan_r(float p) { p = f_clamp(p, -1.0f, 1.0f); return 1.0f + 0.75f * p - 0.25f * p * p; }
@@ -93,6 +100,12 @@ int filt_played_type(int surge_type);  /* the type SurgeFM plays for a Surge typ
 
 /* the waveshaper: Surge's five classic shapes */
 float ws_tick(int type, float x, float drive);
+
+/* ---------------------------------------------------------------- effects (sfm_fx.c) */
+void fx_arena(void *base, uint32_t bytes);
+int fx_layout(int force, uint32_t comb_bytes, void **comb);
+int fx_any(void);
+void fx_block(float sc[2][2][BLK], const float *send_a, const float *send_b, float *L, float *R);
 void ws_init(void);
 
 /* ---------------------------------------------------------------- modulators (sfm_mod.c) */
