@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SurgeFM's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+# url: https://example.invalid/surgefm/words/
+SURGEFM	surge F M
+LP 12	low pass 12
+HP 12	high pass 12
+BP 12	band pass 12

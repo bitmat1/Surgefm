@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "surgefm",
+  "name": "SurgeFM",
+  "license": "GPL-3.0-or-later",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["usb-audio-in", "usb-audio-out", "screen-reader"]
+  },
+  "credits": "DSP ported from Surge XT (Surge Synth Team, GPL-3.0-or-later). Built on fm1-base and felucca-bsp."
+}

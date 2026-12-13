@@ -1,0 +1,10 @@
+# SurgeFM's build settings (fm1-base tools/build.py)
+name = "SURGEFM"               # the build's files: surgefm.fwsc, surgefm-X.Y.fwsc
+title = "SurgeFM"
+id_prefix = "FM-1_831"         # package identity: dev FM-1_83100 (FractalScope is FM-1_830)
+usb_manufacturer = "surgefm-fm1"
+usb_product = "SURGEFM FM-1"
+o2 = ["dsp/*.c"]               # the DSP at -O2, apart from the unity build
+licence = "GPL-3.0-or-later"   # a port of Surge XT's DSP: GPL-3.0-or-later
+credits = "DSP ported from Surge XT (Surge Synth Team, GPL-3.0-or-later). Built on fm1-base and felucca-bsp."
+words = "words.tsv"

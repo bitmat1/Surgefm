@@ -1,0 +1,33 @@
+# SurgeFM smoke test: every page drawn, a chord recorded, sync and the filter moved
+wait 300
+shot osc.png
+wav chord.wav
+key 0 down
+key 4 down
+key 7 down
+wait 800
+key 0 up
+key 4 up
+key 7 up
+wait 600
+wavstop
+tap FX
+turn K2 40
+shot filter.png
+tap ENV
+shot aeg.png
+tap ENV
+shot feg.png
+tap GLO
+turn K1 24
+shot glo.png
+wav sync.wav
+key 12 down
+wait 600
+key 12 up
+wait 500
+wavstop
+tap SEL
+turn K1 -100
+turn K2 100
+shot pulse.png
