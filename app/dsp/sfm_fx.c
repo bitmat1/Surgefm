@@ -1,18 +1,23 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Surge XT's effects (S4), in float C, one 32-frame block at a time: Delay (sst-effects Delay.h), Reverb 1 (Reverb1.h),
  * Phaser (Phaser.h), Distortion (src/common/dsp/effects/DistortionEffect.cpp), 3-band EQ (ParametricEQ3BandEffect.cpp),
- * Conditioner (ConditionerEffect.cpp) and Chorus (ChorusEffectImpl.h, four voices). Surge XT is Copyright 2018-2024
- * its authors (and 2004-2018 Claes Johanson, Vember Audio), GPL-3.0-or-later.
+ * Conditioner (ConditionerEffect.cpp), Chorus (ChorusEffectImpl.h, four voices), Rotary (RotarySpeaker.h), Frequency
+ * shifter (FrequencyShifterEffect.cpp), Reverb 2 (Reverb2.h), Flanger (Flanger.h), Ring modulator
+ * (RingModulatorEffect.cpp), Graphic EQ (GraphicEQ11BandEffect.cpp), Waveshaper (WaveShaperEffect.cpp) and MS tool
+ * (MSToolEffect.cpp). Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes Johanson, Vember Audio),
+ * GPL-3.0-or-later.
  *
  * Surge's slots: fx1..fx8 are scene A's inserts 1-2, scene B's 1-2, sends 1-2, globals 1-2; fx9..fx16 the same for 3-4.
  * A scene's inserts run on its output, the sends on the scenes' outputs times their send levels (added back at the
  * return levels), the globals on the sum. Parameters are read from sfm_patch.v in Surge's units at each block.
  *
  * What differs from Surge (PLAN.md): delay lines are 16-bit, read with linear interpolation (Surge: 32-bit float,
- * windowed sinc); no oversampling in the distortion; coefficients are set each block without Surge's smoothing; the
- * delay's tape and BBD line modes play as its clean one; the phaser's LFO plays sine, triangle, saw and square (noise
- * and S&H play as sine). The lines live in an arena shared with the comb filters (sfm_init): each effect gets what its
- * settings need when the patch loads; a reverb gets what is left, and a room larger than that plays smaller. */
+ * windowed sinc); no oversampling in the distortion, ring modulator and waveshaper; coefficients are set each block
+ * without Surge's smoothing; the delay's tape and BBD line modes play as its clean one; the phaser's LFO plays sine,
+ * triangle, saw and square (noise and S&H play as sine); the ring modulator plays four unison voices at most (Surge:
+ * 16); the rotary's and waveshaper's newer shapes play as soft; reverb 2's pre-delay stops at 93 ms. The lines live in
+ * an arena shared with the comb filters (sfm_init): each effect gets what its settings need when the patch loads; the
+ * reverbs share what is left, and a room larger than that plays smaller. */
 #include "sfm_dsp.h"
 #include "sfm.h"
 
@@ -500,8 +505,8 @@ static void dist_run(int s, dist_t *d, float *L, float *R)
         float l = L[k] * drive + fb * d->L, r = R[k] * drive + fb * d->R;
         if (!deact(s, DI_PREHC))
             l = bq_tick(&d->prehc, 0, l), r = bq_tick(&d->prehc, 1, r);
-        d->L = ws_tick(ws, l, 1.0f);
-        d->R = ws_tick(ws, r, 1.0f);
+        d->L = SFM_FAR(ws_tick)(ws, l, 1.0f);
+        d->R = SFM_FAR(ws_tick)(ws, r, 1.0f);
         l = d->L, r = d->R;
         if (!deact(s, DI_POSTHC))
             l = bq_tick(&d->posthc, 0, l), r = bq_tick(&d->posthc, 1, r);
@@ -637,6 +642,645 @@ static void chorus_run(int s, chorus_t *c, float *L, float *R)
     mix_block(L, R, wL, wR, p[CH_MIX]);
 }
 
+/* ---------------------------------------------------------------- shared by the newer effects */
+static void width_k(float *L, float *R, float w)   /* the side times w (sst-effects WidthProvider) */
+{
+    int k;
+    for (k = 0; k < BLK; k++) {
+        float m = 0.5f * (L[k] + R[k]), s = 0.5f * (L[k] - R[k]) * w;
+        L[k] = m + s, R[k] = m - s;
+    }
+}
+
+static inline float cubic_sat(float x) { return 1.5f * x - 0.5f * x * x * x; }
+
+static inline float soft_ws(float x)    /* Surge's wst_soft lookup (the classic soft shaper) */
+{
+    float xx = x * x;
+    return f_clamp(x * (27.0f + xx) / (27.0f + 9.0f * xx), -1.0f, 1.0f);
+}
+
+/* Surge's half-rate filter (sst-filters HalfRateFilter.h, order 12, steep): two chains of six second-order allpasses,
+ * their outputs a sample apart averaged; a low pass at a quarter of the rate, run without decimation */
+#define HR_M 6
+static const float HR_A[HR_M] = {0.036681502163648017f, 0.2746317593794541f, 0.56109896978791948f,
+                                 0.769741833862266f,    0.8922608180038789f, 0.962094548378084f};
+static const float HR_B[HR_M] = {0.13654762463195771f, 0.42313861743656667f, 0.6775400499741616f,
+                                 0.839889624849638f,   0.9315419599631839f,  0.9878163707328971f};
+typedef struct {
+    float x1[2][HR_M], x2[2][HR_M], y1[2][HR_M], y2[2][HR_M], old;
+} hr_t;
+
+static float hr_tick(hr_t *h, float in)
+{
+    float a = in, b = in, y;
+    int j;
+    for (j = 0; j < HR_M; j++) {
+        y = h->x2[0][j] + (a - h->y2[0][j]) * HR_A[j];
+        h->x2[0][j] = h->x1[0][j], h->x1[0][j] = a, h->y2[0][j] = h->y1[0][j], h->y1[0][j] = y, a = y;
+        y = h->x2[1][j] + (b - h->y2[1][j]) * HR_B[j];
+        h->x2[1][j] = h->x1[1][j], h->x1[1][j] = b, h->y2[1][j] = h->y1[1][j], h->y1[1][j] = y, b = y;
+    }
+    y = (a + h->old) * 0.5f;
+    h->old = b;
+    return y;
+}
+
+/* a 16-bit line of any length: the sample dt back from the last written (at w), linearly */
+static inline float rdq(const int16_t *b, int len, int w, float dt)
+{
+    int i = (int)dt, a = w - i, c;
+    float fr = dt - (float)i;
+    if (a < 0)
+        a += len;
+    c = a - 1 < 0 ? a - 1 + len : a - 1;
+    return ((float)b[a] + ((float)b[c] - (float)b[a]) * fr) * Q16_INV;
+}
+
+/* ---------------------------------------------------------------- Flanger (sst-effects Flanger.h) */
+enum { FL_MODE, FL_WAVE, FL_RATE, FL_DEPTH, FL_VOICES, FL_PITCH, FL_SPACING, FL_FB, FL_DAMP, FL_W, FL_MIX };
+#define FL_LEN 8192                     /* (Surge: 32768 floats) */
+#define FL_COMBS 4
+typedef struct {
+    int16_t line[2][FL_LEN];
+    int k, init;
+    float lph[2][FL_COMBS], lval[2][FL_COMBS], snh[2][FL_COMBS], base[2][FL_COMBS], longph[2], lpa[2];
+} flanger_t;
+
+static void flanger_run(int s, flanger_t *f, float *L, float *R)
+{
+    const float *p = P(s);
+    int mode = (int)p[FL_MODE], wave = (int)p[FL_WAVE], arp = mode >= 2, c, i, b;
+    float rate = env_rate(-f_clamp(p[FL_RATE], -8.0f, 10.0f)), depth = f_clamp(p[FL_DEPTH], 0.0f, 2.0f);
+    float voices = f_clamp(p[FL_VOICES], 1.0f, 4.0f), mix = f_clamp(p[FL_MIX], -1.0f, 1.0f), avg = 0.0f;
+    float lv[2][FL_COMBS], dlv[2][FL_COMBS], bs[2][FL_COMBS], dbs[2][FL_COMBS], w[2][FL_COMBS];
+    float fscale, fbv, fb, df, gadj, origw = (mode == 1 || mode == 3) ? 0.0f : 1.0f;
+    for (c = 0; c < 2; c++) {
+        f->longph[c] += rate;
+        if (f->longph[c] >= (float)FL_COMBS)
+            f->longph[c] -= (float)FL_COMBS;
+    }
+    for (c = 0; c < 2; c++)
+        for (i = 0; i < FL_COMBS; i++) {
+            int reset = 0;
+            float ph, o = f->lval[c][i], nv, maxtap;
+            f->lph[c][i] += rate;
+            if (f->lph[c][i] > 1.0f)
+                f->lph[c][i] -= 1.0f, reset = 1;
+            ph = arp ? f->longph[c] - (float)(int)f->longph[c] : f->lph[c][i];
+            switch (wave) {
+            case 0: o = f_sin_turn(ph); break;
+            case 1: o = 2.0f * f_abs(2.0f * ph - 1.0f) - 1.0f; break;
+            case 2: o = ph < 0.98f ? ph * (2.0f / 0.98f) - 1.0f : (1.0f - (ph - 0.98f) * 50.0f) * 2.0f - 1.0f; break;
+            case 5:                     /* a square with 2% slopes */
+                if (ph < 0.49f)
+                    o = 1.0f;
+                else if (ph >= 0.51f && ph <= 0.98f)
+                    o = -1.0f;
+                else if (ph > 0.49f && ph < 0.51f)
+                    o = -100.0f * ph + 50.0f;
+                else
+                    o = 100.0f * ph - 100.0f + 1.0f;
+                break;
+            default:                    /* 3 noise (gliding), 4 sample & hold */
+                if (reset || !f->init)
+                    f->snh[c][i] = rand01() - 1.0f;
+                o = wave == 3 ? f->lval[c][i] + (f->snh[c][i] - f->lval[c][i]) * rate * 2.0f : f->snh[c][i];
+                break;
+            }
+            if (!f->init)
+                f->lval[c][i] = o;
+            lv[c][i] = f->lval[c][i], dlv[c][i] = (o - f->lval[c][i]) * BLK_INV, f->lval[c][i] = o;
+            nv = SFM_SR * (1.0f / 8.17579891564371f) * note_to_pitch(-(p[FL_PITCH] + p[FL_SPACING] * (float)i));
+            maxtap = nv * (1.0f + depth) + 1.0f;
+            if (maxtap >= (float)(FL_LEN - 2))
+                nv = nv * 0.999f * (float)(FL_LEN - 2) / maxtap;
+            if (!f->init)
+                f->base[c][i] = nv;
+            bs[c][i] = f->base[c][i], dbs[c][i] = (nv - f->base[c][i]) * BLK_INV, f->base[c][i] = nv;
+            avg += nv;
+        }
+    f->init = 1;
+    avg *= 1.0f / (2.0f * FL_COMBS);
+    fscale = 0.4f * f_sqrt((f_clamp(rate * SFM_SR * BLK_INV * avg * depth, 2.0f, 60.0f) + 30.0f) * 0.01f);
+    if (mode <= 1)
+        fscale += (3.0f - (voices - 1.0f)) * 0.15f;
+    else
+        fscale += mode == 3 ? 0.5f : 0.3f;
+    if (wave == 2 || wave == 4)
+        fscale *= 0.7f;
+    fbv = p[FL_FB];
+    if (fbv > 0.0f && fbv < 1.0f)
+        fbv = f_sqrt(fbv);
+    fb = fscale * fbv;
+    df = f_clamp(0.4f * p[FL_DAMP], 0.01f, 0.99f);
+    for (c = 0; c < 2; c++) {
+        for (i = 0; i < FL_COMBS; i++)
+            w[c][i] = 0.0f;
+        if (arp) {
+            int il = (int)f->longph[c];
+            float fl = f->longph[c] - (float)il;
+            if (il >= FL_COMBS)
+                il = 0;
+            if (fl > 0.9f) {
+                float dt = (fl - 0.9f) * 10.0f;
+                w[c][il] = f_sqrt(1.0f - dt);
+                w[c][(il + 1) % FL_COMBS] = f_sqrt(dt);
+            } else
+                w[c][il] = 1.0f;
+        } else {
+            int li = (int)voices;
+            for (i = 0; i < li && i < FL_COMBS; i++)
+                w[c][i] = 1.0f;
+            if (li < FL_COMBS)
+                w[c][li] = voices - (float)li;
+        }
+    }
+    switch (mode) {
+    case 0: gadj = -f_rsqrt(7.0f - voices); break;
+    case 1: gadj = -f_rsqrt(8.0f - voices); break;
+    case 2: gadj = -0.40824829f; break;
+    default: gadj = -0.37796447f; break;
+    }
+    gadj = 1.0f + gadj - 0.07f * mix;
+    for (b = 0; b < BLK; b++) {
+        float comb[2], in[2] = {L[b], R[b]};
+        for (c = 0; c < 2; c++) {
+            comb[c] = 0.0f;
+            for (i = 0; i < FL_COMBS; i++)
+                if (w[c][i] > 0.0f) {
+                    float tap = (bs[c][i] + dbs[c][i] * (float)b) * (1.0f + (lv[c][i] + dlv[c][i] * (float)b) * depth) + 1.0f;
+                    int it = (int)f_min(tap, (float)(FL_LEN - 2)), k0 = (f->k - it - 1) & (FL_LEN - 1),
+                        k1 = (f->k - it) & (FL_LEN - 1);
+                    float fr = tap - (float)it;
+                    comb[c] += w[c][i] * ((float)f->line[c][k0] * fr + (float)f->line[c][k1] * (1.0f - fr)) * Q16_INV;
+                }
+        }
+        f->k = (f->k + 1) & (FL_LEN - 1);
+        for (c = 0; c < 2; c++) {
+            float fbx = 0.0f, o;
+            if (fb > 0.0f) {
+                fbx = cubic_sat(f_clamp(fb * comb[c], -1.0f, 1.0f));
+                f->lpa[c] = f->lpa[c] * (1.0f - df) + fbx * df;
+                fbx -= f->lpa[c];
+            }
+            f->line[c][f->k] = q16(in[c] - fbx);
+            o = cubic_sat(f_clamp(gadj * (origw * in[c] + mix * comb[c]), -1.0f, 1.0f));
+            if (c)
+                R[b] = o;
+            else
+                L[b] = o;
+        }
+    }
+    width_k(L, R, db_to_linear(p[FL_W]) * (1.0f / 3.0f));
+}
+
+/* ---------------------------------------------------------------- Rotary speaker (sst-effects RotarySpeaker.h) */
+enum { RO_HORN, RO_DOPPLER, RO_TREM, RO_ROTOR, RO_DRIVE, RO_MODEL, RO_W, RO_MIX };
+#define RO_LEN 1024                     /* the horn's doppler line (its delay is under 300 samples) */
+typedef struct {
+    float buf[RO_LEN];
+    int wp, init;
+    float hph, lph, dL, dR, aL, aR;
+    bq_t xover, lowbass;
+} rotary_t;
+
+static void rotary_run(int s, rotary_t *r, float *L, float *R)
+{
+    static const uint8_t WS[8] = {WS_SOFT, WS_HARD, WS_ASYM, WS_SINE, WS_DIGITAL, WS_SOFT, WS_SOFT, WS_SOFT};
+    const float *p = P(s);
+    float hr = f_exp2(p[RO_HORN]), hi = f_sin_turn(r->hph), hre = f_cos_turn(r->hph);
+    float p0 = -2.0f - hi, p1 = -1.0f - hre, p2 = 1.0f - hre, lenL = f_sqrt(p0 * p0 + p1 * p1), lenR = f_sqrt(p0 * p0 + p2 * p2);
+    float dly = SFM_SR * 0.0018f * p[RO_DOPPLER], tdL = dly * lenL, tdR = dly * lenR, a = p[RO_TREM] * 0.6f;
+    float taL = (1.0f - a) + a * (p1 * hre + p0 * hi) / lenL, taR = (1.0f - a) + a * (p2 * hre + p0 * hi) / lenR;
+    float linc = p[RO_ROTOR] * hr * SFM_SR_INV, up[BLK], lo[BLK], sub[BLK], wL[BLK], wR[BLK];
+    float drive = p[RO_DRIVE], dfac = 1.0f + drive * drive * 15.0f, tweak = 1.0f, comp = 4.0f, from = 0.18f, gcomp = 1.0f;
+    int k, model = (int)p[RO_MODEL], sq = 0, dr = !deact(s, RO_DRIVE);
+    float (*ws)(int, float, float) = SFM_FAR(ws_tick);
+    if (model < 0 || model > 7)
+        model = 0;
+    switch (model) {                    /* Surge's empirical gain compensation (hard falls through to asym there) */
+    case 1: case 2: tweak = 1.15f, comp = 9.0f, from = 0.05f; break;
+    case 3: tweak = 4.4f, comp = 10.0f, from = 0.0f, sq = 1; break;
+    case 4: comp = 4.0f, from = 0.0f; break;
+    case 6: case 7: comp = 2.0f, from = 0.0f; break;
+    default: break;
+    }
+    if (dr && drive >= from)
+        gcomp = 1.0f + ((sq ? drive * drive : drive) - from) * comp;
+    r->hph += hr * (float)BLK * SFM_SR_INV;
+    r->hph -= (float)(int)r->hph;
+    if (!r->init) {
+        bq_lp(&r->xover, omega(0.862496f), 0.707f);
+        bq_lp(&r->lowbass, omega(-1.14f), 0.707f);
+        r->dL = tdL, r->dR = tdR, r->aL = taL, r->aR = taR, r->init = 1;
+    }
+    for (k = 0; k < BLK; k++) {
+        float in = 0.5f * (L[k] + R[k]);
+        if (dr)
+            in = ws(WS[model], in, dfac) * tweak / gcomp;
+        up[k] = in;
+        lo[k] = bq_tick(&r->xover, 0, in);
+    }
+    for (k = 0; k < BLK; k++) {
+        float dl = r->dL + (tdL - r->dL) * (float)k * BLK_INV, drr = r->dR + (tdR - r->dR) * (float)k * BLK_INV;
+        int i;
+        float fr;
+        sub[k] = bq_tick(&r->lowbass, 0, lo[k]);
+        r->wp = (r->wp + 1) & (RO_LEN - 1);
+        r->buf[r->wp] = up[k] - lo[k];
+        dl = f_clamp(dl, (float)BLK, (float)(RO_LEN - 4));
+        drr = f_clamp(drr, (float)BLK, (float)(RO_LEN - 4));
+        i = (int)dl, fr = dl - (float)i;
+        wL[k] = r->buf[(r->wp - i) & (RO_LEN - 1)] * (1.0f - fr) + r->buf[(r->wp - i - 1) & (RO_LEN - 1)] * fr;
+        i = (int)drr, fr = drr - (float)i;
+        wR[k] = r->buf[(r->wp - i) & (RO_LEN - 1)] * (1.0f - fr) + r->buf[(r->wp - i - 1) & (RO_LEN - 1)] * fr;
+    }
+    for (k = 0; k < BLK; k++) {
+        float t = (float)k * BLK_INV, bass = sub[k] + (lo[k] - sub[k]) * (f_cos_turn(r->lph) * 0.6f + 0.3f);
+        r->lph += linc;
+        r->lph -= (float)(int)r->lph;
+        wL[k] = (r->aL + (taL - r->aL) * t) * wL[k] + bass;
+        wR[k] = (r->aR + (taR - r->aR) * t) * wR[k] + bass;
+    }
+    r->dL = tdL, r->dR = tdR, r->aL = taL, r->aR = taR;
+    width_block(wL, wR, p[RO_W]);
+    mix_block(L, R, wL, wR, p[RO_MIX]);
+}
+
+/* ---------------------------------------------------------------- Frequency shifter (FrequencyShifterEffect.cpp) */
+enum { FS_SHIFT, FS_RMULT, FS_TIME, FS_FB, FS_MIX };
+typedef struct {
+    int16_t *buf[2];
+    int len, wp;
+    float t, ph1[2], ph2[2];
+    hr_t fr[2], fi[2];
+} fshift_t;
+
+static int line_need(float t)           /* a line for t (log2 seconds): a power of two, 4096 .. 65536 */
+{
+    float n = f_exp2(f_min(t, 2.0f)) * SFM_SR * 1.25f + 512.0f;
+    int k = 4096;
+    while (k < (int)n && k < 65536)
+        k <<= 1;
+    return k;
+}
+
+static void *fshift_new(int s)
+{
+    fshift_t *f;
+    int n = line_need(P(s)[FS_TIME]);
+    uint32_t room = ar_left() > sizeof(fshift_t) + 64u ? ar_left() - sizeof(fshift_t) - 64u : 0u;
+    if ((uint32_t)n * 4u > room)
+        n = (int)(room / 4u);
+    if (n < 1024)
+        return 0;
+    f = (fshift_t *)ar_take(sizeof *f);
+    f->buf[0] = (int16_t *)ar_take((uint32_t)n * 2u);
+    f->buf[1] = (int16_t *)ar_take((uint32_t)n * 2u);
+    f->len = n;
+    f->t = -1.0f;
+    return f;
+}
+
+static void fshift_run(int s, fshift_t *f, float *L, float *R)
+{
+    const float *p = P(s);
+    float fb = amp_to_linear(p[FS_FB]), w = p[FS_SHIFT] * (fext(s, FS_SHIFT) ? 1000.0f : 10.0f) * SFM_SR_INV, wr;
+    float i1[2], i2[2], tt = f_clamp(SFM_SR * f_exp2(p[FS_TIME]), (float)BLK + 12.0f, (float)(f->len - 4)), wL[BLK], wR[BLK];
+    int k, c;
+    i1[0] = 0.25f - f_min(0.0f, w), i2[0] = 0.25f + f_max(0.0f, w);
+    if (p[FS_RMULT] == 1.0f)
+        wr = w, f->ph1[1] = f->ph1[0], f->ph2[1] = f->ph2[0];
+    else
+        wr = w * p[FS_RMULT];
+    i1[1] = 0.25f - f_min(0.0f, wr), i2[1] = 0.25f + f_max(0.0f, wr);
+    if (f->t < 0.0f)
+        f->t = tt;
+    for (k = 0; k < BLK; k++) {
+        float dt = f->t + (tt - f->t) * (float)k * BLK_INV, in[2] = {L[k], R[k]}, out[2];
+        for (c = 0; c < 2; c++) {
+            float x = rdq(f->buf[c], f->len, f->wp, dt), re, im;
+            f->ph1[c] += i1[c];
+            f->ph1[c] -= (float)(int)f->ph1[c];
+            re = hr_tick(&f->fr[c], x * f_cos_turn(f->ph1[c]));
+            im = hr_tick(&f->fi[c], x * f_sin_turn(f->ph1[c]));
+            f->ph2[c] += i2[c];
+            f->ph2[c] -= (float)(int)f->ph2[c];
+            out[c] = 2.0f * (re * f_cos_turn(f->ph2[c]) + im * f_sin_turn(f->ph2[c]));
+        }
+        f->wp = f->wp + 1 == f->len ? 0 : f->wp + 1;
+        for (c = 0; c < 2; c++)
+            f->buf[c][f->wp] = q16(in[c] + soft_ws(out[c] * fb));
+        wL[k] = out[0], wR[k] = out[1];
+    }
+    f->t = tt;
+    mix_block(L, R, wL, wR, p[FS_MIX]);
+}
+
+/* ---------------------------------------------------------------- Ring modulator (RingModulatorEffect.cpp) */
+enum { RM_SHAPE, RM_FREQ, RM_DETUNE, RM_VOICES, RM_BIAS, RM_LIN, RM_LC, RM_HC, RM_MIX };
+#define RM_UNI 4                        /* (Surge: 16) */
+typedef struct {
+    float ph[RM_UNI], det[RM_UNI], panL[RM_UNI], panR[RM_UNI];
+    int last;
+    bq_t hp, lp;
+} ringmod_t;
+
+static inline float diode(float v, float vb, float vl)
+{
+    float d;
+    if (v < vb)
+        return 0.0f;
+    if (v < vl)
+        return (v - vb) * (v - vb) / (2.0f * vl - 2.0f * vb);
+    d = vl - vb;
+    return v - vl + d * d / (2.0f * vl - 2.0f * vb);
+}
+
+static void ringmod_run(int s, ringmod_t *m, float *L, float *R)
+{
+    const float *p = P(s);
+    int uni = (int)p[RM_VOICES], shape = (int)p[RM_SHAPE], u, k;
+    float vb = p[RM_BIAS], vl = f_max(p[RM_LIN], p[RM_BIAS] + 0.02f), g, dph[RM_UNI], wL[BLK], wR[BLK];
+    uni = uni < 1 ? 1 : uni > RM_UNI ? RM_UNI : uni;
+    if (shape < 0 || shape > 31)        /* (32, the audio input: none here) */
+        shape = 0;
+    if (uni != m->last) {
+        m->last = uni;
+        for (u = 0; u < uni; u++) {
+            m->ph[u] = uni == 1 ? 0.0f : (float)u / (float)uni;
+            m->det[u] = uni == 1 ? 0.0f : -1.0f + 2.0f * (float)u / (float)(uni - 1);
+            m->panL[u] = uni == 1 ? 1.0f : (float)u / (float)(uni - 1);
+            m->panR[u] = uni == 1 ? 1.0f : (float)(uni - 1 - u) / (float)(uni - 1);
+        }
+    }
+    g = 0.4f + 0.6f * f_rsqrt((float)uni);
+    for (u = 0; u < uni; u++)
+        dph[u] = note_to_pitch(p[RM_FREQ] + ext(p[RM_DETUNE], fext(s, RM_DETUNE), 12.0f) * m->det[u]) *
+                 8.17579891564371f * SFM_SR_INV;
+    for (k = 0; k < BLK; k++) {
+        float rl = 0.0f, rr = 0.0f, in[2] = {L[k], R[k]};
+        for (u = 0; u < uni; u++) {
+            float t = m->ph[u] - 0.5f, vc = osc_sine_shape(shape, f_sin_turn(t), f_cos_turn(t));
+            int c;
+            m->ph[u] += dph[u];
+            m->ph[u] -= (float)(int)m->ph[u];
+            for (c = 0; c < 2; c++) {   /* (both channels into both sides, as Surge) */
+                float A = 0.5f * in[c] + vc, B = vc - 0.5f * in[c];
+                float res = diode(A, vb, vl) + diode(-A, vb, vl) - diode(B, vb, vl) - diode(-B, vb, vl);
+                rl += res * m->panL[u], rr += res * m->panR[u];
+            }
+        }
+        wL[k] = cubic_sat(g * rl), wR[k] = cubic_sat(g * rr);
+    }
+    bq_hp(&m->hp, omega(p[RM_LC] * (1.0f / 12.0f)), 0.707f);
+    bq_lp(&m->lp, omega(p[RM_HC] * (1.0f / 12.0f)), 0.707f);
+    if (!deact(s, RM_HC))
+        bq_block(&m->lp, wL, wR);
+    if (!deact(s, RM_LC))
+        bq_block(&m->hp, wL, wR);
+    mix_block(L, R, wL, wR, p[RM_MIX]);
+}
+
+/* ---------------------------------------------------------------- Reverb 2 (sst-effects Reverb2.h) */
+enum { R2_PRE, R2_SIZE, R2_DECAY, R2_DIFF, R2_BUILD, R2_MOD, R2_LFD, R2_HFD, R2_W, R2_MIX };
+#define R2_PRECAP 4096                  /* pre-delay up to 93 ms (Surge: 2 s) */
+#define R2_MODMAX 224                   /* the delays' modulation reaches this far past their length */
+typedef struct {
+    int16_t *d;
+    int cap, len, k;
+} r2l_t;
+typedef struct {
+    r2l_t inap[4], ap[4][2], dl[4], pre;
+    float state, hf[4], lf[4], lph, kmax;
+} rev2_t;
+static const float R2_INAP[4] = {4.76f, 6.81f, 10.13f, 16.72f};
+static const float R2_AP[4][2] = {{38.2f, 53.4f}, {44.0f, 41.0f}, {48.3f, 60.5f}, {38.9f, 42.2f}};
+static const float R2_DL[4] = {178.8f, 126.5f, 106.1f, 139.4f};
+static const float R2_TL[4] = {80.3f, 59.3f, 97.7f, 122.6f}, R2_TR[4] = {35.5f, 101.6f, 73.9f, 80.3f};
+static const float R2_G[4] = {1.5f / 4.0f, 1.2f / 4.0f, 1.0f / 4.0f, 0.8f / 4.0f};
+
+static int ms_n(float ms, float m) { return (int)(SFM_SR * ms * 0.001f * m); }
+
+static void *rev2_new(int s, uint32_t room)
+{
+    rev2_t *r;
+    float sum = 0.0f, kmax = f_exp2(f_clamp(P(s)[R2_SIZE], -1.0f, 1.0f) + 0.25f);
+    uint32_t fixed = (uint32_t)sizeof(rev2_t) + 14u * 8u + R2_PRECAP * 2u + 4u * (R2_MODMAX + 4) * 2u + 64u;
+    int i, j;
+    if (room > ar_left())
+        room = ar_left();
+    if (room < fixed + 8192u)
+        return 0;
+    for (i = 0; i < 4; i++)
+        sum += R2_INAP[i] + R2_AP[i][0] + R2_AP[i][1] + R2_DL[i];
+    sum *= SFM_SR * 0.001f * 2.0f;      /* bytes at a scale of 1 */
+    if (kmax > 2.0f)
+        kmax = 2.0f;
+    if (sum * kmax > (float)(room - fixed))
+        kmax = (float)(room - fixed) / sum;   /* a smaller room than asked */
+    r = (rev2_t *)ar_take(sizeof *r);
+    r->kmax = kmax;
+#define R2_TAKE(l, n) ((l).cap = (n) < 4 ? 4 : (n), (l).d = (int16_t *)ar_take((uint32_t)(l).cap * 2u), (l).len = 1)
+    R2_TAKE(r->pre, R2_PRECAP);
+    for (i = 0; i < 4; i++) {
+        R2_TAKE(r->inap[i], ms_n(R2_INAP[i], kmax) + 2);
+        for (j = 0; j < 2; j++)
+            R2_TAKE(r->ap[i][j], ms_n(R2_AP[i][j], kmax) + 2);
+        R2_TAKE(r->dl[i], ms_n(R2_DL[i], kmax) + R2_MODMAX + 4);
+    }
+#undef R2_TAKE
+    if (!r->pre.d)
+        return 0;
+    for (i = 0; i < 4; i++)
+        if (!r->dl[i].d || !r->inap[i].d || !r->ap[i][0].d || !r->ap[i][1].d)
+            return 0;
+    return r;
+}
+
+static inline float r2_ap(r2l_t *a, float in, float g)
+{
+    float d, y;
+    if (++a->k >= a->len)
+        a->k = 0;
+    d = (float)a->d[a->k] * Q16_INV;
+    in -= g * d;
+    y = d + g * in;
+    a->d[a->k] = q16(in);
+    return y;
+}
+
+static inline int r2_at(const r2l_t *l, int i)
+{
+    i %= l->cap;
+    return i < 0 ? i + l->cap : i;
+}
+
+static void rev2_run(int s, rev2_t *r, float *L, float *R)
+{
+    const float *p = P(s);
+    float m = f_min(f_exp2(p[R2_SIZE]), r->kmax), wL[BLK], wR[BLK];
+    float decay = f_exp2(-9.96578428f * 0.5508f * m / (4.0f * f_exp2(p[R2_DECAY])));
+    float diff = 0.7f * p[R2_DIFF], build = 0.7f * p[R2_BUILD], hdc = f_clamp(0.8f * p[R2_HFD], 0.01f, 0.99f);
+    float ldc = f_clamp(0.2f * p[R2_LFD], 0.01f, 0.99f), mod = p[R2_MOD] * SFM_SR * 0.005f;
+    int i, j, k, tl[4], tr[4], pdt = (int)f_clamp(SFM_SR * f_exp2(p[R2_PRE]), 1.0f, (float)(R2_PRECAP - 1));
+    for (i = 0; i < 4; i++) {
+        r->inap[i].len = ms_n(R2_INAP[i], m) < r->inap[i].cap ? ms_n(R2_INAP[i], m) : r->inap[i].cap - 1;
+        for (j = 0; j < 2; j++)
+            r->ap[i][j].len = ms_n(R2_AP[i][j], m) < r->ap[i][j].cap ? ms_n(R2_AP[i][j], m) : r->ap[i][j].cap - 1;
+        r->dl[i].len = ms_n(R2_DL[i], m);
+        if (r->dl[i].len > r->dl[i].cap - R2_MODMAX - 2)
+            r->dl[i].len = r->dl[i].cap - R2_MODMAX - 2;
+        tl[i] = ms_n(R2_TL[i], m), tr[i] = ms_n(R2_TR[i], m);
+        if (tl[i] >= r->dl[i].cap)
+            tl[i] = r->dl[i].cap - 1;
+        if (tr[i] >= r->dl[i].cap)
+            tr[i] = r->dl[i].cap - 1;
+    }
+    for (k = 0; k < BLK; k++) {
+        float in = (L[k] + R[k]) * 0.5f, x = r->state, oL = 0.0f, oR = 0.0f, lfo[4];
+        int pp;
+        if (++r->pre.k >= R2_PRECAP)
+            r->pre.k = 0;
+        pp = r->pre.k - pdt;
+        if (pp < 0)
+            pp += R2_PRECAP;
+        r->pre.d[r->pre.k] = q16(in);
+        in = (float)r->pre.d[pp] * Q16_INV;
+        for (i = 0; i < 4; i++)
+            in = r2_ap(&r->inap[i], in, diff);
+        lfo[0] = f_cos_turn(r->lph), lfo[1] = f_sin_turn(r->lph), lfo[2] = -lfo[0], lfo[3] = -lfo[1];
+        r->lph += 0.25f * SFM_SR_INV;
+        r->lph -= (float)(int)r->lph;
+        for (i = 0; i < 4; i++) {
+            r2l_t *d = &r->dl[i];
+            int mo = (int)(mod * lfo[i] * 256.0f), mi = mo >> 8, f1 = mo & 255;
+            float y;
+            x += in;
+            x = r2_ap(&r->ap[i][0], x, build);
+            x = r2_ap(&r->ap[i][1], x, build);
+            r->hf[i] = r->hf[i] * hdc + x * (1.0f - hdc);
+            x = r->hf[i];
+            r->lf[i] = r->lf[i] * (1.0f - ldc) + x * ldc;
+            x -= r->lf[i];
+            if (++d->k >= d->cap)
+                d->k = 0;
+            oL += (float)d->d[r2_at(d, d->k - tl[i])] * Q16_INV * R2_G[i];
+            oR += (float)d->d[r2_at(d, d->k - tr[i])] * Q16_INV * R2_G[i];
+            y = ((float)d->d[r2_at(d, d->k - d->len + mi + 1)] * (float)f1 +
+                 (float)d->d[r2_at(d, d->k - d->len + mi)] * (float)(256 - f1)) * (Q16_INV / 256.0f);
+            d->d[d->k] = q16(x);
+            x = y * decay;
+        }
+        wL[k] = oL, wR[k] = oR;
+        r->state = x;
+    }
+    width_block(wL, wR, p[R2_W]);
+    mix_block(L, R, wL, wR, p[R2_MIX]);
+}
+
+/* ---------------------------------------------------------------- Graphic EQ (GraphicEQ11BandEffect.cpp) */
+#define GEQ_N 11
+typedef struct {
+    bq_t b[GEQ_N];
+    float g[GEQ_N];
+    int init;
+} geq_t;
+static const float GEQ_HZ[GEQ_N] = {30, 60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000};
+
+static void geq_run(int s, geq_t *e, float *L, float *R)
+{
+    const float *p = P(s);
+    float g = db_to_linear(p[GEQ_N]);
+    int i, k;
+    for (i = 0; i < GEQ_N; i++) {
+        if (!e->init || p[i] != e->g[i])
+            bq_peak(&e->b[i], PI2F * GEQ_HZ[i] * SFM_SR_INV, 0.5f, p[i]), e->g[i] = p[i];
+        if (!deact(s, i) && p[i] != 0.0f)   /* (a band at 0 dB passes all: skipped) */
+            bq_block(&e->b[i], L, R);
+    }
+    e->init = 1;
+    for (k = 0; k < BLK; k++)
+        L[k] *= g, R[k] *= g;
+}
+
+/* ---------------------------------------------------------------- MS tool (MSToolEffect.cpp) */
+enum { MS_MATRIX, MS_HPM, MS_PQM, MS_FM, MS_LPM, MS_HPS, MS_PQS, MS_FS, MS_LPS, MS_MG, MS_SG, MS_BAL };
+typedef struct {
+    bq_t f[6];                          /* mid: low cut, bell, high cut; side: the same */
+} mstool_t;
+
+static void mstool_run(int s, mstool_t *t, float *L, float *R)
+{
+    const float *p = P(s);
+    int io = (int)p[MS_MATRIX], k, j;
+    float am = db_to_linear(p[MS_MG]), as = db_to_linear(p[MS_SG]);
+    float pl = f_clamp(1.0f - p[MS_BAL], -1.0f, 1.0f), pr = f_clamp(1.0f + p[MS_BAL], -1.0f, 1.0f);
+    for (j = 0; j < 2; j++) {
+        bq_hp(&t->f[3 * j], omega(p[MS_HPM + 4 * j] * (1.0f / 12.0f)), 0.4f);
+        bq_peak(&t->f[3 * j + 1], omega(p[MS_FM + 4 * j] * (1.0f / 12.0f)), 1.0f, p[MS_PQM + 4 * j]);
+        bq_lp(&t->f[3 * j + 2], omega(p[MS_LPM + 4 * j] * (1.0f / 12.0f)), 0.4f);
+    }
+    for (k = 0; k < BLK; k++) {
+        float x[2];
+        if (io == 2)
+            x[0] = L[k], x[1] = R[k];
+        else
+            x[0] = 0.5f * (L[k] + R[k]), x[1] = 0.5f * (L[k] - R[k]);
+        for (j = 0; j < 2; j++) {
+            if (!deact(s, MS_HPM + 4 * j))
+                x[j] = bq_tick(&t->f[3 * j], 0, x[j]);
+            if (!deact(s, MS_PQM + 4 * j))
+                x[j] = bq_tick(&t->f[3 * j + 1], 0, x[j]);
+            if (!deact(s, MS_LPM + 4 * j))
+                x[j] = bq_tick(&t->f[3 * j + 2], 0, x[j]);
+        }
+        x[0] *= am, x[1] *= as;
+        if (io == 1)
+            L[k] = x[0] * pl, R[k] = x[1] * pr;
+        else
+            L[k] = (x[0] + x[1]) * pl, R[k] = (x[0] - x[1]) * pr;
+    }
+}
+
+/* ---------------------------------------------------------------- Waveshaper (WaveShaperEffect.cpp) */
+enum { WV_PRELC, WV_PREHC, WV_SHAPE, WV_BIAS, WV_DRIVE, WV_POSTLC, WV_POSTHC, WV_GAIN, WV_MIX };
+typedef struct {
+    bq_t prelc, prehc, postlc, posthc;
+} wshape_t;
+
+static void wshape_run(int s, wshape_t *w, float *L, float *R)
+{
+    const float *p = P(s);
+    float wL[BLK], wR[BLK], drive = db_to_linear(3.0f * ext(p[WV_DRIVE], fext(s, WV_DRIVE), 2.0f));
+    float boost = db_to_linear(ext(p[WV_GAIN], fext(s, WV_GAIN), 2.0f)), bias = f_clamp(p[WV_BIAS], -1.0f, 1.0f);
+    float (*ws)(int, float, float) = SFM_FAR(ws_tick);
+    int k, shape = (int)p[WV_SHAPE];
+    for (k = 0; k < BLK; k++)
+        wL[k] = L[k], wR[k] = R[k];
+    bq_hp(&w->prelc, omega(p[WV_PRELC] * (1.0f / 12.0f)), 0.707f);
+    bq_lp(&w->prehc, omega(p[WV_PREHC] * (1.0f / 12.0f)), 0.707f);
+    bq_hp(&w->postlc, omega(p[WV_POSTLC] * (1.0f / 12.0f)), 0.707f);
+    bq_lp(&w->posthc, omega(p[WV_POSTHC] * (1.0f / 12.0f)), 0.707f);
+    if (!deact(s, WV_PREHC))
+        bq_block(&w->prehc, wL, wR);
+    if (!deact(s, WV_PRELC))
+        bq_block(&w->prelc, wL, wR);
+    if (shape != WS_NONE)
+        for (k = 0; k < BLK; k++) {
+            wL[k] = ws(shape, 3.0f * wL[k] + bias, drive) * (1.0f / 3.0f);
+            wR[k] = ws(shape, 3.0f * wR[k] + bias, drive) * (1.0f / 3.0f);
+        }
+    if (!deact(s, WV_POSTHC))
+        bq_block(&w->posthc, wL, wR);
+    if (!deact(s, WV_POSTLC))
+        bq_block(&w->postlc, wL, wR);
+    for (k = 0; k < BLK; k++)
+        wL[k] *= boost, wR[k] *= boost;
+    mix_block(L, R, wL, wR, p[WV_MIX]);
+}
+
 /* ---------------------------------------------------------------- slots and routing */
 static int slot_on(int s)
 {
@@ -666,6 +1310,13 @@ static void *fx_new(int s, int t)
         if (st)
             chorus_init((chorus_t *)st);
         break;
+    case FXT_ROTARY: st = ar_take(sizeof(rotary_t)); break;
+    case FXT_FREQSHIFT: st = fshift_new(s); break;
+    case FXT_FLANGER: st = ar_take(sizeof(flanger_t)); break;
+    case FXT_RINGMOD: st = ar_take(sizeof(ringmod_t)); break;
+    case FXT_GEQ: st = ar_take(sizeof(geq_t)); break;
+    case FXT_WAVESHAPER: st = ar_take(sizeof(wshape_t)); break;
+    case FXT_MSTOOL: st = ar_take(sizeof(mstool_t)); break;
     default: break;
     }
     return st;
@@ -688,10 +1339,10 @@ int fx_layout(int force, uint32_t comb_bytes, void **comb)
     int t[16], need[16];
     for (s = 0; s < 16; s++) {
         t[s] = slot_on(s);
-        need[s] = t[s] == 1 ? delay_need(s) : 0;
+        need[s] = t[s] == FXT_DELAY ? delay_need(s) : t[s] == FXT_FREQSHIFT ? line_need(P(s)[FS_TIME]) : 0;
         if (t[s] != sig_types[s] || need[s] > sig_need[s])
             same = 0;
-        nrev += t[s] == 2;
+        nrev += t[s] == FXT_REVERB1 || t[s] == FXT_REVERB2;
     }
     if (same)
         return 0;
@@ -700,15 +1351,16 @@ int fx_layout(int force, uint32_t comb_bytes, void **comb)
     for (s = 0; s < 16; s++) {          /* the small ones and the delays first, the reverbs share what is left */
         sig_types[s] = t[s], sig_need[s] = need[s];
         slot[s].type = 0, slot[s].st = 0;
-        if (t[s] && t[s] != 2) {
+        if (t[s] && t[s] != FXT_REVERB1 && t[s] != FXT_REVERB2) {
             slot[s].st = fx_new(s, t[s]);
             slot[s].type = slot[s].st ? t[s] : 0;
         }
     }
     for (s = 0; s < 16; s++)
-        if (t[s] == 2) {
-            slot[s].st = rev_new(s, ar_left() / (uint32_t)nrev--);
-            slot[s].type = slot[s].st ? 2 : 0;
+        if (t[s] == FXT_REVERB1 || t[s] == FXT_REVERB2) {
+            uint32_t room = ar_left() / (uint32_t)nrev--;
+            slot[s].st = t[s] == FXT_REVERB1 ? rev_new(s, room) : rev2_new(s, room);
+            slot[s].type = slot[s].st ? t[s] : 0;
         }
     return 1;
 }
@@ -723,6 +1375,14 @@ static void fx_run(int s, float *L, float *R)
     case 6: eq_run(s, (eq_t *)slot[s].st, L, R); break;
     case 8: cond_run(s, (cond_t *)slot[s].st, L, R); break;
     case 9: chorus_run(s, (chorus_t *)slot[s].st, L, R); break;
+    case FXT_ROTARY: rotary_run(s, (rotary_t *)slot[s].st, L, R); break;
+    case FXT_FREQSHIFT: fshift_run(s, (fshift_t *)slot[s].st, L, R); break;
+    case FXT_REVERB2: rev2_run(s, (rev2_t *)slot[s].st, L, R); break;
+    case FXT_FLANGER: flanger_run(s, (flanger_t *)slot[s].st, L, R); break;
+    case FXT_RINGMOD: ringmod_run(s, (ringmod_t *)slot[s].st, L, R); break;
+    case FXT_GEQ: geq_run(s, (geq_t *)slot[s].st, L, R); break;
+    case FXT_WAVESHAPER: wshape_run(s, (wshape_t *)slot[s].st, L, R); break;
+    case FXT_MSTOOL: mstool_run(s, (mstool_t *)slot[s].st, L, R); break;
     default: break;
     }
 }

@@ -489,6 +489,76 @@ void sfm_patch_migrate(sfm_patch_t *p)
             }
         }
     }
+    /* the effects' own fixes (each Surge effect's handleStreamingMismatches: DelayEffect.cpp, Reverb1Effect.cpp,
+     * PhaserEffect.cpp with sst-effects' Phaser.h remap, DistortionEffect.cpp, ConditionerEffect.cpp,
+     * ChorusEffectImpl.h, RotarySpeakerEffect.cpp, RingModulatorEffect.cpp, WaveShaperEffect.cpp) */
+    for (i = 0; i < 16; i++) {
+        float *x = p->v + G_FX + i * FX_N + FX_P0;
+        uint8_t *xf = p->fl + G_FX + i * FX_N + FX_P0;
+        uint16_t *xd = p->dt + G_FX + i * FX_N + FX_P0;
+        switch ((int)p->v[G_FX + i * FX_N + FX_TYPE]) {
+        case 1:                         /* delay */
+            if (rev <= 15)
+                xf[4] &= (uint8_t)~PF_DEACT, xf[5] &= (uint8_t)~PF_DEACT, xf[1] &= (uint8_t)~PF_DEACT;
+            if (rev <= 17)
+                xd[2] = 1;
+            if (rev <= 18)
+                xf[2] &= (uint8_t)~PF_EXT;
+            if (rev <= 21)
+                xf[3] &= (uint8_t)~PF_EXT, xf[7] &= (uint8_t)~PF_EXT;
+            break;
+        case 2:                         /* reverb 1 */
+            if (rev <= 15)
+                xf[5] &= (uint8_t)~PF_DEACT, xf[8] &= (uint8_t)~PF_DEACT;
+            break;
+        case 3:                         /* phaser */
+            if (rev <= 13)
+                x[8] = 4.0f, x[7] = 0.0f;
+            if (rev <= 15)
+                x[10] = 1.0f, xf[3] &= (uint8_t)~PF_DEACT;
+            if (rev <= 17)
+                x[11] = 0.0f, xf[11] |= PF_DEACT;
+            if (rev < 30) {             /* the waves reordered: noise and S&H 3, 4 -> 5, 6 (stereo on); square 5 -> 4 */
+                int w = (int)x[10];
+                if (w == 3 || w == 4)
+                    x[10] = (float)(w + 2), x[5] = 1.0f;
+                else if (w == 5)
+                    x[10] = 4.0f;
+            }
+            x[8] = clampf(x[8], 1.0f, 16.0f);
+            break;
+        case 5:                         /* distortion */
+            if (rev <= 11)
+                x[11] = 0.0f, xf[0] &= (uint8_t)~PF_EXT, xf[6] &= (uint8_t)~PF_EXT;
+            if (rev <= 15)
+                xf[3] &= (uint8_t)~PF_DEACT, xf[9] &= (uint8_t)~PF_DEACT;
+            break;
+        case 8:                         /* conditioner */
+            if (rev <= 15)
+                xf[0] &= (uint8_t)~PF_DEACT, xf[1] &= (uint8_t)~PF_DEACT;
+            if (rev <= 16)
+                x[8] = -60.0f, xf[8] |= PF_DEACT;
+            break;
+        case 9:                         /* chorus */
+            if (rev <= 15)
+                xf[4] &= (uint8_t)~PF_DEACT, xf[5] &= (uint8_t)~PF_DEACT;
+            break;
+        case FXT_ROTARY:
+            if (rev <= 12)
+                x[3] = 0.7f, x[4] = 0.0f, xf[4] |= PF_DEACT, x[5] = 0.0f, x[6] = 1.0f, x[7] = 1.0f;
+            break;
+        case FXT_RINGMOD:
+            if (rev <= 15)
+                xf[6] &= (uint8_t)~PF_DEACT, xf[7] &= (uint8_t)~PF_DEACT;
+            break;
+        case FXT_WAVESHAPER:
+            if (rev < 27)
+                xf[4] &= (uint8_t)~PF_EXT, xf[7] &= (uint8_t)~PF_EXT;
+            break;
+        default:
+            break;
+        }
+    }
     if (rev < 10)
         p->v[G_CHARACTER] = 0.0f;
     if (rev <= 15 && (int)p->v[G_POLYLIMIT] == 8)
@@ -760,6 +830,28 @@ int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n)
         default:
             return -1;
         }
+    }
+    return 0;
+}
+
+int sfm_needs_input(const sfm_patch_t *p)
+{
+    int sc, o, s;
+    for (sc = 0; sc < 2; sc++) {
+        const float *v = p->v + SFM_SC(sc);
+        if ((int)p->v[G_SCENEMODE] == SM_SINGLE && sc != (int)p->v[G_SCENE_ACTIVE])
+            continue;
+        for (o = 0; o < 3; o++)
+            if ((int)v[S_OSC + o * O_N + O_TYPE] == OT_AUDIOIN && v[S_MIX + o * MX_N + MX_MUTE] < 0.5f &&
+                v[S_MIX + o * MX_N + MX_LEVEL] > 0.0f)
+                return 1;
+    }
+    for (s = 0; s < 16; s++) {
+        int t = (int)p->v[G_FX + s * FX_N + FX_TYPE];
+        if (((int)p->v[G_FX_DISABLE] >> s & 1))
+            continue;
+        if (t == FXT_VOCODER || t == FXT_AUDIOIN || (t == FXT_RINGMOD && (int)p->v[G_FX + s * FX_N + FX_P0] >= 32))
+            return 1;               /* (the ring modulator's last carrier is the audio input) */
     }
     return 0;
 }

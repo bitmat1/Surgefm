@@ -7,6 +7,25 @@
 #include "fmath.h"
 #include "sfm_patch.h"
 
+/* The render's hot code runs from RAM on the FM-1 (SFM_DEVICE: fm1.toml o2_cflags), out of the XIP cache's way: in
+ * fm1-base's section .c1_text, which either core may run (base docs/SECOND-CORE.md). Code there reaches flash code
+ * only through a pointer (SFM_FAR: a direct call does not reach), and flash code reaches it so too. Its helpers are
+ * always inline (F_AI, and fmath's larger ones with F_ALL_INLINE). The host: plain calls. */
+#if SFM_DEVICE && !defined(PLAT_HOST)
+#define SFM_HOT __attribute__((section(".c1_text")))
+F_AI __attribute__((always_inline)) void *sfm_far_ptr(void *fn)
+{
+    void *volatile held = fn;           /* read back from memory: the compiler no longer knows the target */
+    return held;
+}
+#define SFM_FAR(fn) ((__typeof__(&(fn)))sfm_far_ptr((void *)&(fn)))
+#define SFM_POOL __attribute__((section(".pool")))   /* fm1-base's RAM pool (plat.h PLAT_POOL): not zeroed */
+#else
+#define SFM_POOL
+#define SFM_HOT
+#define SFM_FAR(fn) (&(fn))
+#endif
+
 #define SFM_SR 44100.0f
 #define SFM_SR_INV (1.0f / 44100.0f)
 #define BLK 32                          /* Surge's BLOCK_SIZE: modulation, envelopes and coefficients per 32 frames */
@@ -14,37 +33,46 @@
 #define SFM_UNI 4                       /* unison voices an oscillator plays at most (Surge: 16) */
 
 /* ---------------------------------------------------------------- Surge's small conversions (SurgeStorage) */
-static inline float db_to_linear(float db) { return f_exp2(db * 0.16609640474f); }        /* 10^(dB/20) */
-static inline float amp_to_linear(float x) { x = x < 0.0f ? 0.0f : x; return x * x * x; }
-static inline float note_to_pitch(float n) { return f_exp2(n * (1.0f / 12.0f)); }          /* 2^(n/12) */
+F_AI float db_to_linear(float db) { return f_exp2(db * 0.16609640474f); }        /* 10^(dB/20) */
+F_AI float amp_to_linear(float x) { x = x < 0.0f ? 0.0f : x; return x * x * x; }
+F_AI float note_to_pitch(float n) { return f_exp2(n * (1.0f / 12.0f)); }          /* 2^(n/12) */
 /* Surge's envelope_rate_linear_nowrap: phase per block for a time of 2^x seconds */
 /* cos(2 pi t) as 1 - 2 sin^2(pi t): exact near t = 0, where f_cos_turn's 2e-6 would put a low filter's poles outside the
  * unit circle (a low cut at 20 Hz needs 1 - cos to 3e-6) */
-static inline float cos_turn_lo(float t)
+F_AI float cos_turn_lo(float t)
 {
     float h = f_sin_turn(0.5f * t);
     return 1.0f - 2.0f * h * h;
 }
-static inline float env_rate(float x) { return (float)BLK * SFM_SR_INV * f_exp2(-x); }
-static inline float megapan_l(float p) { p = f_clamp(p, -1.0f, 1.0f); return 1.0f - 0.75f * p - 0.25f * p * p; }
-static inline float megapan_r(float p) { p = f_clamp(p, -1.0f, 1.0f); return 1.0f + 0.75f * p - 0.25f * p * p; }
-static inline float softclip(float x)  /* sst basic-blocks softclip_ps: a cubic to +-1.5 */
+F_AI float env_rate(float x) { return (float)BLK * SFM_SR_INV * f_exp2(-x); }
+F_AI float megapan_l(float p) { p = f_clamp(p, -1.0f, 1.0f); return 1.0f - 0.75f * p - 0.25f * p * p; }
+F_AI float megapan_r(float p) { p = f_clamp(p, -1.0f, 1.0f); return 1.0f + 0.75f * p - 0.25f * p * p; }
+F_AI float softclip(float x)  /* sst basic-blocks softclip_ps: a cubic to +-1.5 */
 {
     x = f_clamp(x, -1.5f, 1.5f);
     return x - (4.0f / 27.0f) * x * x * x;
 }
-static inline float softclip8(float x)
+F_AI float softclip8(float x)
 {
     x = f_clamp(x, -8.0f, 8.0f);
     return x - (4.0f / (27.0f * 64.0f)) * x * x * x;
 }
 /* a parameter's extended value (Parameter::get_extended), for the types that need it */
-static inline float ext(float v, int on, float mul) { return on ? v * mul : v; }
+F_AI float ext(float v, int on, float mul) { return on ? v * mul : v; }
 
 /* the engine's random numbers (audio interrupt only) */
-uint32_t sfm_rand(void);
-static inline float rand01(void) { return (float)(sfm_rand() >> 8) * (1.0f / 16777216.0f); }
-static inline float rand11(void) { return rand01() * 2.0f - 1.0f; }
+extern uint32_t sfm_rng;               /* (both cores step it: a race only makes noise noisier) */
+F_AI uint32_t sfm_rand(void)
+{
+    uint32_t r = sfm_rng;
+    r ^= r << 13;
+    r ^= r >> 17;
+    r ^= r << 5;
+    sfm_rng = r;
+    return r;
+}
+F_AI float rand01(void) { return (float)(sfm_rand() >> 8) * (1.0f / 16777216.0f); }
+F_AI float rand11(void) { return rand01() * 2.0f - 1.0f; }
 
 /* ---------------------------------------------------------------- oscillators (sfm_osc.c) */
 typedef struct {
@@ -77,6 +105,7 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch);
 void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R);
 int osc_played_type(int surge_type);   /* the type SurgeFM plays for a Surge type */
+float osc_sine_shape(int mode, float s, float c);   /* the sine oscillator's shape mode from sin and cos */
 
 /* ---------------------------------------------------------------- filters (sfm_filter.c) */
 #define COMB_N 1024                     /* Surge's MAX_FB_COMB at 2x oversampling is 2048: the same time at 1x */
@@ -126,10 +155,21 @@ typedef struct {
 void env_attack(sfm_env_t *e, const float *lc);
 void env_release(sfm_env_t *e);
 void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *dt);
-static inline int env_idle(const sfm_env_t *e) { return e->state == 0 && e->idle > 0; }
+F_AI int env_idle(const sfm_env_t *e) { return e->state == 0 && e->idle > 0; }
 
 /* lc: the LFO's 13 parameters (L_*) after modulation; seq its step sequence */
 void lfo_attack(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *dt, const sfm_seq_t *seq);
 void lfo_release(sfm_lfo_t *l, const float *lc, const uint8_t *fl);
 void lfo_run(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *dt, const sfm_seq_t *seq);
-float correlated_noise(float *last, float *last2, float corr);
+/* Surge's correlated_noise_o2mk2 (always inline: the voice's noise runs from RAM) */
+F_AI float correlated_noise(float *last, float *last2, float corr)
+{
+    float wf = corr * 0.9f, wfabs = f_abs(wf) * 0.8f, m;
+    wfabs = 1.0f - (1.0f - wfabs) * (1.0f - wfabs);
+    if (wf < 0.0f)
+        wfabs = -wfabs;
+    m = f_rsqrt(f_max(0.01f, 1.0f - wfabs * wfabs));
+    *last2 = rand11() * (1.0f - f_abs(wfabs)) + wfabs * *last2;
+    *last = *last2 * (1.0f - f_abs(wfabs)) + wfabs * *last;
+    return f_clamp(*last * m, -1.0f, 1.0f);
+}

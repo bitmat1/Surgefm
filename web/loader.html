@@ -40,7 +40,7 @@
 "use strict";
 const HEAD = [0xF0, 0x7D, 0x53, 0x46], CHUNK = 448;
 const STATUS = ["ok", "not a Surge patch", "bad patch XML", "busy: try again", "a frame out of order", "",
-                "no transfer begun"];
+                "no transfer begun", "it needs an audio input, which the FM-1 lacks"];
 const $ = (id) => document.getElementById(id);
 let midi = null, waiting = null;
 

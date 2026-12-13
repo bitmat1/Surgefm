@@ -16,7 +16,25 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 - **S1 works on the FM-1** (the owner's word). Since then, not yet tried there: the effects (`sfm_fx.c`), modulation
   editing (REC, SEQ), four-parameter pages, the FX page (ARP), the sent factory bank and `web/librarian.html`.
   Filters whose cutoff is far below 20 Hz were unstable in float (cos near 0): use `cos_turn_lo`, not `f_cos_turn`, for
-  a filter's cosine.
+  a filter's cosine. Old patches store some float parameters as an int holding the float's bits (Surge reads them
+  back so, `sfm_fxp.c`), and each effect has Surge's revision fixes (`sfm_patch.c`): without them an old phaser ran
+  with a billion stages. A filter type edited under a sounding voice fades it out and in (`xf`, 1.5 ms each way);
+  `click_test` checks that (ftype). On overload the render sheds voices, never the last one held. A patch change while
+  something sounds fades the output out over 3 blocks before the load and back in (`ld_out`, `ld_in`); notes wait
+  for the new patch; `click_test` checks it (load).
+- **Since the two cores, not yet tried on the FM-1:** eight more effects (rotary, frequency shifter, reverb 2,
+  flanger, ring modulator, graphic EQ, waveshaper, MS tool: `sfm_fx.c`, checked on the host only by `host/fx_test.c`), the arpeggiator (`sfm.c` `arp_block`, run at each block's start; its settings `arp_v` in `par.h`, kept in
+  the settings object, not the patch; MIDI clock through `sfm_clock`; `host/arp_test.c`) on the ARP button (ARP again: the effects),
+  and audio input removed: `sfm_needs_input` refuses such a patch (SysEx status 7) and mkbank leaves it out; the edit
+  skips Audio In and the effects not played (`hidden` in `ui.c`).
+- **Two cores and RAM code** (not yet measured on the FM-1): `fm1.toml` turns on the second core (`cpu2`, with
+  `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
+  renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
+  (`voice_end`) on the first core. The hot path (`voice_dsp`, `osc_run` and its helpers, `filt_tick`, `ws_tick`) is
+  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (21.0 of 32 KB). It reaches flash code only through `SFM_FAR` (env, LFO,
+  `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
+  `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
+  bar shows `2C` while the second core runs. RAM is short (6 KB left).
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the
@@ -33,15 +51,15 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `app/ui.c`, `app/par.h` | Pages, input and drawing (Surge's colours); every parameter's name, range and units (included by `app.c`) |
 | `app/dsp/sfm_patch.[ch]` | The patch model (`sfm_patch_t`), Surge's parameter names, revision migrations, LIMITED flags, the packed stored form |
 | `app/dsp/sfm_fxp.[ch]` | The streaming `.fxp` / XML loader (no malloc; fed 640 bytes at a time from SysEx) |
-| `app/dsp/sfm.[ch]` | The engine core: the note ring, voices, scenes, the filter block, modulation, `sfm_render` (audio interrupt) |
+| `app/dsp/sfm.[ch]` | The engine core: the note ring, voices (half on the second core), scenes, the filter block, modulation, `sfm_render` (audio interrupt) |
 | `app/dsp/sfm_osc.c`, `sfm_filter.c`, `sfm_mod.c`, `sfm_dsp.h` | Oscillators; filters and waveshapers; envelopes and LFOs |
 | `app/dsp/fmath.h` | Freestanding float maths, from FractalScope (MPL-2.0) |
 | `app/res/factory.bin`, `app/tools/bank2h.py` | The factory bank (`host/mkbank.c`), compiled into the image by the build's `gen` step |
-| `app/dsp/sfm_fx.c` | Surge's effects: delay, reverb 1, phaser, distortion, EQ, conditioner, chorus; the 16 slots and their routing |
+| `app/dsp/sfm_fx.c` | Surge's effects: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool; the 16 slots and their routing |
 | `web/librarian.html`, `web/factory_bank.js` | Surge's repository's patches (GitHub API), by category; builds and sends a factory bank (SysEx 05/07/08) |
 | `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
 | `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
-| `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events; the bank builder; `.fxp` to SysEx |
+| `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `fx_test.c`, `arp_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events and patch changes; the newer effects (sound, NaN, level under random settings); the arpeggiator; the bank builder; `.fxp` to SysEx |
 
 ## Build and test
 

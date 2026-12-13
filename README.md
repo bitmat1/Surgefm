@@ -10,6 +10,8 @@ from the web librarian.
 
 ## The panel
 
+[`MANUAL.md`](MANUAL.md) is a short guide to using it.
+
 | Button | Page | Press again |
 | --- | --- | --- |
 | HOME | PATCH browser: one category of the 256 factory patches, or the 60 user slots | factory or user patches |
@@ -19,7 +21,7 @@ from the web librarian.
 | ENV | AMP EG, FILTER EG | the other envelope |
 | LFO | LFO 1-6 (per voice), S-LFO 1-6 (per scene) | the next LFO |
 | GLO | SCENE / GLOBAL: play mode, portamento, volume, pan, width, FM routing, bend, scene mode, split, poly limit | |
-| ARP | FX: Surge's 16 effect slots as its grid (A and B inserts, sends, globals); the slot's type, send and return, then its 12 parameters | |
+| ARP | ARPEGGIATOR: on, mode, rate, octaves, gate, latch, tempo, clock (internal or MIDI) | FX: Surge's 16 effect slots as its grid (A and B inserts, sends, globals); the slot's type, send and return, then its 12 parameters (ARP again: back) |
 | SEQ | MOD ROUTINGS: every modulation of the scene, K1 its depth, K2 mute, K4 right removes it | |
 | REC | Modulation editing on or off (below) | |
 | SAVE | Save to a user slot: PRESET picks it, SAVE saves, any other button leaves | |
@@ -53,10 +55,14 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
 
 ## What the FM-1 plays differently
 
-- **Effects:** delay, reverb 1, phaser, distortion, EQ, conditioner and chorus play (without Surge's oversampling,
-  delay lines at 16 bits); rotary, frequency shift, vocoder, reverb 2 and Surge XT's newer effects are kept, not played
-  (marked * on the FX page).
-- **Wavetable, Window, String, Twist and Alias** oscillators play as Classic; **Audio In** is silent.
+- **Effects:** delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner,
+  chorus, flanger, ring modulator, waveshaper and MS tool play (without Surge's oversampling, delay lines at 16 bits,
+  ring modulator unison up to 4); Surge XT's other newer effects are kept in a patch, not played (marked * on the FX
+  page, and skipped when choosing a type).
+- **Wavetable, Window, String, Twist and Alias** oscillators play as Classic.
+- **No audio input:** the FM-1 has none, so a patch that needs one (an Audio In oscillator that is heard, a vocoder, the
+  ring modulator on the input) is refused when it is sent, left out of the factory bank, and Audio In is not offered.
+- **The arpeggiator** is SurgeFM's own (Surge has none): it is kept with the FM-1's settings, not in a patch.
 - Unison is capped at 4 voices an oscillator; Surge's newer filters (ladders, OB-Xd, K35, warps, cascades) play as the
   nearest classic one; MSEG and Formula LFOs play as sines; tempo sync assumes 120 BPM.
 - The oscillators run at 44.1 kHz without Surge's 2× oversampling, so the top octaves alias a little more.

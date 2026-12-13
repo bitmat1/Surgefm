@@ -49,7 +49,7 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 | Unison | `UnisonSetup` | **S1**: up to 4 voices an oscillator (Surge: 16), flagged above that |
 | Wavetable / Window | `WavetableOscillator.cpp` | Not yet: they play as Classic (flagged). Tables in flash, S3 |
 | String, Twist, Alias | | Not yet: Classic stands in (flagged) |
-| Effects | sst-effects | `sfm_fx.c`: delay, reverb 1, phaser, distortion, EQ, conditioner, chorus, in a 256,000-byte pool arena (int16 delay lines). The rest kept, not played |
+| Effects | sst-effects | `sfm_fx.c`: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool, in a 256,000-byte pool arena (int16 delay lines; the reverbs share what the rest leave). Vocoder and Audio In need an input the FM-1 lacks (refused, `sfm_needs_input`); the rest of XT's kept, not played. Not oversampled; ring modulator unison 4 (Surge 16); reverb 2's pre-delay 93 ms (Surge 2 s); flanger lines 8192 samples (Surge 32768) |
 | The GUI | JUCE | Our own pages in Surge's colours (`app/ui.c`) |
 
 ## 4. Phases
@@ -65,7 +65,8 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 - **S2: the CPU on the device.** Measure it with the meter on heavy patches. If it is too slow: the voice loop in RAM
   (`PLAT_RAM_CODE`), the second core (fm1-base `cpu2`: one scene or half the voices each), fewer voices.
 - **S3: more of Surge's sounds**: wavetables in flash, Window, String, the remaining filters, MSEG.
-- **S4: effects** (delay, chorus, reverb 1), then a web editor.
+- **S4: effects**: done but for XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai,
+  floaty delay, airwindows, neuron, resonator, chow, exciter, convolution); then a web editor.
 
 ## 5. Open questions
 

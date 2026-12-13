@@ -277,7 +277,7 @@ void filt_set(sfm_filt_t *f, int type, int sub, float cutoff, float reso)
 }
 
 /* ---------------------------------------------------------------- the units, one sample */
-static inline float svf_stage(float *C, float *R0, float *R1, float R2, float in, float *L2, float *H2)
+SFM_HOT static inline float svf_stage(float *C, float *R0, float *R1, float R2, float in, float *L2, float *H2)
 {
     float L = *R1 + C[0] * *R0, H = in - L - C[1] * *R0, B = *R0 + C[0] * H;
     float l2 = L + C[0] * B, h2 = in - l2 - C[1] * B, b2 = B + C[0] * h2;
@@ -288,7 +288,7 @@ static inline float svf_stage(float *C, float *R0, float *R1, float R2, float in
     return b2;
 }
 
-float filt_tick(sfm_filt_t *f, float in)
+SFM_HOT float filt_tick(sfm_filt_t *f, float in)
 {
     float *C = f->C, *R = f->R, y;
     int i;
@@ -398,7 +398,7 @@ void ws_init(void)
         asym_lut[i] = shafted_tanh((float)(i - 512) * (1.0f / 32.0f) + 0.5f) - z;
 }
 
-float ws_tick(int type, float in, float drive)
+SFM_HOT float ws_tick(int type, float in, float drive)
 {
     float x;
     switch (type) {

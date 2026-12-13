@@ -3,7 +3,8 @@
  *   cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test
  *   build/click_test [-v] [-j] patch.fxp ...
  * Each patch plays: a note after silence; the same key again while it is releasing; nine quick short notes (voices
- * stolen while they release); a nine-note chord (voices stolen while held). A click is a jump the sound does not
+ * stolen while they release); a nine-note chord (voices stolen while held); and while the first note sounds, filter 1's
+ * type changed and changed back (an edit). A click is a jump the sound does not
  * make elsewhere: the largest second difference (-j: first difference, steps alone) in the 3.6 ms after an event
  * against the largest anywhere else.
  * A patch clicks when an event's is more than 2.5 times that. Prints the patches that click and which event, then
@@ -23,8 +24,8 @@ static uint8_t comb[SFM_ARENA_BYTES];
 static sfm_patch_t pa;
 static sfm_fxp_t fx;
 
-enum { E_FIRST, E_RETRIG, E_FAST, E_CHORD, E_OFF, NE };
-static const char *const EN[NE] = {"first", "retrig", "fast", "chord", "off"};
+enum { E_FIRST, E_RETRIG, E_FAST, E_CHORD, E_OFF, E_FTYPE, E_LOAD, NE };
+static const char *const EN[NE] = {"first", "retrig", "fast", "chord", "off", "ftype", "load"};
 static int ev_at[64], ev_ty[64], nev;
 
 static int pos;                         /* frames rendered */
@@ -76,6 +77,18 @@ int main(int argc, char **argv)
         run_to(SR / 10);
         mark(E_FIRST);
         sfm_note_on(0, 60, 100);
+        run_to(SR * 3 / 10);
+        {                               /* filter 1's type changed and back while the note sounds (an edit) */
+            int id = SFM_SC((int)sfm_patch.v[G_SCENE_ACTIVE]) + S_FILT + F_TYPE;
+            float was = sfm_patch.v[id];
+            mark(E_FTYPE);
+            sfm_patch.v[id] = (float)((int)was == FT_HP12 ? FT_LP12 : FT_HP12);
+            sfm_touch();
+            run_to(SR * 4 / 10);
+            mark(E_FTYPE);
+            sfm_patch.v[id] = was;
+            sfm_touch();
+        }
         run_to(SR / 2);
         mark(E_OFF);
         sfm_note_off(0, 60, 0);
@@ -96,6 +109,9 @@ int main(int argc, char **argv)
         mark(E_CHORD);
         for (k = 0; k < 9; k++)
             sfm_note_on(0, 48 + 3 * k, 100);
+        run_to(SR * 9 / 4);
+        mark(E_LOAD);                   /* a patch chosen while the chord sounds (the same one again) */
+        sfm_load(&pa);
         run_to(SR * 5 / 2);
         mark(E_OFF);
         for (k = 0; k < 9; k++)

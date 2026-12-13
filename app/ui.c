@@ -3,6 +3,7 @@
 
 /* ================================================================ pages: rows of four parameters */
 #define GLB(i) (0x4000 | (i))           /* a global parameter (else a scene's, by its number in the scene) */
+#define ARPE(i) (0x2000 | (i))          /* an arpeggiator setting (par.h ID_ARP) */
 #define NONE_ (-1)
 #define MAXROWS 5
 
@@ -103,6 +104,11 @@ static rows_t page_rows(int pg, int sub)
         r.rows = 4;
         break;
     }
+    case PG_ARP:
+        for (j = 0; j < 8; j++)
+            r.p[j / 4][j % 4] = (int16_t)(ARPE(j));
+        r.rows = 2;
+        break;
     case PG_GLO:
         r.p[0][0] = S_POLYMODE, r.p[0][1] = S_PORTA, r.p[0][2] = S_OCTAVE, r.p[0][3] = S_PITCH;
         r.p[1][0] = S_VOLUME, r.p[1][1] = S_PAN, r.p[1][2] = S_PAN2, r.p[1][3] = S_DRIFT;
@@ -125,6 +131,8 @@ static int entry_id(int e)
         return -1;
     if (e & 0x4000)
         return e & 0x3FFF;
+    if (e & 0x2000)
+        return ID_ARP + (e & 0xFF);
     return SFM_SC(ui.scene) + e;
 }
 
@@ -258,6 +266,11 @@ static void fmt_val(char *d, const par_t *p, float v)
     case FM_CENT:
         put(put_fix(d, v * 100.0f, 1), " CT");
         break;
+    case FM_SHIFT:
+        if (v > 0.0f)
+            *d++ = '+';
+        put(put_fix(d, v * 10.0f, 1), " HZ");
+        break;
     case FM_RATIO:
         *d++ = 'X';
         put_fix(d, v, p->lo >= 1.0f ? 0 : 2);
@@ -284,28 +297,46 @@ static int structural(int id)
            (i >= S_LFO && (i - S_LFO) % L_N == L_SHAPE);
 }
 
-/* Surge's defaults for an effect type's twelve (approximate where Surge's differ by slot) */
+/* Surge's defaults for an effect type's twelve (approximate where Surge's differ by slot); bit k of DX deactivates k */
 static void fx_defaults(int type_id, int t)
 {
-    static const float D[10][12] = {
-        {0},
-        {-2, -2, 0.5f, 0, -24, 30, -2, 0, 0, 0, 0.5f, 0},
-        {-4, 0, 0.5f, 1, 0.2f, -24, 0, 0, 72, 0.5f, 0, 0},
-        {0, 0, 0, -2, 1, 1, 0.5f, 0, 4, 0, 1, 0},
-        {0},
-        {0, 0, 2, 64, -3, 0, 0, 0, 2, 64, 0, 0},
-        {0, -2.5f, 2, 0, 4.75f, 2, 0, 46, 2, 0, 1, 0},
-        {0},
-        {0, 0, 0, 0, 0, 0, 0, 0, -72, 0, 0, 0},
-        {-6, -2, 0.3f, 0.5f, -36, 72, 0.5f, 0, 0, 0, 0, 0}};
+    static const float D[FXT_N][12] = {
+        [FXT_DELAY] = {-2, -2, 0.5f, 0, -24, 30, -2, 0, 0, 0, 0.5f, 0},
+        [FXT_REVERB1] = {-4, 0, 0.5f, 1, 0.2f, -24, 0, 0, 72, 0.5f, 0, 0},
+        [FXT_PHASER] = {0, 0, 0, -2, 1, 1, 0.5f, 0, 4, 0, 1, 0},
+        [FXT_ROTARY] = {1, 0.25f, 0.5f, 0.7f, 0, 0, 0, 0.33f},
+        [FXT_DIST] = {0, 0, 2, 64, -3, 0, 0, 0, 2, 64, 0, 0},
+        [FXT_EQ] = {0, -2.5f, 2, 0, 4.75f, 2, 0, 46, 2, 0, 1, 0},
+        [FXT_FREQSHIFT] = {0, 1, -8, 0, 1},
+        [FXT_COND] = {0, 0, 0, 0, 0, 0, 0, 0, -72, 0, 0, 0},
+        [FXT_CHORUS] = {-6, -2, 0.3f, 0.5f, -36, 72, 0.5f, 0, 0, 0, 0, 0},
+        [FXT_REVERB2] = {-4, 0, 0.75f, 1, 1, 0.5f, 0.2f, 0.2f, 0, 0.33f},
+        [FXT_FLANGER] = {0, 0, -2, 1, 4, 60, 0, 0, 0.1f, 0, 0.8f},
+        [FXT_RINGMOD] = {0, 60, 0.2f, 1, 0.3f, 0.7f, -72, 70, 1},
+        [FXT_GEQ] = {0},
+        [FXT_WAVESHAPER] = {-72, 70, 1, 0, 0, -72, 70, 0, 1},
+        [FXT_MSTOOL] = {0, -60, 0, -6.63049f, 70, -60, 0, 50.2131f, 70, 0, 0, 0}};
+    static const uint16_t DX[FXT_N] = {[FXT_ROTARY] = 1u << 4, [FXT_WAVESHAPER] = 3u, [FXT_MSTOOL] = 0x176u};
     int k;
-    if (t < 0 || t >= 10)
+    if (t < 0 || t >= FXT_N)
         return;
     for (k = 0; k < 12; k++) {
         sfm_patch.v[type_id + FX_P0 + k] = D[t][k];
-        sfm_patch.fl[type_id + FX_P0 + k] = 0;
-        sfm_patch.dt[type_id + FX_P0 + k] = (t == 1 && k == 2) ? 1u : 0u;   /* the delay's soft clip */
+        sfm_patch.fl[type_id + FX_P0 + k] = (DX[t] >> k & 1u) ? PF_DEACT : 0;
+        sfm_patch.dt[type_id + FX_P0 + k] = (t == FXT_DELAY && k == 2) ? 1u : 0u;   /* the delay's soft clip */
     }
+}
+
+/* an entry's value: the patch's, or an arpeggiator setting */
+static float *pv(int id) { return id >= ID_ARP ? &arp_v[id - ID_ARP] : &sfm_patch.v[id]; }
+
+/* choices left out of a list: the Audio In oscillator (the FM-1 has no input) and the effects not played */
+static int hidden(int id, float v)
+{
+    int i = id >= SC_A && id < SFM_NP ? (id - SC_A) % S_N : -1;
+    if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
+        return (int)v != FXT_OFF && !sfm_fx_played((int)v);
+    return i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_TYPE && (int)v == OT_AUDIOIN;
 }
 
 static void edit(int e, int32_t d)
@@ -316,7 +347,7 @@ static void edit(int e, int32_t d)
     if (id < 0)
         return;
     p = par_of(id);
-    v = sfm_patch.v[id];
+    v = *pv(id);
     if (stepped(&p)) {
         step = 1.0f;
         v = (float)(int)(v + (v < 0.0f ? -0.5f : 0.5f));
@@ -326,6 +357,23 @@ static void edit(int e, int32_t d)
             step *= 4.0f;               /* a quick turn crosses the range faster */
     }
     v = f_clamp(v + (float)d * step, p.lo, p.hi);
+    while (hidden(id, v)) {             /* a choice the FM-1 cannot play: the next one */
+        float w = f_clamp(v + (d < 0 ? -1.0f : 1.0f), p.lo, p.hi);
+        if (w == v) {
+            v = *pv(id);
+            break;
+        }
+        v = w;
+    }
+    if (id >= ID_ARP) {                 /* the arpeggiator: the render's copy, and kept with the settings */
+        if (v != *pv(id)) {
+            *pv(id) = v;
+            arp_apply();
+            settings_touch();
+            ui.dirty_main = ui.dirty_foot = 1;
+        }
+        return;
+    }
     if (v != sfm_patch.v[id]) {
         if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
             fx_defaults(id, (int)v);    /* a new effect: Surge's defaults for it */
@@ -440,6 +488,7 @@ static void fmt_depth(char *d, const par_t *p, float v)
     *d++ = v < 0.0f ? '-' : '+';
     switch (p->fmt) {
     case FM_SEMI: case FM_FREQ: dec = 1, u = " ST"; break;
+    case FM_SHIFT: a *= 10.0f, dec = 1, u = " HZ"; break;
     case FM_TIME: case FM_RATE: u = " OCT"; break;
     case FM_DB: dec = 1, u = " DB"; break;
     case FM_CENT: dec = 0, u = " CT"; break;
@@ -599,6 +648,10 @@ static void key_input(void)
         case 0xE0u:
             sfm_pitchbend((int)c, (int)(d1 | d2 << 7));
             break;
+        case 0xF0u:                     /* real time: the arpeggiator's MIDI clock */
+            if (c == 0x8u || c == 0xAu || c == 0xCu || c == 0xBu)
+                sfm_clock(c == 0x8u ? 0 : c == 0xAu ? 1 : c == 0xCu ? 2 : 3);
+            break;
         default:
             break;
         }
@@ -627,7 +680,7 @@ static void set_scene(int sc)
 
 static void input(void)
 {
-    static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP};
+    static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP};
     uint32_t b = plat_buttons(), press = b & ~ui.btn;
     int32_t d;
     int j, pg;
@@ -657,6 +710,10 @@ static void input(void)
             ui.patch = (int)bank_n + ui.save_slot, view_sync(), settings_save();
         go_page(PG_BROWSE);
         press = 0;
+    }
+    if (press & 1u << B_ARP) {          /* ARP: the arpeggiator; again, the effects; again, back */
+        go_page(ui.page == PG_ARP ? PG_FX : PG_ARP);
+        press &= ~(1u << B_ARP);
     }
     for (pg = 0; pg < NPG; pg++)
         if (press & 1u << PB[pg]) {
@@ -790,7 +847,7 @@ static void pic_osc(int o)
     for (b = 0; b < 24; b++) {          /* past the start, then kept */
         for (k = 0; k < BLK; k++)
             L[k] = R[k] = 0.0f;
-        osc_run(&os, q, pitch, 0.0f, 0, 0, 1.0f, L, R);
+        PLAT_FAR(osc_run)(&os, q, pitch, 0.0f, 0, 0, 1.0f, L, R);
         if (b >= 16)
             for (k = 0; k < BLK && n < 256; k++)
                 s[n++] = L[k];
@@ -820,10 +877,10 @@ static void filt_resp(int f, int16_t *out)
     filt_set(&ft, t, (int)sc[S_FILT + f * F_N + F_SUBTYPE], cut, res);
     if (ft.unit == FU_NONE || ft.unit == FU_COMB || ft.unit == FU_SNH)
         return;
-    (void)filt_tick(&ft, 0.0f);         /* (a reset filter's saturation state is 0 until its first sample, as Surge's:
+    (void)PLAT_FAR(filt_tick)(&ft, 0.0f);         /* (a reset filter's saturation state is 0 until its first sample, as Surge's:
                                          * an impulse there would be lost) */
     for (k = 0; k < 512; k++)
-        ir[k] = filt_tick(&ft, k == 0 ? 1.0f : 0.0f);
+        ir[k] = PLAT_FAR(filt_tick)(&ft, k == 0 ? 1.0f : 0.0f);
     for (x = 0; x < 240; x += 2) {      /* 20 Hz .. 20 kHz, Goertzel at each */
         float fr = 20.0f * f_exp2((float)x * (9.97f / 240.0f)), w = fr * SFM_SR_INV, c = 2.0f * f_cos_turn(w);
         float s0, s1 = 0.0f, s2 = 0.0f, mag2, db;
@@ -927,7 +984,7 @@ static void draw_top(void)
         e = put_int(e, ui.voices);
         e = put(e, "V ");
         e = put_int(e, ui.cpu);
-        put(e, "%");
+        put(e, plat_cpu2_on() ? "% 2C" : "%");   /* 2C: the second core renders half the voices */
         cv_text(240 - 4 - text_w(&FONT_T, t), 3, &FONT_T, t, ui.cpu > 85 ? S_ORANGE : S_LABEL);
         if (sfm_patch.limited & ~(uint16_t)LIM_FX) {   /* something the FM-1 plays differently from Surge */
             cv_rect(150, 3, 26, 14, S_ORANGE);
@@ -982,6 +1039,7 @@ static void page_title(char *t)
     case PG_GLO: put(t, "SCENE / GLOBAL"); break;
     case PG_SAVE: put(t, "SAVE PATCH"); break;
     case PG_MODS: put(put(t, ui.scene ? "SCENE B" : "SCENE A"), " MOD ROUTINGS"); break;
+    case PG_ARP: put(t, "ARPEGGIATOR"); break;
     case PG_FX: put(put(put(t, "FX "), FXSLOT[s]), sfm_fx_played((int)sfm_patch.v[G_FX + s * FX_N]) ||
                     !(int)sfm_patch.v[G_FX + s * FX_N] ? "" : " (NOT PLAYED)"); break;
     default: t[0] = 0; break;
@@ -1062,6 +1120,40 @@ static void draw_fx(void)
     }
 }
 
+static void draw_arp(void)
+{
+    static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    char t[48], *e;
+    uint8_t keys[16];
+    int n = sfm_arp_held(keys, 16), cur = sfm_arp_playing(), i;
+    e = put(t, sfm_arp.on ? "ON  " : "OFF  ");
+    e = put(e, N_ARPM[(int)arp_v[ARP_MODE]]);
+    e = put(e, "  ");
+    put(e, N_ARPR[(int)arp_v[ARP_RATE]]);
+    cv_text(8, HEAD_H + 4, &FONT_S, t, sfm_arp.on ? S_ORANGE : S_LABEL);
+    e = arp_v[ARP_CLOCK] > 0.5f ? put(t, "MIDI CLOCK") : put(put_int(t, (int32_t)arp_v[ARP_TEMPO]), " BPM");
+    e = put(put_int(put(e, "   "), (int32_t)arp_v[ARP_OCT]), arp_v[ARP_OCT] > 1.5f ? " OCTAVES" : " OCTAVE");
+    if (arp_v[ARP_LATCH] > 0.5f)
+        put(e, "   LATCH");
+    cv_text(8, HEAD_H + 22, &FONT_T, t, S_TEXT);
+    if (!sfm_arp.on) {
+        cv_text(8, HEAD_H + 44, &FONT_T, "K1 TURNS IT ON. HOLD NOTES AND IT PLAYS", S_LABEL);
+        cv_text(8, HEAD_H + 58, &FONT_T, "THEM IN TURN. ARP AGAIN: THE EFFECTS", S_LABEL);
+        return;
+    }
+    if (!n) {
+        cv_text(8, HEAD_H + 44, &FONT_T, "HOLD SOME NOTES", S_LABEL);
+        return;
+    }
+    for (i = 0; i < n; i++) {           /* the notes it holds, the one playing in orange */
+        int x = 4 + (i % 8) * 29, y = HEAD_H + 40 + (i / 8) * 24, on = cur >= 0 && cur % 12 == keys[i] % 12;
+        e = put(t, NN[keys[i] % 12]);
+        put_int(e, keys[i] / 12 - 1);
+        cv_rect(x, y, 27, 20, on ? S_ORANGE : S_PANEL);
+        cv_text(x + 3, y + 5, &FONT_T, t, on ? S_BLACK : S_TEXT);
+    }
+}
+
 static void draw_mods(void)
 {
     static int l[SFM_NMOD];
@@ -1098,18 +1190,20 @@ static void draw_mods(void)
 
 static void draw_mix(void)
 {
+    /* each source: a tall level bar, and beside it, one under the other, M (mute), S (solo) and its route */
     static const char *const SN[MX_NSRC] = {"OSC1", "OSC2", "OSC3", "R1X2", "R2X3", "NOISE"};
     const float *sc = sfm_patch.v + SFM_SC(ui.scene);
     int s;
     for (s = 0; s < MX_NSRC; s++) {
         const float *m = sc + S_MIX + s * MX_N;
-        int x = 4 + s * 39, h = (int)(m[MX_LEVEL] * 50.0f), y0 = HEAD_H + 5, r = (int)m[MX_ROUTE];
-        cv_rect(x + 12, y0, 12, 52, S_PANEL);
-        cv_rect(x + 12, y0 + 52 - h, 12, h, m[MX_MUTE] > 0.5f ? S_LABEL : S_ORANGE);
-        cv_text(x + 2, y0 + 55, &FONT_T, SN[s], S_LABEL);
-        cv_text(x + 2, y0 + 72, &FONT_T, "M", m[MX_MUTE] > 0.5f ? S_ORANGE : S_PANEL);
-        cv_text(x + 12, y0 + 72, &FONT_T, "S", m[MX_SOLO] > 0.5f ? S_ORANGE : S_PANEL);
-        cv_text(x + 21, y0 + 72, &FONT_T, r == 0 ? "F1" : r == 1 ? "BT" : "F2", S_LABEL);
+        int x = 2 + s * 39, bh = PIC_H - 20, h = (int)(f_clamp(m[MX_LEVEL], 0.0f, 1.0f) * (float)(bh - 2)),
+            y0 = HEAD_H + 3, r = (int)m[MX_ROUTE], ly = y0 + bh - 3 * 18;
+        cv_rect(x + 1, y0, 15, bh, S_PANEL);
+        cv_rect(x + 1, y0 + bh - h, 15, h, m[MX_MUTE] > 0.5f ? S_LABEL : S_ORANGE);
+        cv_text(x + 1, y0 + bh + 3, &FONT_T, SN[s], S_LABEL);
+        cv_text(x + 20, ly, &FONT_S, "M", m[MX_MUTE] > 0.5f ? S_ORANGE : S_PANEL);
+        cv_text(x + 20, ly + 18, &FONT_S, "S", m[MX_SOLO] > 0.5f ? S_ORANGE : S_PANEL);
+        cv_text(x + 20, ly + 36, &FONT_S, r == 0 ? "F1" : r == 1 ? "BT" : "F2", S_LABEL);
     }
 }
 
@@ -1206,6 +1300,7 @@ static void draw_main(void)
         case PG_FX: draw_fx(); break;
         case PG_MIX: draw_mix(); break;
         case PG_GLO: draw_glo(); break;
+        case PG_ARP: draw_arp(); break;
         default:
             cv_rect(0, HEAD_H + PIC_H / 2, 240, 1, S_LINE);
             if (ui.page == PG_FILT)
@@ -1261,7 +1356,7 @@ static void draw_foot(void)
             if (id < 0)
                 continue;
             p = par_of(id);
-            v = sfm_patch.v[id];
+            v = *pv(id);
             text_in(x + 3, 2, &FONT_T, p.name, 50, S_LABEL);
             if (ui.mod_on) {            /* the armed source's depth here, in green */
                 int k = mod_find(ui.mod_src, id);
@@ -1308,7 +1403,7 @@ static void draw_foot(void)
 /* ================================================================ the frame */
 void app_frame(void)
 {
-    static uint32_t msg_was, cpu_at;
+    static uint32_t msg_was, cpu_at, arp_at;
     static int was_loaded = 1;
     int v;
     input();
@@ -1342,6 +1437,12 @@ void app_frame(void)
         ui.voices = v;
         ui.dirty_top = 1;
     }
+    if (ui.page == PG_ARP && sfm_arp.on && plat_ms() - arp_at > 50u) {   /* its notes, as it plays */
+        int k = sfm_arp_playing();
+        arp_at = plat_ms();
+        if (k != ui.arp_shown)
+            ui.arp_shown = k, ui.dirty_main = 1;
+    }
     if (plat_ms() - cpu_at > 500u) {
         int c = (int)plat_cpu_pct();
         cpu_at = plat_ms();
@@ -1371,7 +1472,7 @@ void app_frame(void)
         draw_foot();
     }
     {
-        static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP};
+        static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP};
         plat_leds(1u << PB[ui.page] | (ui.mod_on ? 1u << B_REC : 0u) | (ui.scene ? 1u << B_PLAY : LED_PLAY_GREEN),
                   ui.keys);
         plat_play_red(ui.scene);

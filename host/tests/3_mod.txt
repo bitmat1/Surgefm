@@ -31,9 +31,26 @@ expect nmod 3
 turn SELECT 1
 wait 60
 shot filter_page2.png
-# the effects page: the FX grid, slot by slot, a type changed to Surge's defaults
+# the arpeggiator: ARP opens it; on, a chord held, it plays the notes in turn
 tap ARP
 wait 60
+expect page 10
+turn K1 1
+wait 60
+key 0 down
+key 4 down
+key 7 down
+wait 400
+shot arp.png
+key 0 up
+key 4 up
+key 7 up
+turn K1 -1
+wait 60
+# the effects page (ARP again): the FX grid, slot by slot, a type changed to Surge's defaults
+tap ARP
+wait 60
+expect page 9
 shot fx.png
 turn ALGO 4
 wait 60

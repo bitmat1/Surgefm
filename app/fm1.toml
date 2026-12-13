@@ -5,6 +5,10 @@ id_prefix = "FM-1_831"         # package identity: dev FM-1_83100 (FractalScope 
 usb_manufacturer = "surgefm-fm1"
 usb_product = "SURGEFM FM-1"
 o2 = ["dsp/*.c"]               # the DSP at -O2, apart from the unity build
+o2_cflags = ["-DSFM_DEVICE=1", "-DF_ALL_INLINE=1"]   # the render's hot code in RAM (sfm_dsp.h SFM_HOT), its helpers inline
+cpu2 = true                    # the second core renders half the voices (base docs/SECOND-CORE.md)
+cpu2_fallback = true           # a second core that fails: one core until power-off, not a restart
+cpu2_stack = 4096              # its jobs' stack (the voice's block and the oscillators')
 licence = "GPL-3.0-or-later"   # a port of Surge XT's DSP: GPL-3.0-or-later
 credits = "DSP ported from Surge XT (Surge Synth Team, GPL-3.0-or-later). Built on fm1-base and felucca-bsp."
 words = "words.tsv"

@@ -22,8 +22,17 @@ enum {
     G_N = G_FX + 16 * 13
 };
 enum { FX_TYPE, FX_P0, FX_N = 13 };
-/* the Surge effect types SurgeFM plays (sfm_fx.c): delay, reverb 1, phaser, distortion, EQ, conditioner, chorus */
-static inline int sfm_fx_played(int t) { return t == 1 || t == 2 || t == 3 || t == 5 || t == 6 || t == 8 || t == 9; }
+/* Surge's effect types (its fx_type) */
+enum { FXT_OFF, FXT_DELAY, FXT_REVERB1, FXT_PHASER, FXT_ROTARY, FXT_DIST, FXT_EQ, FXT_FREQSHIFT, FXT_COND, FXT_CHORUS,
+       FXT_VOCODER, FXT_REVERB2, FXT_FLANGER, FXT_RINGMOD, FXT_AIRWIN, FXT_NEURON, FXT_GEQ, FXT_RESONATOR, FXT_CHOW,
+       FXT_EXCITER, FXT_ENSEMBLE, FXT_COMBULATOR, FXT_NIMBUS, FXT_TAPE, FXT_TREEMONSTER, FXT_WAVESHAPER, FXT_MSTOOL,
+       FXT_SPRING, FXT_BONSAI, FXT_AUDIOIN, FXT_FLOATY, FXT_CONV, FXT_N };
+/* the Surge effect types SurgeFM plays (sfm_fx.c) */
+static inline int sfm_fx_played(int t)
+{
+    return (t >= FXT_DELAY && t <= FXT_CHORUS) || t == FXT_REVERB2 || t == FXT_FLANGER || t == FXT_RINGMOD ||
+           t == FXT_GEQ || t == FXT_WAVESHAPER || t == FXT_MSTOOL;
+}
 enum { SM_SINGLE, SM_SPLIT, SM_DUAL, SM_CHSPLIT };
 
 /* ---------------------------------------------------------------- a scene's parameters */
@@ -133,6 +142,8 @@ void sfm_patch_init(sfm_patch_t *p);
 /* Surge's patch-version fixes (SurgePatch::load_xml's "revision" cases) and SurgeFM's LIM_ flags */
 void sfm_patch_migrate(sfm_patch_t *p);
 void sfm_patch_limits(sfm_patch_t *p);
+/* 1 when p needs an audio input to sound (a heard Audio In oscillator, a vocoder or Audio In effect): the FM-1 has none */
+int sfm_needs_input(const sfm_patch_t *p);
 
 /* the stored form: a header, then the values that differ from the defaults. 0 = too big for n */
 uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n);

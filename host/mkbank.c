@@ -2,7 +2,8 @@
 /* Builds SurgeFM's factory bank (the resource region's file) from Surge .fxp patches, with the firmware's own loader.
  *   cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/mkbank
  *   build/mkbank OUT.bin COUNT patch.fxp ...
- * Patches the FM-1 cannot play near to Surge are left out: a Wavetable, Window or Audio In oscillator that is heard.
+ * Patches the FM-1 cannot play near to Surge are left out: a Wavetable or Window oscillator that is heard, or
+ * one that needs an audio input (sfm_needs_input).
  * Of the rest, COUNT go in by category, taking turns, so every category gets its share: first the patches the FM-1
  * plays as Surge does (no LIMITED flag but the effects'), then the others, until there are COUNT.
  * The file (little-endian): "SFB1", u16 count, u16 0, u32 offset[count + 1] from the file's start, then each patch as
@@ -32,11 +33,11 @@ static int playable(const sfm_patch_t *p)
         for (o = 0; o < 3; o++) {
             int t = (int)v[S_OSC + o * O_N + O_TYPE];
             int heard = v[S_MIX + o * MX_N + MX_MUTE] < 0.5f && v[S_MIX + o * MX_N + MX_LEVEL] > 0.0f;
-            if (heard && (t == OT_WAVETABLE || t == OT_WINDOW || t == OT_AUDIOIN))
+            if (heard && (t == OT_WAVETABLE || t == OT_WINDOW))
                 return 0;
         }
     }
-    return 1;
+    return !sfm_needs_input(p);
 }
 
 int main(int argc, char **argv)

@@ -17,7 +17,8 @@ enum { FM_PCT,          /* 0..1 as % */
        FM_RATE,         /* log2 Hz */
        FM_KEY,          /* a MIDI note */
        FM_CENT,         /* 0..1 as cents x 100 */
-       FM_RATIO };      /* a ratio, x n */
+       FM_RATIO,        /* a ratio, x n */
+       FM_SHIFT };      /* the frequency shifter's: x10 Hz */
 
 typedef struct {
     const char *name;
@@ -26,7 +27,7 @@ typedef struct {
     const char *const *names;
 } par_t;
 
-static const char *const N_OSC[] = {"CLASSIC", "SINE", "WAVETABLE", "S&H NOISE", "AUDIO IN", "FM3", "FM2", "WINDOW",
+static const char *const N_OSC[] = {"CLASSIC", "SINE", "WAVETABLE", "S&H NOISE", "-", "FM3", "FM2", "WINDOW",
                                     "MODERN", "STRING", "TWIST", "ALIAS"};
 static const char *const N_POLY[] = {"POLY", "MONO", "MONO ST", "MONO FP", "MONO ST+FP", "LATCH"};
 static const char *const N_FM[] = {"OFF", "2 > 1", "3 > 2 > 1", "2 + 3 > 1"};
@@ -233,12 +234,13 @@ static par_t par_scene(const float *sc, int i)
     return p;
 }
 
-/* the effects: Surge's types (sfm_fx.c plays those marked) and each one's twelve parameters, in Surge's units */
-static const char *const N_FXT[] = {"OFF", "DELAY", "REVERB 1", "PHASER", "ROTARY*", "DISTORTION", "EQ", "FREQ SHIFT*",
-                                    "CONDITIONER", "CHORUS", "VOCODER*", "REVERB 2*", "FLANGER*", "RING MOD*",
-                                    "AIRWINDOWS*", "NEURON*", "GRAPHIC EQ*", "RESONATOR*", "CHOW*", "EXCITER*",
-                                    "ENSEMBLE*", "COMBULATOR*", "NIMBUS*", "TAPE*", "TREEMONSTER*", "WAVESHAPER*",
-                                    "MS TOOL*", "SPRING VERB*", "BONSAI*", "AUDIO IN*", "FLOATY DLY*", "CONVOLUTION*"};
+/* the effects: Surge's types (those marked * are kept from a patch but not played: the edit skips them) and each
+ * one's twelve parameters, in Surge's units */
+static const char *const N_FXT[] = {"OFF", "DELAY", "REVERB 1", "PHASER", "ROTARY", "DISTORTION", "EQ", "FREQ SHIFT",
+                                    "CONDITIONER", "CHORUS", "-", "REVERB 2", "FLANGER", "RING MOD",
+                                    "AIRWINDOWS*", "NEURON*", "GRAPHIC EQ", "RESONATOR*", "CHOW*", "EXCITER*",
+                                    "ENSEMBLE*", "COMBULATOR*", "NIMBUS*", "TAPE*", "TREEMONSTER*", "WAVESHAPER",
+                                    "MS TOOL", "SPRING VERB*", "BONSAI*", "-", "FLOATY DLY*", "CONVOLUTION*"};
 #define NFXT ((int)(sizeof N_FXT / sizeof N_FXT[0]))
 static const char *const N_FXWS[] = {"SOFT", "HARD", "ASYM", "SINE", "DIGITAL"};
 static const char *const N_PHW[] = {"SINE", "TRI", "SAW", "RAMP", "SQUARE", "NOISE", "S&H"};
@@ -248,33 +250,62 @@ typedef struct {
     uint8_t fmt;
 } fxp_t;
 #define T_ FM_TIME
-static const fxp_t FXP[10][12] = {
-    {{0}},
-    {{"LEFT", -8, 5, T_}, {"RIGHT", -8, 5, T_}, {"FEEDBACK", 0, 1, FM_PCT}, {"CROSSFEED", 0, 1, FM_PCT},
+static const char *const N_ROM[] = {"SOFT", "HARD", "ASYM", "SINE", "DIGITAL", "OJD*", "RECTIFY*", "FUZZ*"};
+static const char *const N_FLM[] = {"DRY+COMBS", "COMBS", "DRY+ARP", "ARP"};
+static const char *const N_FLW[] = {"SINE", "TRI", "SAW", "NOISE", "S&H", "SQUARE"};
+static const char *const N_MSM[] = {"LR>MS>LR", "LR>MS", "MS>LR"};
+static const fxp_t FXP[FXT_N][12] = {
+    [FXT_DELAY] = {{"LEFT", -8, 5, T_}, {"RIGHT", -8, 5, T_}, {"FEEDBACK", 0, 1, FM_PCT}, {"CROSSFEED", 0, 1, FM_PCT},
      {"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MOD RATE", -7, 9, FM_RATE},
      {"MOD DEPTH", 0, 2, FM_SEMI}, {"CHANNEL", -1, 1, FM_BIP}, {0}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB}},
-    {{"PRE-DELAY", -8, 1, T_}, {"SHAPE", 0, 3, FM_INT}, {"SIZE", 0, 1, FM_PCT}, {"DECAY", -4, 6, T_},
+    [FXT_REVERB1] = {{"PRE-DELAY", -8, 1, T_}, {"SHAPE", 0, 3, FM_INT}, {"SIZE", 0, 1, FM_PCT}, {"DECAY", -4, 6, T_},
      {"DAMPING", 0, 1, FM_PCT}, {"LOW CUT", -72, 70, FM_FREQ}, {"PEAK FREQ", -72, 70, FM_FREQ},
      {"PEAK GAIN", -24, 24, FM_DB}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
      {0}},
-    {{"CENTER", -1, 1, FM_BIP}, {"FEEDBACK", -1, 1, FM_BIP}, {"SHARPNESS", -1, 1, FM_BIP}, {"RATE", -7, 9, FM_RATE},
+    [FXT_PHASER] = {{"CENTER", -1, 1, FM_BIP}, {"FEEDBACK", -1, 1, FM_BIP}, {"SHARPNESS", -1, 1, FM_BIP}, {"RATE", -7, 9, FM_RATE},
      {"DEPTH", 0, 2, FM_PCT}, {"STEREO", 0, 1, FM_PCT}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
      {"STAGES", 1, 16, FM_INT}, {"SPREAD", 0, 1, FM_PCT}, {"WAVE", 0, 6, FM_LIST}, {"TONE", -1, 1, FM_BIP}},
-    {{0}},
-    {{"PRE GAIN", -48, 48, FM_DB}, {"PRE FREQ", -72, 70, FM_FREQ}, {"PRE BW", 0, 5, FM_RATIO},
+    [FXT_DIST] = {{"PRE GAIN", -48, 48, FM_DB}, {"PRE FREQ", -72, 70, FM_FREQ}, {"PRE BW", 0, 5, FM_RATIO},
      {"PRE HICUT", -72, 70, FM_FREQ}, {"DRIVE", -24, 24, FM_DB}, {"FEEDBACK", -1, 1, FM_BIP},
      {"POST GAIN", -48, 48, FM_DB}, {"POST FREQ", -72, 70, FM_FREQ}, {"POST BW", 0, 5, FM_RATIO},
      {"POST HICUT", -72, 70, FM_FREQ}, {"GAIN", -24, 24, FM_DB}, {"MODEL", 0, 4, FM_LIST}},
-    {{"GAIN 1", -48, 48, FM_DB}, {"FREQ 1", -72, 70, FM_FREQ}, {"BW 1", 0, 5, FM_RATIO}, {"GAIN 2", -48, 48, FM_DB},
+    [FXT_EQ] = {{"GAIN 1", -48, 48, FM_DB}, {"FREQ 1", -72, 70, FM_FREQ}, {"BW 1", 0, 5, FM_RATIO}, {"GAIN 2", -48, 48, FM_DB},
      {"FREQ 2", -72, 70, FM_FREQ}, {"BW 2", 0, 5, FM_RATIO}, {"GAIN 3", -48, 48, FM_DB},
      {"FREQ 3", -72, 70, FM_FREQ}, {"BW 3", 0, 5, FM_RATIO}, {"GAIN", -48, 48, FM_DB}, {"MIX", 0, 1, FM_PCT}, {0}},
-    {{0}},
-    {{"BASS", -12, 12, FM_DB}, {"TREBLE", -12, 12, FM_DB}, {"WIDTH", -1, 1, FM_BIP}, {"BALANCE", -1, 1, FM_BIP},
+    [FXT_COND] = {{"BASS", -12, 12, FM_DB}, {"TREBLE", -12, 12, FM_DB}, {"WIDTH", -1, 1, FM_BIP}, {"BALANCE", -1, 1, FM_BIP},
      {"THRESHOLD", -48, 0, FM_DB}, {"ATTACK", -1, 1, FM_BIP}, {"RELEASE", -1, 1, FM_BIP}, {"GAIN", -48, 48, FM_DB},
      {"SIDE LOW CUT", -72, 70, FM_FREQ}, {0}, {0}, {0}},
-    {{"TIME", -11, -3, T_}, {"RATE", -7, 9, FM_RATE}, {"DEPTH", 0, 1, FM_PCT}, {"FEEDBACK", 0, 1, FM_PCT},
+    [FXT_CHORUS] = {{"TIME", -11, -3, T_}, {"RATE", -7, 9, FM_RATE}, {"DEPTH", 0, 1, FM_PCT}, {"FEEDBACK", 0, 1, FM_PCT},
      {"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
      {0}, {0}, {0}, {0}},
+    [FXT_ROTARY] = {{"HORN RATE", -7, 9, FM_RATE}, {"DOPPLER", 0, 1, FM_PCT}, {"TREMOLO", 0, 1, FM_PCT},
+                    {"ROTOR RATE", 0, 2, FM_PCT}, {"DRIVE", 0, 1, FM_PCT}, {"MODEL", 0, 7, FM_LIST},
+                    {"WIDTH", -24, 24, FM_DB}, {"MIX", 0, 1, FM_PCT}},
+    [FXT_FREQSHIFT] = {{"LEFT", -10, 10, FM_SHIFT}, {"RIGHT", -1, 1, FM_BIP}, {"TIME", -8, 5, T_},
+                       {"FEEDBACK", 0, 1, FM_PCT}, {"MIX", 0, 1, FM_PCT}},
+    [FXT_REVERB2] = {{"PRE-DELAY", -8, 1, T_}, {"ROOM SIZE", -1, 1, FM_BIP}, {"DECAY", -4, 6, T_},
+                     {"DIFFUSION", 0, 1, FM_PCT}, {"BUILDUP", 0, 1, FM_PCT}, {"MODULATION", 0, 1, FM_PCT},
+                     {"LF DAMPING", 0, 1, FM_PCT}, {"HF DAMPING", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
+                     {"MIX", 0, 1, FM_PCT}},
+    [FXT_FLANGER] = {{"MODE", 0, 3, FM_LIST}, {"WAVE", 0, 5, FM_LIST}, {"RATE", -7, 9, FM_RATE},
+                     {"DEPTH", 0, 1, FM_PCT}, {"COUNT", 1, 4, FM_INT}, {"BASE PITCH", 0, 127, FM_KEY},
+                     {"SPACING", 0, 12, FM_SEMI}, {"FEEDBACK", 0, 1, FM_PCT}, {"HF DAMPING", 0, 1, FM_PCT},
+                     {"WIDTH", -24, 24, FM_DB}, {"MIX", -1, 1, FM_BIP}},
+    [FXT_RINGMOD] = {{"SHAPE", 0, 31, FM_INT}, {"FREQUENCY", 0, 127, FM_KEY}, {"UNI DETUNE", 0, 1, FM_CENT},
+                     {"UNI VOICES", 1, 4, FM_INT}, {"FWD BIAS", 0, 1, FM_PCT}, {"LINEAR", 0, 1, FM_PCT},
+                     {"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MIX", 0, 1, FM_PCT}},
+    [FXT_GEQ] = {{"30 HZ", -12, 12, FM_DB}, {"60 HZ", -12, 12, FM_DB}, {"120 HZ", -12, 12, FM_DB},
+                 {"250 HZ", -12, 12, FM_DB}, {"500 HZ", -12, 12, FM_DB}, {"1 KHZ", -12, 12, FM_DB},
+                 {"2 KHZ", -12, 12, FM_DB}, {"4 KHZ", -12, 12, FM_DB}, {"8 KHZ", -12, 12, FM_DB},
+                 {"12 KHZ", -12, 12, FM_DB}, {"16 KHZ", -12, 12, FM_DB}, {"GAIN", -48, 48, FM_DB}},
+    [FXT_WAVESHAPER] = {{"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"SHAPE", 0, 5, FM_LIST},
+                        {"BIAS", -1, 1, FM_BIP}, {"DRIVE", -24, 24, FM_DB}, {"POST LOW CUT", -72, 70, FM_FREQ},
+                        {"POST HI CUT", -72, 70, FM_FREQ}, {"GAIN", -24, 24, FM_DB}, {"MIX", 0, 1, FM_PCT}},
+    [FXT_MSTOOL] = {{"MATRIX", 0, 2, FM_LIST}, {"MID LOW CUT", -72, 70, FM_FREQ}, {"MID GAIN", -24, 24, FM_DB},
+                    {"MID FREQ", -72, 70, FM_FREQ}, {"MID HI CUT", -72, 70, FM_FREQ},
+                    {"SIDE LOW CUT", -72, 70, FM_FREQ}, {"SIDE GAIN", -24, 24, FM_DB}, {"SIDE FREQ", -72, 70, FM_FREQ},
+                    {"SIDE HI CUT", -72, 70, FM_FREQ}, {"MID LEVEL", -48, 12, FM_DB}, {"SIDE LEVEL", -48, 12, FM_DB},
+                    {"BALANCE", -1, 1, FM_BIP}},
 };
 #undef T_
 
@@ -286,13 +317,21 @@ static par_t par_fx(int i)              /* G_FX + slot * FX_N + k */
         p.name = "TYPE", p.hi = (float)(NFXT - 1), p.fmt = FM_LIST, p.n = NFXT, p.names = N_FXT;
         return p;
     }
-    if (t < 0 || t >= 10 || !FXP[t][k - 1].name)
+    if (t < 0 || t >= FXT_N || !FXP[t][k - 1].name)
         return p;
     p.name = FXP[t][k - 1].name, p.lo = FXP[t][k - 1].lo, p.hi = FXP[t][k - 1].hi, p.fmt = FXP[t][k - 1].fmt;
-    if (t == 5 && k - 1 == 11)
-        p.n = 5, p.names = N_FXWS;
-    if (t == 3 && k - 1 == 10)
-        p.n = 7, p.names = N_PHW;
+    if (p.fmt != FM_LIST)
+        return p;
+    switch (t * 16 + k - 1) {
+    case FXT_DIST * 16 + 11: p.n = 5, p.names = N_FXWS; break;
+    case FXT_PHASER * 16 + 10: p.n = 7, p.names = N_PHW; break;
+    case FXT_ROTARY * 16 + 5: p.n = 8, p.names = N_ROM; break;
+    case FXT_FLANGER * 16 + 0: p.n = 4, p.names = N_FLM; break;
+    case FXT_FLANGER * 16 + 1: p.n = 6, p.names = N_FLW; break;
+    case FXT_WAVESHAPER * 16 + 2: p.n = 6, p.names = N_WS; break;
+    case FXT_MSTOOL * 16 + 0: p.n = 3, p.names = N_MSM; break;
+    default: break;
+    }
     return p;
 }
 
@@ -318,12 +357,50 @@ static par_t par_global(int i)
 }
 
 /* a parameter by its number in sfm_patch_t (global or scene) */
+#define ID_ARP 0x2000                   /* the arpeggiator's settings as page entries (past SFM_NP) */
+static par_t par_arp(int i);
 static par_t par_of(int id)
 {
+    if (id >= ID_ARP)
+        return par_arp(id - ID_ARP);
     if (id < G_N)
         return par_global(id);
     {
         int sc = id >= SC_B;
         return par_scene(sfm_patch.v + SFM_SC(sc), id - SFM_SC(sc));
     }
+}
+
+/* the arpeggiator's settings (the FM-1's own, kept with the settings, not in a patch): page entries ID_ARP + i */
+enum { ARP_ON, ARP_MODE, ARP_RATE, ARP_OCT, ARP_GATE, ARP_LATCH, ARP_TEMPO, ARP_CLOCK, ARP_N };
+static const char *const N_ARPM[ARP_NMODES] = {"UP", "DOWN", "UP-DOWN", "DOWN-UP", "AS PLAYED", "RANDOM", "CHORD"};
+static const char *const N_ARPR[ARP_NRATES] = {"1/1", "1/2", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+static const char *const N_ARPC[2] = {"INTERNAL", "MIDI"};
+static float arp_v[ARP_N] = {0, ARP_UP, 5, 1, 0.5f, 0, 120, ARP_INT};
+
+static par_t par_arp(int i)
+{
+    par_t p = {"-", 0, 1, FM_ONOFF, 0, 0};
+    switch (i) {
+    case ARP_ON: p.name = "ARP"; break;
+    case ARP_MODE: p.name = "MODE", p.hi = ARP_NMODES - 1, p.fmt = FM_LIST, p.n = ARP_NMODES, p.names = N_ARPM; break;
+    case ARP_RATE: p.name = "RATE", p.hi = ARP_NRATES - 1, p.fmt = FM_LIST, p.n = ARP_NRATES, p.names = N_ARPR; break;
+    case ARP_OCT: p.name = "OCTAVES", p.lo = 1, p.hi = 4, p.fmt = FM_INT; break;
+    case ARP_GATE: p.name = "GATE", p.lo = 0.05f, p.hi = 1, p.fmt = FM_PCT; break;
+    case ARP_LATCH: p.name = "LATCH"; break;
+    case ARP_TEMPO: p.name = "TEMPO", p.lo = 40, p.hi = 240, p.fmt = FM_INT; break;
+    case ARP_CLOCK: p.name = "CLOCK", p.fmt = FM_LIST, p.n = 2, p.names = N_ARPC; break;
+    default: break;
+    }
+    return p;
+}
+
+/* arp_v to the render (single fields) */
+static void arp_apply(void)
+{
+    sfm_arp.mode = (int8_t)arp_v[ARP_MODE], sfm_arp.rate = (int8_t)arp_v[ARP_RATE];
+    sfm_arp.oct = (int8_t)arp_v[ARP_OCT], sfm_arp.gate = (int8_t)(arp_v[ARP_GATE] * 100.0f + 0.5f);
+    sfm_arp.latch = (int8_t)(arp_v[ARP_LATCH] > 0.5f), sfm_arp.bpm = (int16_t)arp_v[ARP_TEMPO];
+    sfm_arp.clock = (int8_t)arp_v[ARP_CLOCK];
+    sfm_arp.on = (int8_t)(arp_v[ARP_ON] > 0.5f);
 }

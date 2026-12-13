@@ -310,7 +310,7 @@ $("files").onchange = async () => {
 /* ---------------------------------------------------------------- MIDI: app/app.c's SysEx */
 const HEAD = [0xF0, 0x7D, 0x53, 0x46], CHUNK = 448;
 const STATUS = ["ok", "not a Surge patch", "bad patch", "busy: try again", "a frame out of order",
-                "the bank is full", "the flash would not take it"];
+                "the bank is full", "the flash would not take it", "it needs an audio input"];
 let midi = null, waiting = null, busy = false;
 
 function enc7(b) {

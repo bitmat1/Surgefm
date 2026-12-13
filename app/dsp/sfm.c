@@ -14,7 +14,7 @@ sfm_patch_t sfm_patch;
 #define RING 128u
 static volatile uint32_t ring[RING];
 static volatile uint32_t ring_w, ring_r;
-enum { EV_ON = 1, EV_OFF, EV_ALL, EV_PB, EV_CC, EV_AT, EV_SHED };
+enum { EV_ON = 1, EV_OFF, EV_ALL, EV_PB, EV_CC, EV_AT, EV_SHED, EV_CLOCK };
 
 static const sfm_patch_t *volatile load_req;
 static volatile int touched;
@@ -38,6 +38,7 @@ void sfm_shed(void) { push(EV_SHED); }
 void sfm_pitchbend(int ch, int v14) { push(mkev(EV_PB, ch, v14 & 127, (v14 >> 7) & 127)); }
 void sfm_cc(int ch, int cc, int v) { push(mkev(EV_CC, ch, cc & 127, v & 127)); }
 void sfm_aftertouch(int ch, int v) { push(mkev(EV_AT, ch, v & 127, 0)); }
+void sfm_clock(int what) { push(mkev(EV_CLOCK, 0, what & 3, 0)); }
 void sfm_macro(int i, float v)
 {
     if (i >= 0 && i < 8)
@@ -88,8 +89,13 @@ typedef struct {
     int steal;                          /* blocks of fade left, 0 none */
     int pend_key, pend_sc, pend_ch, pend_vel, pend_off, pend_sus;   /* the note waiting (pend_key -1: none, a shed) */
     float pend_from;
+    /* A filter type changed while the voice sounds (an edit): the voice fades out on the old filters, takes the new
+     * ones from silence and fades back in (each filter's state means something else in another type: a cut would click) */
+    int ft[2], fs[2], nt[2], ns[2];     /* the types and subtypes playing (ft[0] -1: take them at the next block); next */
+    int xf;                             /* blocks of fade-out left (> 0) or of fade-in (< 0), 0 none */
 } voice_t;
 #define FADE_BLKS 4                     /* 2.9 ms */
+#define XF_BLKS 2                       /* 1.5 ms each way */
 
 static scene_t scn[2];
 static voice_t vo[SFM_VOICES];
@@ -289,6 +295,8 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
     v->gain = 0.0f;
     v->steal = 0;
     v->fresh = 1;
+    v->ft[0] = -1;
+    v->xf = 0;
     /* the scene LFOs restart with the scene's first held note; free-running ones only start once */
     if (!s->lfo_on || s->voices == 1) {
         for (i = 0; i < 6; i++) {
@@ -494,6 +502,194 @@ static void sustain_off(void)
     }
 }
 
+/* ================================================================ the arpeggiator (SurgeFM's own: Surge has none)
+ * The notes played while it is on are kept (in the order played) instead of sounding; each step, on its own tempo or
+ * on MIDI clock, it plays one of them (all of them: CHORD) across its octaves, for GATE of the step. It runs here, at
+ * the start of each 32-frame block, so its steps land within 0.7 ms. */
+sfm_arp_t sfm_arp = {0, ARP_UP, 5, 1, 0, ARP_INT, 50, 120};
+#define ARP_MAX 16
+static struct {
+    uint8_t key, ch, vel, down;         /* down: its key still held (else kept by the latch) */
+} ah[ARP_MAX];
+static uint8_t ac_key[ARP_MAX], ac_ch[ARP_MAX];   /* the notes sounding now */
+static int an, nac, a_step, a_on, a_ticks, a_clk_n, a_run;
+static float a_acc = -1.0f, a_gate, a_tick_len = 0.02f * SFM_SR, a_since;
+/* a step in beats (quarter notes) and in MIDI clock ticks: 1/1, 1/2, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 */
+static const float ARP_BEATS[ARP_NRATES] = {4.0f, 2.0f, 1.0f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f};
+static const uint8_t ARP_TICKS[ARP_NRATES] = {96, 48, 24, 12, 8, 6, 4, 3};
+
+static void arp_silence(void)
+{
+    int i, sc;
+    for (i = 0; i < nac; i++)
+        for (sc = 0; sc < 2; sc++)
+            scene_note_off(sc, ac_key[i], ac_ch[i], 0);
+    nac = 0;
+    a_gate = 0.0f;
+}
+
+static void arp_clear(void)
+{
+    arp_silence();
+    an = 0, a_step = 0, a_acc = -1.0f;
+}
+
+static void arp_play(int key, int ch, int vel)
+{
+    int m, sc;
+    if (key > 127 || nac >= ARP_MAX)
+        return;
+    m = note_scenes(key, ch);
+    for (sc = 0; sc < 2; sc++)
+        if (m >> sc & 1)
+            scene_note_on(sc, key, ch, vel);
+    ac_key[nac] = (uint8_t)key, ac_ch[nac++] = (uint8_t)ch;
+}
+
+static void arp_add(int key, int ch, int vel)
+{
+    int i, held = 0;
+    for (i = 0; i < an; i++)
+        held += ah[i].down;
+    if (sfm_arp.latch && !held)         /* a new chord after all keys were let go: it replaces the latched one */
+        an = 0;
+    if (!an)
+        a_step = 0, a_acc = -1.0f;      /* (the first step at once) */
+    for (i = 0; i < an; i++)
+        if (ah[i].key == key && ah[i].ch == ch) {
+            ah[i].down = 1, ah[i].vel = (uint8_t)vel;
+            return;
+        }
+    if (an < ARP_MAX)
+        ah[an].key = (uint8_t)key, ah[an].ch = (uint8_t)ch, ah[an].vel = (uint8_t)vel, ah[an++].down = 1;
+}
+
+static int arp_release(int key, int ch)  /* 1 when the arpeggiator had the note */
+{
+    int i;
+    for (i = 0; i < an; i++)
+        if (ah[i].key == key && ah[i].ch == ch) {
+            ah[i].down = 0;
+            return 1;
+        }
+    return 0;
+}
+
+static void arp_fire(void)
+{
+    int n = an, oct = sfm_arp.oct < 1 ? 1 : sfm_arp.oct > 4 ? 4 : sfm_arp.oct, total, idx, i, j;
+    uint8_t ord[ARP_MAX];
+    for (i = 0; i < n; i++)
+        ord[i] = (uint8_t)i;
+    if (sfm_arp.mode != ARP_PLAYED)     /* by pitch */
+        for (i = 1; i < n; i++)
+            for (j = i; j > 0 && ah[ord[j]].key < ah[ord[j - 1]].key; j--) {
+                uint8_t t = ord[j];
+                ord[j] = ord[j - 1], ord[j - 1] = t;
+            }
+    total = n * oct;
+    switch (sfm_arp.mode) {
+    case ARP_DOWN: idx = total - 1 - a_step % total; break;
+    case ARP_UPDOWN: case ARP_DOWNUP: {
+        int per = total > 1 ? 2 * total - 2 : 1, q = a_step % per;
+        idx = q < total ? q : per - q;
+        if (sfm_arp.mode == ARP_DOWNUP)
+            idx = total - 1 - idx;
+        break;
+    }
+    case ARP_RANDOM: idx = (int)(sfm_rand() >> 8) % total; break;
+    case ARP_CHORD:
+        for (i = 0; i < n; i++)
+            arp_play(ah[ord[i]].key + 12 * (a_step % oct), ah[ord[i]].ch, ah[ord[i]].vel);
+        a_step++;
+        return;
+    default: idx = a_step % total; break;   /* up, as played */
+    }
+    i = ord[idx % n];
+    arp_play(ah[i].key + 12 * (idx / n), ah[i].ch, ah[i].vel);
+    a_step++;
+}
+
+/* a block's start: the step due, if any */
+static void arp_block(void)
+{
+    int i, j, fire = 0, rate = sfm_arp.rate < 0 ? 0 : sfm_arp.rate >= ARP_NRATES ? ARP_NRATES - 1 : sfm_arp.rate;
+    float len;
+    if (!sfm_arp.on) {
+        if (a_on)
+            arp_clear(), a_on = 0;
+        return;
+    }
+    a_on = 1;
+    if (!sfm_arp.latch) {               /* the keys let go */
+        for (i = j = 0; i < an; i++)
+            if (ah[i].down)
+                ah[j++] = ah[i];
+        an = j;
+    }
+    if (nac && a_gate > 0.0f && (a_gate -= (float)BLK) <= 0.0f)
+        arp_silence();
+    if (!an) {
+        if (nac)
+            arp_silence();
+        a_step = 0, a_acc = -1.0f;
+        return;
+    }
+    if (sfm_arp.clock == ARP_MIDI) {    /* MIDI clock: a step every so many ticks */
+        len = a_tick_len * (float)ARP_TICKS[rate];
+        if (a_ticks >= ARP_TICKS[rate])
+            a_ticks -= ARP_TICKS[rate], fire = 1;
+        else if (a_acc < 0.0f && a_run)  /* the first note at once */
+            fire = 1;
+        if (fire)
+            a_acc = 0.0f;
+    } else {
+        len = SFM_SR * 60.0f / f_clamp((float)sfm_arp.bpm, 20.0f, 300.0f) * ARP_BEATS[rate];
+        if (a_acc < 0.0f)
+            a_acc = len;
+        a_acc += (float)BLK;
+        if (a_acc >= len)
+            a_acc -= len, fire = 1;
+        if (a_acc >= len)               /* (a tempo raised a lot) */
+            a_acc = 0.0f;
+    }
+    if (fire) {
+        arp_silence();
+        arp_fire();
+        a_gate = f_max(len * (float)sfm_arp.gate * 0.01f, (float)BLK);
+    }
+}
+
+/* MIDI clock (main loop's sfm_clock): 0 a tick, 1 start, 2 stop, 3 continue; the tick's length from their rate */
+static void arp_clock(int what)
+{
+    switch (what) {
+    case 0:
+        a_ticks++, a_clk_n++;
+        break;
+    case 1:
+        a_step = 0, a_ticks = 0, a_run = 1, a_acc = -1.0f;
+        break;
+    case 2:
+        a_run = 0;
+        if (sfm_arp.clock == ARP_MIDI)
+            arp_silence();
+        break;
+    default:
+        a_run = 1;
+        break;
+    }
+}
+
+int sfm_arp_held(uint8_t *keys, int max)
+{
+    int i, n = an < max ? an : max;
+    for (i = 0; i < n; i++)
+        keys[i] = ah[i].key;
+    return n;
+}
+int sfm_arp_playing(void) { return nac ? ac_key[0] : -1; }
+
 static void events(void)
 {
     while (ring_r != ring_w) {
@@ -502,25 +698,37 @@ static void events(void)
         ring_r = ring_r + 1u;
         switch (e & 0xFFu) {
         case EV_ON:
+            if (sfm_arp.on) {
+                arp_add(a, ch, b);
+                break;
+            }
             m = note_scenes(a, ch);
             for (sc = 0; sc < 2; sc++)
                 if (m >> sc & 1)
                     scene_note_on(sc, a, ch, b);
             break;
         case EV_OFF:
+            if (sfm_arp.on && arp_release(a, ch))
+                break;
             for (sc = 0; sc < 2; sc++)
                 scene_note_off(sc, a, ch, b);
             break;
         case EV_ALL:
+            arp_clear();
             all_off();
             break;
-        case EV_SHED: {                 /* the render ran late: the oldest voice (a released one first) goes */
-            uint32_t i, best = SFM_VOICES, best_age = 0;
+        case EV_CLOCK:
+            arp_clock(a);
+            break;
+        case EV_SHED: {                 /* the render ran late: the oldest voice (a released one first) goes, but never
+                                         * the last one held: a patch too heavy for one note plays late, not silent */
+            uint32_t i, best = SFM_VOICES, best_age = 0, held = 0, n = 0;
+            for (i = 0; i < SFM_VOICES; i++)
+                if (vo[i].on && !vo[i].steal)
+                    n++, held += vo[i].gate ? 1u : 0u;
             for (i = 0; i < SFM_VOICES; i++) {
                 uint32_t age;
-                if (!vo[i].on)
-                    continue;
-                if (!vo[i].on || vo[i].steal)
+                if (!vo[i].on || vo[i].steal || (vo[i].gate && held <= 1u) || n <= 1u)
                     continue;
                 age = ((age_now - vo[i].age) & 0x3FFFFFFFu) + (vo[i].gate ? 0u : 0x40000000u);
                 if (best == SFM_VOICES || age >= best_age)
@@ -548,6 +756,7 @@ static void events(void)
                 if (!g_sustain)
                     sustain_off();
             } else if (a == 120 || a == 123) {
+                arp_clear();
                 all_off();
             }
             break;
@@ -583,7 +792,7 @@ static float scene_src(int sc, int src, int idx)
     }
 }
 
-static float voice_src(const voice_t *v, int src, int idx)
+SFM_HOT static float voice_src(const voice_t *v, int src, int idx)
 {
     if (src >= MS_LFO1 && src < MS_LFO1 + 6)
         return v->lfo[src - MS_LFO1].out[idx < 3 ? idx : 0];
@@ -603,28 +812,36 @@ static float voice_src(const voice_t *v, int src, int idx)
 }
 
 /* ================================================================ a voice's block */
-static float bufs[3][2][BLK];           /* the oscillators' outputs (L, R) */
-static float dl[2][BLK], dr[2][BLK];    /* the filter block's inputs DL and DR, per channel (wide: L, R) */
-static float fmsum[BLK];
+/* each core's scratch for the voices it renders (the second core: half of them, sfm_set_cpu2) */
+typedef struct {
+    float bufs[3][2][BLK];              /* the oscillators' outputs (L, R) */
+    float dl[2][BLK], dr[2][BLK];       /* the filter block's inputs DL and DR, per channel (wide: L, R) */
+    float fmsum[BLK];
+    float out[2][2][BLK];               /* the second core's voices, per scene (the first core's: the scene's out) */
+} vwork_t;
+static vwork_t work[2] SFM_POOL;      /* (in the pool: RAM is short) */
 
-static inline void ramp_init(float *cur, float to, int fresh, float *d)
+SFM_HOT static inline void ramp_init(float *cur, float to, int fresh, float *d)
 {
     if (fresh)
         *cur = to;
     *d = (to - *cur) * BLK_INV;
 }
 
-static inline float ws_lp(voice_t *v, int t, float x, float drive)
+SFM_HOT static inline float ws_lp(voice_t *v, int t, float x, float drive)
 {
     v->wslpf = 0.5f * (v->wslpf + x);
     return ws_tick(t, v->wslpf, drive);
 }
 
-static void voice_block(voice_t *v)
+/* a voice's block, from RAM on either core: its sound into OL, OR (adding); nothing outside the voice changes (its note
+ * ends and steals: voice_end, after) */
+SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
 {
+    float (*bufs)[2][BLK] = w->bufs, (*dl)[BLK] = w->dl, (*dr)[BLK] = w->dr, *fmsum = w->fmsum;
     const int sc = v->sc;
     scene_t *s = &scn[sc];
-    const float *base = sv(sc);
+    const float *base = sfm_patch.v + SFM_SC(sc);
     const uint8_t *fl = sfm_patch.fl + SFM_SC(sc);
     const uint16_t *dt = sfm_patch.dt + SFM_SC(sc);
     float *lc = v->lc;
@@ -656,12 +873,12 @@ static void voice_block(voice_t *v)
     v->keytrack = (pitch - ktroot) * (1.0f / 12.0f);
 
     /* envelopes and voice LFOs */
-    env_run(&v->env[0], lc + S_ENV, fl + S_ENV, dt + S_ENV);
-    env_run(&v->env[1], lc + S_ENV + E_N, fl + S_ENV + E_N, dt + S_ENV + E_N);
+    SFM_FAR(env_run)(&v->env[0], lc + S_ENV, fl + S_ENV, dt + S_ENV);
+    SFM_FAR(env_run)(&v->env[1], lc + S_ENV + E_N, fl + S_ENV + E_N, dt + S_ENV + E_N);
     for (i = 0; i < 6; i++)
         if (s->vlfo_used >> i & 1)
-            lfo_run(&v->lfo[i], lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
-                    &sfm_patch.seq[sc][i]);
+            SFM_FAR(lfo_run)(&v->lfo[i], lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
+                             &sfm_patch.seq[sc][i]);
 
     fbc = (int)base[S_FB_CONFIG];
     wide = fbc == FB_WIDE;
@@ -694,8 +911,8 @@ static void voice_block(voice_t *v)
         q.p = o;
         q.fl = fl + S_OSC + i * O_N;
         q.dt = dt + S_OSC + i * O_N;
-        if (v->osc[i].type != osc_played_type((int)base[S_OSC + i * O_N + O_TYPE]))
-            osc_start(&v->osc[i], q, pitch);
+        if (v->osc[i].type != SFM_FAR(osc_played_type)((int)base[S_OSC + i * O_N + O_TYPE]))
+            SFM_FAR(osc_start)(&v->osc[i], q, pitch);
         op = (o[O_KEYTRACK] > 0.5f ? pitch : ktroot + scenepb) + 12.0f * (float)(int)o[O_OCTAVE] +
              ext(o[O_PITCH], q.fl[O_PITCH] & PF_EXT, 12.0f);
         if (i == 1 && fmmode == FM_321)
@@ -765,19 +982,24 @@ static void voice_block(voice_t *v)
         int t1 = (int)base[S_FILT + F_TYPE], s1 = (int)base[S_FILT + F_SUBTYPE];
         int t2 = (int)base[S_FILT + F_N + F_TYPE], s2 = (int)base[S_FILT + F_N + F_SUBTYPE];
         float feg = v->env[1].output;
+        if (v->ft[0] < 0)
+            v->ft[0] = t1, v->fs[0] = s1, v->ft[1] = t2, v->fs[1] = s2;
+        else if (!v->xf && (t1 != v->ft[0] || s1 != v->fs[0] || t2 != v->ft[1] || s2 != v->fs[1]))
+            v->xf = XF_BLKS, v->nt[0] = t1, v->ns[0] = s1, v->nt[1] = t2, v->ns[1] = s2;
+        t1 = v->ft[0], s1 = v->fs[0], t2 = v->ft[1], s2 = v->fs[1];
         cutA = f1[F_CUTOFF] + f1[F_KEYTRACK] * (pitch - ktroot) + f1[F_ENVMOD] * feg;
         cutB = f2[F_CUTOFF] + f2[F_KEYTRACK] * (pitch - ktroot) + f2[F_ENVMOD] * feg;
         if (base[S_F2_OFFSET] > 0.5f)
             cutB += cutA;
         resA = f1[F_RESO];
         resB = base[S_F2_LINKRESO] > 0.5f ? resA : f2[F_RESO];
-        A = filt_played_type(t1) != FT_NONE;
-        B = filt_played_type(t2) != FT_NONE;
+        A = SFM_FAR(filt_played_type)(t1) != FT_NONE;
+        B = SFM_FAR(filt_played_type)(t2) != FT_NONE;
         for (ch = 0; ch < nch; ch++) {
             if (A)
-                filt_set(&v->f[ch * 2], t1, s1, cutA, resA);
+                SFM_FAR(filt_set)(&v->f[ch * 2], t1, s1, cutA, resA);
             if (B)
-                filt_set(&v->f[ch * 2 + 1], t2, s2, cutB, resB);
+                SFM_FAR(filt_set)(&v->f[ch * 2 + 1], t2, s2, cutB, resB);
         }
         A = A && v->f[0].unit != FU_NONE;
         B = B && v->f[1].unit != FU_NONE;
@@ -814,6 +1036,11 @@ static void voice_block(voice_t *v)
         float f = (float)(v->steal - 1) * (1.0f / (float)FADE_BLKS);
         toL *= f, toR *= f, to2L *= f, to2R *= f;
     }
+    if (v->xf) {                        /* a filter type changing: out to 0, then back in */
+        float f = v->xf > 0 ? (float)(v->xf - 1) * (1.0f / (float)XF_BLKS)
+                            : (float)(XF_BLKS + v->xf + 1) * (1.0f / (float)XF_BLKS);
+        toL *= f, toR *= f, to2L *= f, to2R *= f;
+    }
     ramp_init(&v->gain, tgain, 0, &dgain);
     ramp_init(&v->drive, tdrive, v->fresh, &ddrive);
     ramp_init(&v->fb, tfb, v->fresh, &dfb);
@@ -829,7 +1056,7 @@ static void voice_block(voice_t *v)
     {
         float g = v->gain, drv = v->drive, fbv = v->fb, m1 = v->mix1, m2 = v->mix2;
         float oL = v->outL, oR = v->outR, o2L = v->out2L, o2R = v->out2R;
-        float *OL = s->out[0], *OR = s->out[1];
+        float *OL = outl, *OR = outr;
         sfm_filt_t *F1 = &v->f[0], *F2 = &v->f[1];
         for (k = 0; k < BLK; k++) {
             float in = dl[0][k], x, y = dr[0][k], out;
@@ -952,6 +1179,21 @@ static void voice_block(voice_t *v)
         v->outL = toL, v->outR = toR, v->out2L = to2L, v->out2R = to2R;
     }
 
+    if (v->xf > 0 && !--v->xf) {        /* silent: the new filters, from rest */
+        int i;
+        for (i = 0; i < 2; i++)
+            v->ft[i] = v->nt[i], v->fs[i] = v->ns[i];
+        for (i = 0; i < 4; i++)
+            SFM_FAR(filt_reset)(&v->f[i]);
+        v->wslpf = v->fbline[0] = v->fbline[1] = 0.0f;
+        v->xf = -XF_BLKS;
+    } else if (v->xf < 0)
+        v->xf++;
+}
+
+/* after the block, on the first core: a stolen voice's fade done (its waiting note begins), a silent voice's end */
+static void voice_end(voice_t *v)
+{
     if (v->steal && (!--v->steal || env_idle(&v->env[0]))) {   /* faded (or silent already): the note waiting */
         int key = v->pend_key, off = v->pend_off, sus = v->pend_sus;
         voice_kill(v);
@@ -966,6 +1208,64 @@ static void voice_block(voice_t *v)
     }
     if (env_idle(&v->env[0]))
         voice_kill(v);
+}
+
+/* ================================================================ the voices, on one core or two */
+static int (*cpu2_run)(void (*)(uint32_t), uint32_t);
+static int (*cpu2_wait)(void);
+static voice_t *volatile job_v[SFM_VOICES];
+static volatile uint32_t job_n;
+
+void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void))
+{
+    cpu2_run = run;
+    cpu2_wait = wait;
+}
+
+/* the second core's job: its voices into its own buffers */
+SFM_HOT static void voices_job(uint32_t arg)
+{
+    vwork_t *w = &work[1];
+    uint32_t i, k;
+    (void)arg;
+    for (k = 0; k < (uint32_t)BLK; k++)
+        w->out[0][0][k] = w->out[0][1][k] = w->out[1][0][k] = w->out[1][1][k] = 0.0f;
+    for (i = 0; i < job_n; i++) {
+        voice_t *v = job_v[i];
+        voice_dsp(v, w, w->out[v->sc][0], w->out[v->sc][1]);
+    }
+}
+
+/* the block's voices: every other one to the second core when there is one, the rest here; then their note changes */
+static void voices_block(void)
+{
+    voice_t *mine[SFM_VOICES];
+    uint32_t i, k, n = 0, nj = 0;
+    int two;
+    for (i = 0; i < SFM_VOICES; i++)
+        if (vo[i].on) {
+            if (cpu2_run && (n + nj) & 1u)
+                job_v[nj++] = &vo[i];
+            else
+                mine[n++] = &vo[i];
+        }
+    job_n = nj;
+    two = nj && cpu2_run(SFM_FAR(voices_job), 0);
+    for (i = 0; i < n; i++)
+        SFM_FAR(voice_dsp)(mine[i], &work[0], scn[mine[i]->sc].out[0], scn[mine[i]->sc].out[1]);
+    if (nj) {
+        if (!two || cpu2_wait())
+            SFM_FAR(voices_job)(0);    /* it did not take the job, or dropped it: here */
+        for (k = 0; k < (uint32_t)BLK; k++) {
+            scn[0].out[0][k] += work[1].out[0][0][k];
+            scn[0].out[1][k] += work[1].out[0][1][k];
+            scn[1].out[0][k] += work[1].out[1][0][k];
+            scn[1].out[1][k] += work[1].out[1][1][k];
+        }
+    }
+    for (i = 0; i < SFM_VOICES; i++)
+        if (vo[i].on)
+            voice_end(&vo[i]);
 }
 
 /* ================================================================ the scene's block */
@@ -1023,42 +1323,65 @@ static void scene_lowcut(int sc)
 }
 
 /* ================================================================ the render */
+/* A patch change while something sounds fades the output out over LD_BLKS blocks before the load (which cuts every
+ * voice and starts the effects from silence: a cut would click), then back in. */
+#define LD_BLKS 3
+static int ld_out, ld_in;               /* blocks of fade-out before the load, of fade-in after it */
+static float last_amp;                  /* the last block's loudest sample */
+
+static void do_load(void)
+{
+    const uint8_t *src = (const uint8_t *)load_req;
+    uint8_t *dst = (uint8_t *)&sfm_patch;
+    uint32_t i;
+    for (i = 0; i < (uint32_t)sizeof sfm_patch; i++)
+        dst[i] = src[i];
+    all_off();
+    scn[0].last_key = scn[1].last_key = -1;
+    prepare();
+    arena_layout(1);
+    load_req = 0;
+    touched = 0;
+}
+
 void sfm_render(int32_t *lr, uint32_t n, float gain)
 {
     static float fxo[2][BLK];
     uint32_t at = 0, i;
     int fx_any_on;
-    if (load_req) {
-        const uint8_t *src = (const uint8_t *)load_req;
-        uint8_t *dst = (uint8_t *)&sfm_patch;
-        for (i = 0; i < (uint32_t)sizeof sfm_patch; i++)
-            dst[i] = src[i];
-        all_off();
-        scn[0].last_key = scn[1].last_key = -1;
-        prepare();
-        arena_layout(1);
-        load_req = 0;
-        touched = 0;
+    if (load_req && !ld_out) {
+        if (last_amp < 1.0e-4f)         /* silent: at once */
+            do_load();
+        else
+            ld_out = LD_BLKS;
     }
     if (touched) {
         touched = 0;
         prepare();
         arena_layout(0);
     }
-    events();
+    if (!ld_out)                        /* (while a load waits, the notes wait for the new patch) */
+        events();
+    a_since += (float)n;                /* MIDI clock: the samples a tick, from those since the last ticks came */
+    if (a_clk_n) {
+        float t = a_since / (float)a_clk_n;
+        if (t > 0.002f * SFM_SR && t < 0.2f * SFM_SR)
+            a_tick_len += (t - a_tick_len) * 0.25f;
+        a_since = 0.0f, a_clk_n = 0;
+    } else if (a_since > SFM_SR)
+        a_since = SFM_SR;
     while (at < n) {
         uint32_t m = n - at < (uint32_t)BLK ? n - at : (uint32_t)BLK;
-        float vol = sfm_patch.v[G_VOLUME], g;
+        float vol = sfm_patch.v[G_VOLUME], g, f0 = 1.0f, df = 0.0f, amp = 0.0f;
         int sc, used[2] = { 0, 0 };
+        arp_block();
         for (i = 0; i < SFM_VOICES; i++)
             if (vo[i].on)
                 used[vo[i].sc] = 1;
         for (sc = 0; sc < 2; sc++)
             if (used[sc] || scn[sc].lfo_on)
                 scene_block(sc);
-        for (i = 0; i < SFM_VOICES; i++)
-            if (vo[i].on)
-                voice_block(&vo[i]);
+        voices_block();
         for (sc = 0; sc < 2; sc++)
             if (used[sc])
                 scene_lowcut(sc);
@@ -1076,6 +1399,10 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
                 }
             fx_block(sb, sv(0) + S_SEND1, sv(1) + S_SEND1, fxo[0], fxo[1]);
         }
+        if (ld_out)                     /* the fade around a load */
+            f0 = (float)ld_out * (1.0f / (float)LD_BLKS), df = -1.0f / (float)(LD_BLKS * BLK);
+        else if (ld_in)
+            f0 = (float)(LD_BLKS - ld_in) * (1.0f / (float)LD_BLKS), df = 1.0f / (float)(LD_BLKS * BLK);
         for (i = 0; i < m; i++) {
             float l = 0.0f, r = 0.0f, a;
             if (fx_any_on)
@@ -1086,14 +1413,25 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
                 if (used[1])
                     l += scn[1].out[0][i], r += scn[1].out[1][i];
             }
-            l *= g / gain;
-            r *= g / gain;
+            l *= g / gain * f0;
+            r *= g / gain * f0;
+            f0 += df;
             a = f_max(f_abs(l), f_abs(r));
-            if (a > peak)
-                peak = a;
+            if (a > amp)
+                amp = a;
             /* Surge clips its output; a soft clip keeps the FM-1's converter clean above full scale */
             lr[2u * (at + i)] = (int32_t)(f_soft(l) * gain);
             lr[2u * (at + i) + 1u] = (int32_t)(f_soft(r) * gain);
+        }
+        if (amp > peak)
+            peak = amp;
+        last_amp = amp;
+        if (ld_in)
+            ld_in--;
+        if (ld_out && !--ld_out) {      /* faded out: the new patch, then back in */
+            do_load();
+            ld_in = LD_BLKS;
+            events();
         }
         at += m;
     }

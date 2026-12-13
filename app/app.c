@@ -266,7 +266,7 @@ static void user_names(void)
 }
 
 /* ================================================================ the state */
-enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, NPG };
+enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, PG_ARP, NPG };
 
 static struct {
     int page, sub[NPG], row[NPG];
@@ -286,7 +286,7 @@ static struct {
     uint8_t dirty_top, dirty_main, dirty_foot;
     char msg[2][24];
     uint32_t msg_until;
-    int voices, cpu;
+    int voices, cpu, arp_shown;
     uint32_t set_dirty_at;              /* the settings to save at this time (0: saved) */
     int hold;                           /* a backup streams: no saving */
 } ui;
@@ -313,10 +313,13 @@ void app_say(const char *a, const char *b)
 
 /* ================================================================ settings */
 typedef struct {
-    uint32_t magic;                     /* "SFS1" */
+    uint32_t magic;                     /* "SFS2" ("SFS1": the first four alone) */
     int16_t patch, scene, oct, pad;
+    int16_t arp[ARP_N];                 /* the arpeggiator's settings (ui.c arp_v) */
 } settings_t;
-#define SET_MAGIC 0x31534653u
+#define SET_MAGIC1 0x31534653u
+#define SET_MAGIC 0x32534653u
+#define SET_SIZE1 12
 
 static void settings_touch(void) { ui.set_dirty_at = plat_ms() + 3000u; }
 
@@ -328,6 +331,8 @@ static void settings_save(void)
     s.scene = (int16_t)ui.scene;
     s.oct = (int16_t)ui.oct;
     s.pad = 0;
+    for (int i = 0; i < ARP_N; i++)
+        s.arp[i] = (int16_t)(arp_v[i] * (i == ARP_GATE ? 100.0f : 1.0f) + 0.5f);
     (void)plat_store_save(OBJ_SETTINGS, &s, sizeof s);
     ui.set_dirty_at = 0;
 }
@@ -586,9 +591,11 @@ int app_sysex(const uint8_t *p, uint32_t n)
             r = sfm_fxp_end(&fxp);
             if (r != FXP_DONE)
                 st = r == FXP_ERR_HEADER ? 1 : 2;
+            else if (sfm_needs_input(&stage))
+                st = 7;                 /* 7: it plays an audio input, and the FM-1 has none */
         }
         if (st) {
-            app_say("NOT LOADED", st == 1 ? "NOT A SURGE PATCH" : "BAD PATCH");
+            app_say("NOT LOADED", st == 1 ? "NOT A SURGE PATCH" : st == 7 ? "NEEDS AN INPUT" : "BAD PATCH");
             sx_answer(3, st, 0, 0);
             return 1;
         }
@@ -729,6 +736,8 @@ static void banks_init(void)
 void app_init(void)
 {
     sfm_init(arena, sizeof arena);
+    if (plat_cpu2_set(1) == 0)          /* the second core: half the voices (fm1.toml cpu2; one core after a failure) */
+        sfm_set_cpu2(plat_cpu2_run, plat_cpu2_wait);
     banks_init();
     ui.want = -1;
 }
@@ -762,10 +771,17 @@ void app_ui_init(void)
     ui.page = PG_BROWSE;
     ui.patch = 0;
     user_names();
-    if (plat_store_load(OBJ_SETTINGS, &s, sizeof s) == (int)sizeof s && s.magic == SET_MAGIC) {
+    i = plat_store_load(OBJ_SETTINGS, &s, sizeof s);
+    if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE1 && s.magic == SET_MAGIC1)) {
         ui.patch = s.patch;
         ui.oct = s.oct < -3 ? -3 : s.oct > 3 ? 3 : s.oct;
+        if (s.magic == SET_MAGIC)
+            for (int k = 0; k < ARP_N; k++) {
+                par_t p = par_arp(k);
+                arp_v[k] = f_clamp((float)s.arp[k] * (k == ARP_GATE ? 0.01f : 1.0f), p.lo, p.hi);
+            }
     }
+    arp_apply();
     if (ui.patch < 0 || ui.patch >= npatches())
         ui.patch = 0;
     ui.want = ui.patch;

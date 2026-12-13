@@ -36,9 +36,25 @@ void sfm_pitchbend(int ch, int v14);    /* 0 .. 16383, centre 8192 */
 void sfm_cc(int ch, int cc, int v);     /* 1 mod wheel, 2 breath, 11 expression, 64 sustain, 120/123 all off */
 void sfm_aftertouch(int ch, int v);
 void sfm_macro(int i, float v);         /* Surge's macros 1..8 (0..7 here), 0..1 */
+void sfm_clock(int what);               /* MIDI real time: 0 clock tick, 1 start, 2 stop, 3 continue */
+
+/* the arpeggiator (SurgeFM's own): the main loop sets single fields, the render reads them each block */
+enum { ARP_UP, ARP_DOWN, ARP_UPDOWN, ARP_DOWNUP, ARP_PLAYED, ARP_RANDOM, ARP_CHORD, ARP_NMODES };
+enum { ARP_INT, ARP_MIDI };
+#define ARP_NRATES 8                    /* 1/1, 1/2, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 */
+typedef struct {
+    volatile int8_t on, mode, rate, oct, latch, clock, gate;   /* gate: % of a step, 5..100 */
+    volatile int16_t bpm;
+} sfm_arp_t;
+extern sfm_arp_t sfm_arp;
+int sfm_arp_held(uint8_t *keys, int max);   /* the notes it holds (for the screen) */
+int sfm_arp_playing(void);              /* the note it plays now, -1 none */
 
 /* n stereo frames into lr (interleaved, 24-bit as fm1-base wants), at gain (full scale) */
 void sfm_render(int32_t *lr, uint32_t n, float gain);
+/* the second core (fm1-base's plat_cpu2_run, plat_cpu2_wait): half the voices are rendered there, each block; 0, 0 for
+ * one core (the default). From app_init */
+void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void));
 
 /* for the screen */
 int sfm_active(void);                   /* voices sounding */

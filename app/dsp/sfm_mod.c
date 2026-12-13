@@ -8,14 +8,7 @@
 
 #define PI2 6.28318530718f
 
-static uint32_t rng = 0x12345678u;
-uint32_t sfm_rand(void)
-{
-    rng ^= rng << 13;
-    rng ^= rng >> 17;
-    rng ^= rng << 5;
-    return rng;
-}
+uint32_t sfm_rng = 0x12345678u;
 
 /* ================================================================ ADSR */
 enum { EN_IDLE, EN_ATTACK, EN_DECAY, EN_RELEASE, EN_UBER };
@@ -137,18 +130,6 @@ void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *d
 /* ================================================================ LFO */
 enum { LE_DELAY, LE_ATTACK, LE_HOLD, LE_DECAY, LE_RELEASE, LE_STUCK };
 
-/* correlated noise (sst-basic-blocks correlated_noise_o2mk2): two leaky stages, normalised */
-float correlated_noise(float *last, float *last2, float corr)
-{
-    float wf = corr * 0.9f, wfabs = f_abs(wf) * 0.8f, m;
-    wfabs = 1.0f - (1.0f - wfabs) * (1.0f - wfabs);
-    if (wf < 0.0f)
-        wfabs = -wfabs;
-    m = f_rsqrt(f_max(0.01f, 1.0f - wfabs * wfabs));
-    *last2 = rand11() * (1.0f - f_abs(wfabs)) + wfabs * *last2;
-    *last = *last2 * (1.0f - f_abs(wfabs)) + wfabs * *last;
-    return f_clamp(*last * m, -1.0f, 1.0f);
-}
 
 static inline float cubic_ipol(float y0, float y1, float y2, float y3, float mu)
 {

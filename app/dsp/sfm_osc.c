@@ -27,7 +27,7 @@ int osc_played_type(int t)
     }
 }
 
-static inline float pitch_dp(float pitch)       /* periods per sample */
+SFM_HOT static inline float pitch_dp(float pitch)       /* periods per sample */
 {
     float dp = 440.0f * f_exp2((pitch - 69.0f) * (1.0f / 12.0f)) * SFM_SR_INV;
     return dp > 0.45f ? 0.45f : dp;
@@ -74,14 +74,14 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
 }
 
 /* DriftLFO::next (sst-basic-blocks OscillatorDriftUnisonCharacter.h): heavily filtered noise, about +-0.5 */
-static inline float drift_next(sfm_uni_t *u)
+SFM_HOT static inline float drift_next(sfm_uni_t *u)
 {
     u->drift = u->drift * (1.0f - 0.00001f) + rand11() * 0.00001f;
     return u->drift * 316.227766f;
 }
 
 /* UnisonSetup: voice v's detune in units of the spread, and its pans */
-static void uni_setup(int n, int v, float *det, float *pl, float *pr)
+SFM_HOT static void uni_setup(int n, int v, float *det, float *pl, float *pr)
 {
     float mid, d;
     if (n == 1) {
@@ -110,7 +110,7 @@ typedef struct {
 } classic_shape_t;
 
 /* classicSegment (ClassicOscillator.cpp), evaluated over the whole cycle */
-static void classic_shape(classic_shape_t *c, float wf, float sub, float pw, float pw2)
+SFM_HOT static void classic_shape(classic_shape_t *c, float wf, float sub, float pw, float pw2)
 {
     float dur[4], e;
     int i;
@@ -138,17 +138,17 @@ static void classic_shape(classic_shape_t *c, float wf, float sub, float pw, flo
     c->mean *= 0.5f;
 }
 
-static inline float classic_level(const classic_shape_t *c, int seg, float ph)
+SFM_HOT static inline float classic_level(const classic_shape_t *c, int seg, float ph)
 {
     return c->s[seg] - (ph - c->b[seg]) * c->k;
 }
 
-static int classic_seg(const classic_shape_t *c, float ph)
+SFM_HOT static int classic_seg(const classic_shape_t *c, float ph)
 {
     return ph < c->b[1] ? 0 : ph < c->b[2] ? 1 : ph < c->b[3] ? 2 : 3;
 }
 
-static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+SFM_HOT static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
                         float fmdepth, float *L, float *R)
 {
     float wf = f_clamp(q.p[O_P0], -1.0f, 1.0f), sub = f_clamp(q.p[O_P3], 0.0f, 1.0f);
@@ -230,12 +230,12 @@ static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, in
 /* ================================================================ Modern (DPW) */
 #define ONE_SIXTH 0.16666667f
 
-static inline float saw_gen(float p01)
+SFM_HOT static inline float saw_gen(float p01)
 {
     float p = (p01 - 0.5f) * 2.0f;
     return (p * p * p - p) * ONE_SIXTH;
 }
-static inline float saw_comp(float p, float dp)
+SFM_HOT static inline float saw_comp(float p, float dp)
 {
     float p1, p2;
     if (p >= 3.0f * dp)
@@ -248,7 +248,7 @@ static inline float saw_comp(float p, float dp)
         p2 += 1.0f;
     return (saw_gen(p) + saw_gen(p2) - 2.0f * saw_gen(p1)) * (0.25f / (dp * dp));
 }
-static inline float tri_gen(float p01)
+SFM_HOT static inline float tri_gen(float p01)
 {
     float p = (p01 - 0.5f) * 2.0f, tp = p + 0.5f, s;
     if (tp > 1.0f)
@@ -256,7 +256,7 @@ static inline float tri_gen(float p01)
     s = tp < 0.0f ? -1.0f : 1.0f;
     return (2.0f + tp * tp * (3.0f - 2.0f * s * tp)) * ONE_SIXTH;
 }
-static inline float tri_comp(float p, float dp)
+SFM_HOT static inline float tri_comp(float p, float dp)
 {
     float p1, p2;
     if (f_abs(p - 0.25f) >= 3.0f * dp && f_abs(p - 0.75f) >= 3.0f * dp) {
@@ -279,7 +279,7 @@ static inline float tri_comp(float p, float dp)
     return (tri_gen(p) + tri_gen(p2) - 2.0f * tri_gen(p1)) * (0.25f / (dp * dp));
 }
 
-static void run_modern(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+SFM_HOT static void run_modern(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
                        float fmdepth, float *L, float *R)
 {
     float sawm = 0.5f * q.p[O_P0], sqrm = 0.5f * q.p[O_P1], trim = 0.5f * q.p[O_P2];
@@ -372,7 +372,7 @@ static void run_modern(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int
 }
 
 /* ================================================================ Sine */
-static inline float sine_shape(int mode, float s, float c)
+SFM_HOT static inline float sine_shape(int mode, float s, float c)
 {
     switch (mode) {
     case 1:
@@ -400,7 +400,10 @@ static inline float sine_shape(int mode, float s, float c)
     }
 }
 
-static void run_sine(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+/* the sine oscillator's shapes, for the ring modulator's carrier (flash code: RAM code through SFM_FAR) */
+float osc_sine_shape(int mode, float s, float c) { return SFM_FAR(sine_shape)(mode, s, c); }
+
+SFM_HOT static void run_sine(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
                      float fmdepth, float *L, float *R)
 {
     int mode = (int)q.p[O_P0], v, k;
@@ -440,7 +443,7 @@ static void run_sine(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
 }
 
 /* ================================================================ FM2 / FM3 */
-static float fm3_ratio(float f, int extended, int absolute, float omega_carrier)
+SFM_HOT static float fm3_ratio(float f, int extended, int absolute, float omega_carrier)
 {
     float m = f;
     if (absolute) {
@@ -454,7 +457,7 @@ static float fm3_ratio(float f, int extended, int absolute, float omega_carrier)
     return f_min(F_PI, omega_carrier * m);
 }
 
-static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+SFM_HOT static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
                    float fmdepth, float *L, float *R)
 {
     sfm_uni_t *u = &o->u[0];
@@ -516,7 +519,7 @@ static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int ste
 }
 
 /* ================================================================ S&H noise (simplified) */
-static void run_shnoise(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+SFM_HOT static void run_shnoise(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
                         float fmdepth, float *L, float *R)
 {
     sfm_uni_t *u = &o->u[0];
@@ -536,7 +539,7 @@ static void run_shnoise(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, in
     }
 }
 
-void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
+SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R)
 {
     switch (o->type) {

@@ -146,7 +146,19 @@ static void param_elem(sfm_fxp_t *s)
     s->cur = id;
     if (id < 0 || !v)
         return;
-    p->v[id] = (t && t[0] == '0') ? (float)parse_int(v) : parse_float(v);
+    if (t && t[0] == '0') {
+        int j = parse_int(v);
+        if (j >= 1 << 24 || j <= -(1 << 24)) {   /* a float's bits, stored as an int by an old Surge: Surge's */
+            union {                             /* set_storage_value(int) reads them back as that float */
+                int32_t i;
+                float f;
+            } u;
+            u.i = (int32_t)j;
+            p->v[id] = u.f > -1e6f && u.f < 1e6f ? u.f : 0.0f;   /* (and uninitialised memory, 0xCDCDCDCD: 0) */
+        } else
+            p->v[id] = (float)j;
+    } else
+        p->v[id] = parse_float(v);
     p->fl[id] = 0;
     if ((a = attr(s, "extend_range")) && a[0] == '1')
         p->fl[id] |= PF_EXT;
