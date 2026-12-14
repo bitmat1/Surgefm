@@ -98,7 +98,12 @@ Use Chrome or Edge with the FM-1 plugged in over USB.
 ## If something sounds wrong
 
 - **LTD** in the top bar means the FM-1 plays part of the patch differently from Surge (the GLO page lists what).
-- Some Surge features are not on the FM-1: wavetable oscillators play as a classic oscillator, and some newer filters
-  and effects are simplified or not played. The FM-1 has no audio input, so patches that need one (vocoder patches,
+- Some Surge features are not on the FM-1: Window, String, Twist and Alias oscillators play as a classic oscillator,
+  and some newer filters and effects are simplified or not played. Wavetables play, from smaller tables than Surge's.
+- A patch sent from a computer with a wavetable, then saved to a user slot, keeps its wavetable in a store of 8. When
+  the store is full, the FM-1 shows its wavetables and which of your patches use each: turn PRESET to choose one,
+  press SAVE to delete it and keep the new one, or any other button to leave (the new patch then plays a saw in
+  place of its wavetable, and so do patches whose wavetable you delete).
+- Changing to a patch with a wavetable mutes the sound for a moment while its table is prepared. The FM-1 has no audio input, so patches that need one (vocoder patches,
   for example) are refused with "NEEDS AN INPUT".
 - If a patch is silent or crackles, note its name and the CPU load shown in the top bar.

@@ -99,9 +99,11 @@ static par_t par_scene(const float *sc, int i)
         static const char *const F3[7] = {"M1 AMOUNT", "M1 RATIO", "M2 AMOUNT", "M2 RATIO", "M3 AMOUNT", "M3 FREQ",
                                           "FEEDBACK"};
         static const char *const SH[7] = {"CORRELATION", "WIDTH", "-", "-", "SYNC", "UNI DETUNE", "UNI VOICES"};
+        static const char *const WT[7] = {"MORPH", "SKEW V", "SATURATE", "FORMANT", "SKEW H", "UNI DETUNE",
+                                          "UNI VOICES"};
         static const char *const OT[7] = {"PARAM 1", "PARAM 2", "PARAM 3", "PARAM 4", "PARAM 5", "PARAM 6", "PARAM 7"};
         const char *const *nm = t == OT_CLASSIC ? CL : t == OT_MODERN ? MO : t == OT_SINE ? SI : t == OT_FM2 ? F2
-                              : t == OT_FM3 ? F3 : t == OT_SHNOISE ? SH : OT;
+                              : t == OT_FM3 ? F3 : t == OT_SHNOISE ? SH : t == OT_WAVETABLE ? WT : OT;
         switch (k) {
         case O_TYPE: p.name = "TYPE", p.lo = 0, p.hi = 11, p.fmt = FM_LIST, p.n = 12, p.names = N_OSC; break;
         case O_OCTAVE: p.name = "OCTAVE", p.lo = -3, p.hi = 3, p.fmt = FM_OCT; break;
@@ -142,6 +144,10 @@ static par_t par_scene(const float *sc, int i)
                 p.lo = -60, p.hi = 70, p.fmt = FM_FREQ;
             else if (t == OT_SHNOISE && j == 0)
                 p.lo = -1, p.fmt = FM_BIP;
+            else if (t == OT_WAVETABLE && (j == 1 || j == 4))
+                p.lo = -1, p.fmt = FM_BIP;
+            else if (t == OT_WAVETABLE && j == 3)
+                p.hi = 60, p.fmt = FM_SEMI;
             break;
         }
         }

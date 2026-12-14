@@ -27,14 +27,23 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   the settings object, not the patch; MIDI clock through `sfm_clock`; `host/arp_test.c`) on the ARP button (ARP again: the effects),
   and audio input removed: `sfm_needs_input` refuses such a patch (SysEx status 7) and mkbank leaves it out; the edit
   skips Audio In and the effects not played (`hidden` in `ui.c`).
+- **Wavetables (not yet tried on the FM-1):** `sfm_wt.c` (tables as int16 at 1/16384, shrinking, mipmaps, CRC),
+  `run_wavetable` in `sfm_osc.c`. A patch names its tables (`sfm_patch_t` `wt`, packed record 10: CRC, size, frames,
+  offset in its bank); the banks hold them after their patches with an index ("SFW1", `host/mkbank.c`, `app.c`
+  `wt_resolve`); a user patch finds its table by CRC. A patch with tables parks the render (faded out, the arena let
+  go) until `sfm_poll` (`app_loop`) has built them at the arena's start (128 KB at most, `SFM_WT_RAM`); the effects
+  take the rest. A SysEx transfer with tables parks it too and receives them into the arena (`rx_tables`); a sent
+  bank writes each table once. Every table is at most 1024 samples (`SFM_WT_MAX0`); the bank puts wavetable patches
+  first (`mkbank --wt-first`). A user patch's table that no bank has goes to the user wavetable store (`uwt_*`,
+  0xD4000, 8 sectors taken from the sent bank's, which is now 29); a full store opens `PG_WTS` (`keep_tables`). Host tests: `engine_test` (tables on), `host/tests/5_`..`8_`.
 - **Two cores and RAM code** (not yet measured on the FM-1): `fm1.toml` turns on the second core (`cpu2`, with
   `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
   renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
   (`voice_end`) on the first core. The hot path (`voice_dsp`, `osc_run` and its helpers, `filt_tick`, `ws_tick`) is
-  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (21.0 of 32 KB). It reaches flash code only through `SFM_FAR` (env, LFO,
+  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (23.9 of 32 KB). It reaches flash code only through `SFM_FAR` (env, LFO,
   `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
   `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
-  bar shows `2C` while the second core runs. RAM is short (6 KB left).
+  bar shows `2C` while the second core runs. RAM is short (4.3 KB left).
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the
@@ -53,6 +62,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `app/dsp/sfm_fxp.[ch]` | The streaming `.fxp` / XML loader (no malloc; fed 640 bytes at a time from SysEx) |
 | `app/dsp/sfm.[ch]` | The engine core: the note ring, voices (half on the second core), scenes, the filter block, modulation, `sfm_render` (audio interrupt) |
 | `app/dsp/sfm_osc.c`, `sfm_filter.c`, `sfm_mod.c`, `sfm_dsp.h` | Oscillators; filters and waveshapers; envelopes and LFOs |
+| `app/dsp/sfm_wt.c` | Wavetables: Surge's mipmaps (half-band filter), shrinking a table to fit, its CRC |
 | `app/dsp/fmath.h` | Freestanding float maths, from FractalScope (MPL-2.0) |
 | `app/res/factory.bin`, `app/tools/bank2h.py` | The factory bank (`host/mkbank.c`), compiled into the image by the build's `gen` step |
 | `app/dsp/sfm_fx.c` | Surge's effects: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool; the 16 slots and their routing |
@@ -66,15 +76,15 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 ```sh
 ./build.sh --host && for t in host/tests/*.txt; do app/build/host/surgefm_host $t build/host; done
 cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine_test && build/engine_test [PATCHES.fxp]
-cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/fxp_test && build/fxp_test PATCHES.fxp
+cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxp_test && build/fxp_test PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test && build/click_test -j PATCHES.fxp
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)
 ```
 
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
-- The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/mkbank`,
-  then `build/mkbank --list web/factory_bank.js app/res/factory.bin 256 SURGE/resources/data/patches_factory/*/*.fxp`.
-  Changing the stored form means rebuilding it. A bank sent from the librarian lives at 0xB7000..0xDBFFF (`app.c`,
+- The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/mkbank`,
+  then `build/mkbank --wt-first --list web/factory_bank.js app/res/factory.bin 256 SURGE/resources/data/patches_factory/*/*.fxp`.
+  Changing the stored form means rebuilding it. A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,
   "the sent bank"), its commit record written last. (Not the resource region: the FM-1 showed no bank from it, installed with M-Flasher.)
 - Every device check must say `ok`. The owner installs `app/build/surgefm.fwsc` with M-Flasher. You can't test on
   hardware: give the owner a short list of what to try, and **never say something works on the FM-1 until they

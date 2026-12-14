@@ -90,21 +90,34 @@ typedef struct {
     float om_prev;                      /* the carrier's last omega (ramped across a block as Surge does) */
     float hpz[2][2], lpz[2][2];         /* the Sine oscillator's low and high cut (biquad states, L/R) */
     float pw, pw2;                      /* Classic: the widths latched at a cycle's start */
+    /* Wavetable: the lagged morph, skews and saturation; the frame position (last block's, this one's); the skew and
+     * formant a cycle started with; the integrator's leak. Each unison voice: ph the cycles to its next step, seg
+     * the table's sample, last its level, sync_ph its frame, tf a sample's plays left, prevR its mipmap level */
+    float w_shape, w_vskew, w_hskew, w_clip, w_ipol, w_lipol, w_skew, w_form, w_hpf;
+    int w_first;
     sfm_uni_t u[SFM_UNI];
 } sfm_osc_t;
+
+/* a wavetable as the render plays it (built by sfm_poll): level 0, then its mipmaps (sfm_wt_level_at) */
+typedef struct {
+    const int16_t *t;                   /* 0: no table (a saw stands in) */
+    int size, frames, flags, levels;
+} sfm_wtr_t;
+const sfm_wtr_t *sfm_wt(int sc, int o);   /* scene sc's oscillator o's, as the render plays it (sfm.c) */
 
 /* what an oscillator reads: its 13 parameters (O_*) after modulation, their flags and deform types */
 typedef struct {
     const float *p;
     const uint8_t *fl;
     const uint16_t *dt;
+    const sfm_wtr_t *wt;                /* its wavetable */
 } sfm_oscp_t;
 
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch);
 /* BLK samples into L (and R when stereo). fm: the modulating signal (0 for none) at depth (Surge's linear depth) */
 void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R);
-int osc_played_type(int surge_type);   /* the type SurgeFM plays for a Surge type */
+int osc_played_type(int surge_type, int has_table);   /* the type SurgeFM plays for a Surge type */
 float osc_sine_shape(int mode, float s, float c);   /* the sine oscillator's shape mode from sin and cos */
 
 /* ---------------------------------------------------------------- filters (sfm_filter.c) */

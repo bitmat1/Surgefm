@@ -14,8 +14,9 @@
 /* The data area (0x97000 .. 0xDBFFF; the panel's pair at 0xDC000, the settings in Felucca's pair at 0xFC000):
  *   0x97000 .. 0xB6FFF  the user patches: 30 objects of two patches each ("SFU2", app.c), pooled in 32 sectors (fm1-base's
  *                       backup takes a pool of 32 sectors at most)
- *   0xB7000 .. 0xDBFFF  a bank sent from the web librarian, in place of the built-in factory bank (37 sectors, raw:
- *                       plat_data_*; app.c "the sent bank")
+ *   0xB7000 .. 0xD3FFF  a bank sent from the web librarian, in place of the built-in factory bank (29 sectors, raw:
+ *                       plat_data_*; app.c "the sent bank"; 37 before the user wavetables)
+ *   0xD4000 .. 0xDBFFF  the user wavetables: 8 sectors, a table each (raw; app.c "user wavetables")
  * The factory bank is in the image (app/tools/bank2h.py). Object numbers are stored: never renumber them, only add. */
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_USER0, OBJ_NOBJ = OBJ_USER0 + 30 };
 #define SFM_USER_OBJS 30
@@ -50,6 +51,7 @@ void app_backup_restored(void);
 #define APP_SYSEX
 int app_sysex(const uint8_t *p, uint32_t n);
 
+#define APP_LOOP                         /* app_loop: the wavetables built for the render (sfm_poll) */
 #define APP_OVERLOAD                     /* the render ran late: a voice let go */
 void app_overload(void);
 

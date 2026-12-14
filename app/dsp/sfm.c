@@ -196,6 +196,90 @@ static void all_off(void)
 
 static int comb_on;                     /* the arena holds the comb filters' lines */
 
+/* ---------------------------------------------------------------- wavetables
+ * The tables a patch plays are built at the arena's start (sfm_poll, on the main loop: copied from flash and their
+ * mipmaps made) while the render is parked: faded out, every voice off, the effects given nothing, so that nothing
+ * in the render touches the arena. The effects have what is left. A SysEx transfer parks it too (sfm_park), to
+ * receive a patch's tables into the arena. */
+static sfm_wtr_t wtr[2][3];             /* what the render plays */
+static sfm_wtr_t wtb[2][3] SFM_POOL;    /* what sfm_poll built, for the load */
+static uint8_t *ar_mem;
+static uint32_t ar_bytes, wt_bytes;
+static volatile int park_req, parked, wt_ready;
+static int ld_park;                     /* the fade out ends in a park, not a load */
+
+static int wt_want(const sfm_patch_t *p)
+{
+    int sc, o;
+    for (sc = 0; sc < 2; sc++)
+        for (o = 0; o < 3; o++)
+            if (p->wt[sc][o].crc && p->wt[sc][o].src)
+                return 1;
+    return 0;
+}
+
+void sfm_park(void) { park_req = 1; }
+const sfm_wtr_t *sfm_wt(int sc, int o) { return &wtr[sc & 1][o % 3]; }
+int sfm_parked(void) { return parked; }
+void *sfm_arena(uint32_t *bytes)
+{
+    *bytes = ar_bytes;
+    return parked ? ar_mem : 0;
+}
+
+void sfm_poll(void)
+{
+    const sfm_patch_t *p = load_req;
+    uint32_t at = 0, i;
+    int sc, o, a, b;
+    if (!parked || !p || wt_ready || !wt_want(p))
+        return;
+    for (sc = 0; sc < 2; sc++)
+        for (o = 0; o < 3; o++) {
+            const sfm_wt_t *w = &p->wt[sc][o];
+            sfm_wtr_t *r = &wtb[sc][o];
+            uint32_t words, n;
+            int16_t *d;
+            r->t = 0;
+            if (!w->crc || !w->src)
+                continue;
+            for (a = 0; a <= sc && !r->t; a++)   /* the same table as another oscillator's: shared */
+                for (b = 0; b < (a < sc ? 3 : o) && !r->t; b++)
+                    if (wtb[a][b].t && p->wt[a][b].crc == w->crc)
+                        *r = wtb[a][b];
+            if (r->t)
+                continue;
+            words = sfm_wt_words(w->size, w->frames);
+            if ((at + words) * 2u > SFM_WT_RAM || (at + words) * 2u > ar_bytes)
+                continue;               /* (left out: a saw stands in) */
+            d = (int16_t *)(void *)ar_mem + at;
+            n = (uint32_t)w->size * w->frames;
+            if (w->src != d)            /* (a table received into the arena is there already, or further on) */
+                for (i = 0; i < n; i++)
+                    d[i] = w->src[i];
+            sfm_wt_mips(d, w->size, w->frames, w->flags);
+            r->t = d, r->size = w->size, r->frames = w->frames, r->flags = w->flags;
+            r->levels = sfm_wt_levels(w->size);
+            at += (words + 3u) & ~3u;
+        }
+    wt_bytes = at * 2u;
+    wt_ready = 1;
+}
+
+static void park_now(void)              /* the render lets go of the arena */
+{
+    uint32_t i, k;
+    all_off();
+    fx_arena(0, 0);
+    comb_on = 0;
+    for (i = 0; i < SFM_VOICES; i++)
+        for (k = 0; k < 4u; k++)
+            vo[i].f[k].db = 0;
+    for (i = 0; i < 6u; i++)
+        wtr[i / 3u][i % 3u].t = 0;
+    parked = 1;
+}
+
 /* the arena again when the effects or the comb filters change (fx_layout): the voices' comb lines with it */
 static void arena_layout(int force)
 {
@@ -224,6 +308,10 @@ void sfm_init(void *arena, uint32_t bytes)
 {
     uint32_t i;
     ws_init();
+    ar_mem = (uint8_t *)arena, ar_bytes = arena ? bytes : 0u, wt_bytes = 0;
+    park_req = parked = wt_ready = ld_park = 0;
+    for (i = 0; i < 6u; i++)
+        wtr[i / 3u][i % 3u].t = 0;
     fx_arena(arena, bytes);
     comb_on = 0;
     sfm_patch_init(&sfm_patch);
@@ -286,6 +374,7 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
         q.p = v->lc + S_OSC + i * O_N;
         q.fl = fl + S_OSC + i * O_N;
         q.dt = dt + S_OSC + i * O_N;
+        q.wt = &wtr[sc][i];
         osc_start(&v->osc[i], q, (float)key);
     }
     for (i = 0; i < 4; i++)
@@ -911,7 +1000,8 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         q.p = o;
         q.fl = fl + S_OSC + i * O_N;
         q.dt = dt + S_OSC + i * O_N;
-        if (v->osc[i].type != SFM_FAR(osc_played_type)((int)base[S_OSC + i * O_N + O_TYPE]))
+        q.wt = &wtr[v->sc][i];
+        if (v->osc[i].type != SFM_FAR(osc_played_type)((int)base[S_OSC + i * O_N + O_TYPE], wtr[v->sc][i].t != 0))
             SFM_FAR(osc_start)(&v->osc[i], q, pitch);
         op = (o[O_KEYTRACK] > 0.5f ? pitch : ktroot + scenepb) + 12.0f * (float)(int)o[O_OCTAVE] +
              ext(o[O_PITCH], q.fl[O_PITCH] & PF_EXT, 12.0f);
@@ -1337,6 +1427,18 @@ static void do_load(void)
     for (i = 0; i < (uint32_t)sizeof sfm_patch; i++)
         dst[i] = src[i];
     all_off();
+    if (!wt_ready)
+        wt_bytes = 0;
+    for (i = 0; i < 6u; i++)            /* the tables sfm_poll built, or none */
+        if (wt_ready)
+            wtr[i / 3u][i % 3u] = wtb[i / 3u][i % 3u];
+        else
+            wtr[i / 3u][i % 3u].t = 0;
+    fx_arena(ar_mem ? ar_mem + wt_bytes : 0, ar_bytes - wt_bytes);
+    comb_on = 0;
+    wt_ready = 0;
+    park_req = 0;
+    parked = 0;
     scn[0].last_key = scn[1].last_key = -1;
     prepare();
     arena_layout(1);
@@ -1349,11 +1451,28 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
     static float fxo[2][BLK];
     uint32_t at = 0, i;
     int fx_any_on;
-    if (load_req && !ld_out) {
+    if (!parked && !ld_out && (park_req || (load_req && wt_want(load_req)))) {
+        if (last_amp < 1.0e-4f)         /* a park first (for the tables): at once when silent */
+            park_now();
+        else
+            ld_out = LD_BLKS, ld_park = 1;
+    } else if (load_req && !ld_out && !parked) {
         if (last_amp < 1.0e-4f)         /* silent: at once */
             do_load();
         else
             ld_out = LD_BLKS;
+    }
+    if (parked) {
+        if (load_req && (wt_ready || !wt_want(load_req))) {
+            do_load();
+            ld_in = LD_BLKS;
+        } else {                        /* silent, the notes let go of: the arena is the main loop's */
+            for (i = 0; i < 2u * n; i++)
+                lr[i] = 0;
+            ring_r = ring_w;
+            last_amp = 0.0f;
+            return;
+        }
     }
     if (touched) {
         touched = 0;
@@ -1428,7 +1547,15 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         last_amp = amp;
         if (ld_in)
             ld_in--;
-        if (ld_out && !--ld_out) {      /* faded out: the new patch, then back in */
+        if (ld_out && !--ld_out) {      /* faded out: the new patch, then back in; or parked */
+            if (ld_park) {
+                ld_park = 0;
+                park_now();
+                for (i = 2u * (at + m); i < 2u * n; i++)
+                    lr[i] = 0;
+                last_amp = 0.0f;
+                return;
+            }
             do_load();
             ld_in = LD_BLKS;
             events();

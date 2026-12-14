@@ -47,7 +47,8 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 | LFOs: 7 shapes, deform, envelope, step sequencer, 6 per voice and 6 per scene | `LFOModulationSource.cpp` | **S1, done**; MSEG and Formula play as sines (flagged); tempo sync at 120 BPM |
 | Modulation routing: voice and scene sources, macros, pitch bend, wheel, aftertouch | `SurgeSynthesizer` | **S1, done**; MPE and note expressions are not |
 | Unison | `UnisonSetup` | **S1**: up to 4 voices an oscillator (Surge: 16), flagged above that |
-| Wavetable / Window | `WavetableOscillator.cpp` | Not yet: they play as Classic (flagged). Tables in flash, S3 |
+| Wavetable | `WavetableOscillator.cpp`, `Wavetable.cpp` | `sfm_osc.c` `run_wavetable`, `sfm_wt.c`: a step per table sample, morphed, skewed and saturated as Surge's, with polyBLEP steps at 1x (Surge: windowed sinc at 2x: about -27 dB of aliasing at the top octave), the mipmap from pitch and formant, a step a sample at most. Tables int16, shrunk to 1024 samples (`sfm_wt_fit`), mipmaps built in the arena while the render waits (`sfm_poll`). The morph's lag takes its modulation too |
+| Window | `WindowOscillator.cpp` | Not yet: plays as Classic (flagged) |
 | String, Twist, Alias | | Not yet: Classic stands in (flagged) |
 | Effects | sst-effects | `sfm_fx.c`: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool, in a 256,000-byte pool arena (int16 delay lines; the reverbs share what the rest leave). Vocoder and Audio In need an input the FM-1 lacks (refused, `sfm_needs_input`); the rest of XT's kept, not played. Not oversampled; ring modulator unison 4 (Surge 16); reverb 2's pre-delay 93 ms (Surge 2 s); flanger lines 8192 samples (Surge 32768) |
 | The GUI | JUCE | Our own pages in Surge's colours (`app/ui.c`) |
@@ -57,14 +58,15 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 - **S0, done: the proof.** One scene, 8 voices, Modern oscillator, SVF, two ADSRs.
 - **S1, written: Surge patches.** Everything marked S1 above, plus: a factory bank of 256 patches in the image (121 KB:
   every category's share, all of them played as Surge plays them, effects aside); 60 user slots, two patches a store
-  object, pooled in 32 sectors at 0x97000 (fm1-base's backup takes 32 at most), which leaves 0xB7000..0xDBFFF (148 KB)
+  object, pooled in 32 sectors at 0x97000 (fm1-base's backup takes 32 at most), which leaves 0xB7000..0xDBFFF (148 KB; since the wavetables, 116 KB for a sent bank and 32 KB for user tables)
   free; settings; SysEx loading (`app/app.c`, `web/loader.html`, `host/fxp2syx.py`); a CPU meter in the top bar, and
   a voice let go when the render runs late. Device build: image 287,644 B of the 568 KB slot, RAM 87,816 B of 98,304,
   pool 200,504 B of 344,064, RAM code 3,408 B. On the FM-1 the first S1 build showed "NO FACTORY BANK": its bank was
   in the resource region, which the install did not write; the image now carries it. **Not otherwise tried.**
 - **S2: the CPU on the device.** Measure it with the meter on heavy patches. If it is too slow: the voice loop in RAM
   (`PLAT_RAM_CODE`), the second core (fm1-base `cpu2`: one scene or half the voices each), fewer voices.
-- **S3: more of Surge's sounds**: wavetables in flash, Window, String, the remaining filters, MSEG.
+- **S3: more of Surge's sounds**: wavetables (done: in the bank's flash, built in the arena), Window, String, the
+  remaining filters, MSEG.
 - **S4: effects**: done but for XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai,
   floaty delay, airwindows, neuron, resonator, chow, exciter, convolution); then a web editor.
 

@@ -46,7 +46,7 @@ from the web librarian.
 third-party ones, 3,563 in all), plus `.fxp` files of your own: search them, filter by category or author, sort by a
 column, and double-click one to hear it on the FM-1. On the right is the FM-1's factory bank: select library patches
 and bank slots and **Replace selected slots**, or **Add to bank**, reorder, remove, and **Send bank to FM-1**. The FM-1
-keeps the sent bank in place of the built-in one (up to 320 patches, or as many as fit in 148 KB); **Restore built-in
+keeps the sent bank in place of the built-in one (up to 320 patches, or as many as fit in 116 KB); **Restore built-in
 bank** brings that one back. User slots are not touched. Serve the `web` folder (for example
 `python3 -m http.server --directory web`) and open it in Chrome or Edge, with the FM-1 on USB.
 
@@ -59,7 +59,12 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
   chorus, flanger, ring modulator, waveshaper and MS tool play (without Surge's oversampling, delay lines at 16 bits,
   ring modulator unison up to 4); Surge XT's other newer effects are kept in a patch, not played (marked * on the FX
   page, and skipped when choosing a type).
-- **Wavetable, Window, String, Twist and Alias** oscillators play as Classic.
+- **Wavetables** play, with their morph, skews, saturation, formant and unison (4 voices at most). Every table is
+  shrunk to 1024 samples at most (frames to 256 samples, then to 8 frames, then 128 samples, then fewer frames):
+  152 of the built-in bank's 256 patches have one. A patch saved to a user slot with a table no bank has keeps it in
+  the user wavetable store (8 tables in flash); when that is full, a page lists them with the user patches that play
+  each, and SAVE deletes the one chosen to keep the new one. The store is not in the USB backup.
+- **Window, String, Twist and Alias** oscillators play as Classic.
 - **No audio input:** the FM-1 has none, so a patch that needs one (an Audio In oscillator that is heard, a vocoder, the
   ring modulator on the input) is refused when it is sent, left out of the factory bank, and Audio In is not offered.
 - **The arpeggiator** is SurgeFM's own (Surge has none): it is kept with the FM-1's settings, not in a patch.

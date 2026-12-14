@@ -54,10 +54,17 @@ static void dft_stats(const double *s, double f0, double *cents, double *off_db)
     *off_db = 10.0 * log10((total - harm) / total + 1e-30);
 }
 
+static int16_t wtstage[SFM_WT_RAM / 2];  /* where a patch's wavetables come in (the FM-1: the arena, parked) */
+
 static void load(const sfm_patch_t *p)
 {
+    int i;
     sfm_load(p);
     sfm_render(lr, 32, FS);
+    for (i = 0; i < 20 && !sfm_loaded(); i++) {  /* its tables: built on the main loop while the render waits */
+        sfm_poll();
+        sfm_render(lr, 32, FS);
+    }
 }
 
 static int saw_test(void)
@@ -122,6 +129,7 @@ static int patch_test(const char *path, const char *wdir, double *secs)
     len = (long)fread(buf, 1, sizeof buf, f);
     fclose(f);
     sfm_fxp_begin(&fx, &pa);
+    sfm_fxp_tables(&fx, wtstage, sizeof wtstage / 2, SFM_WT_MAX0);
     for (i = 0; i < len; i += 640)
         sfm_fxp_feed(&fx, buf + i, (uint32_t)(len - i < 640 ? len - i : 640));
     r = sfm_fxp_end(&fx);

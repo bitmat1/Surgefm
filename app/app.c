@@ -58,6 +58,7 @@
 static sfm_patch_t stage PLAT_POOL;     /* the patch the render copies next (sfm_load): unchanged until it has */
 static sfm_fxp_t fxp PLAT_POOL;
 static const uint8_t *bank;             /* the factory bank (resource region), 0 without one */
+static uint32_t bank_len;
 static uint32_t bank_n;
 static char user_name[SFM_USER_N][32] PLAT_POOL;  /* "" empty */
 /* The browser shows one bank (factory or user) and one category of it at a time (the user bank also all its slots).
@@ -82,19 +83,26 @@ static uint32_t bank_rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)
 #include "factory_bank.h"               /* (generated: app/tools/bank2h.py, in flash) */
 
 /* ================================================================ the sent bank
- * The web librarian's bank, in place of the built-in one, in the data area's 37 free sectors (app.h):
+ * The web librarian's bank, in place of the built-in one, in 29 sectors of the data area (app.h):
  *   +0   the commit record, written last: "SFC1", u32 the bank's length, u32 its CRC-32, u32 ~"SFC1"
  *   +16  the bank, as factory.bin: "SFB1", u16 count, u16 0, u32 offsets[count + 1], the packed patches
  * Sent as SysEx (app_sysex 05 .. 08): its count, then each .fxp as a patch to dest 0x7F (packed here, as a user
  * patch), then its end, which checks and commits it. Erased sector by sector as the bytes reach them. */
 #define CB_BASE 0xB7000u
-#define CB_SECTORS 37u
+#define CB_SECTORS 29u                  /* (37 before the user wavetables took the last 8) */
 #define CB_HEAD 16u
 #define CB_MAGIC 0x31434653u            /* "SFC1" */
 static struct {
     int on;
     uint32_t count, got, at, erased;   /* at: the next patch's offset in the bank */
+    uint32_t ms;                        /* its last message */
 } cb;
+#define CB_TABLES 96
+static struct {
+    uint32_t crc, off;
+    uint16_t size, frames, flags;
+} cbt[CB_TABLES] PLAT_POOL;             /* the sent bank's tables so far (each once) */
+static uint32_t ncbt;
 static int bank_sent;                   /* the bank playing is the sent one */
 
 static uint32_t crc32(const uint8_t *p, uint32_t n)
@@ -158,6 +166,94 @@ static void bank_init(void)
         return;
     }
     bank = p;
+    bank_len = len;
+}
+
+/* ================================================================ wavetables
+ * A bank's tables: their index at offset[count] ("SFW1", u16 count, u16 0, then 16 bytes each: u32 crc, u32 offset,
+ * u16 size, u16 frames, u16 flags, u16 0), their samples anywhere in the bank (host/mkbank.c). A patch names its
+ * tables by CRC and offset (a user patch: by CRC alone); they are found in the bank playing or the built-in one. */
+static int wt_in(const uint8_t *b, uint32_t len, sfm_wt_t *w)
+{
+    uint32_t n, i, at, cnt;
+    const uint8_t *x;
+    if (!b || len < 12u)
+        return 0;
+    cnt = (uint32_t)b[4] | (uint32_t)b[5] << 8;
+    if (8u + 4u * (cnt + 1u) > len)
+        return 0;
+    at = bank_rd32(b + 8u + 4u * cnt);
+    if (at + 8u > len || bank_rd32(b + at) != 0x31574653u)   /* "SFW1" */
+        return 0;
+    n = (uint32_t)b[at + 4] | (uint32_t)b[at + 5] << 8;
+    for (i = 0, x = b + at + 8u; i < n && x + 16u <= b + len; i++, x += 16) {
+        uint32_t off = bank_rd32(x + 4);
+        uint32_t sz = (uint32_t)x[8] | (uint32_t)x[9] << 8, fr = (uint32_t)x[10] | (uint32_t)x[11] << 8;
+        if (bank_rd32(x) != w->crc || sz != w->size || fr != w->frames || (off & 1u) || off + sz * fr * 2u > len)
+            continue;
+        w->src = (const int16_t *)(const void *)(b + off);
+        return 1;
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------- user wavetables
+ * A table of a patch saved to a user slot that no bank has (one sent over SysEx), kept in flash: a sector each,
+ * "SFT1", u32 its CRC, u16 size, u16 frames, u16 flags, u16 0, then its samples (SFM_WT_MAX0 at most). Written
+ * samples first, so that a table cut short does not check; deleted by erasing its sector. */
+#define UWT_BASE 0xD4000u
+#define UWT_N 8
+#define UWT_MAGIC 0x31544653u           /* "SFT1" */
+
+static uint32_t uwt_rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+
+static int uwt_get(int k, sfm_wt_t *w)  /* sector k's table, 0 when it has none */
+{
+    const uint8_t *h = plat_data(UWT_BASE + 4096u * (uint32_t)k);
+    uint32_t sz, fr;
+    if (!h || bank_rd32(h) != UWT_MAGIC)
+        return 0;
+    sz = uwt_rd16(h + 8), fr = uwt_rd16(h + 10);
+    if (sz < 4u || sz > SFM_WT_MAX0 || (sz & (sz - 1u)) || !fr || sz * fr > SFM_WT_MAX0 ||
+        sfm_wt_crc((const int16_t *)(const void *)(h + 16), sz * fr) != bank_rd32(h + 4))
+        return 0;
+    w->crc = bank_rd32(h + 4);
+    w->size = (uint16_t)sz, w->frames = (uint16_t)fr, w->flags = (uint16_t)uwt_rd16(h + 12);
+    w->off = SFM_WT_NONE;
+    w->src = (const int16_t *)(const void *)(h + 16);
+    return 1;
+}
+
+static int uwt_find(sfm_wt_t *w)
+{
+    sfm_wt_t t;
+    int k;
+    for (k = 0; k < UWT_N; k++)
+        if (uwt_get(k, &t) && t.crc == w->crc && t.size == w->size && t.frames == w->frames) {
+            w->src = t.src;
+            return 1;
+        }
+    return 0;
+}
+
+/* p's tables in flash (from: the bank p came from, 0 a user slot): a table not found is not played */
+static void wt_resolve(sfm_patch_t *p, const uint8_t *from, uint32_t from_len)
+{
+    int sc, o;
+    for (sc = 0; sc < 2; sc++)
+        for (o = 0; o < 3; o++) {
+            sfm_wt_t *w = &p->wt[sc][o];
+            w->src = 0;
+            if (!w->crc)
+                continue;
+            if (from && w->off != SFM_WT_NONE && !(w->off & 1u) &&
+                w->off + (uint32_t)w->size * w->frames * 2u <= from_len)
+                w->src = (const int16_t *)(const void *)(from + w->off);
+            else if (!wt_in(bank, bank_len, w) && !wt_in(factory_bank, sizeof factory_bank, w) && !uwt_find(w)) {
+                w->crc = 0;
+                p->limited |= LIM_WAVETABLE;
+            }
+        }
 }
 
 static uint8_t cat_id(const char *c)
@@ -266,7 +362,7 @@ static void user_names(void)
 }
 
 /* ================================================================ the state */
-enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, PG_ARP, NPG };
+enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, PG_ARP, PG_WTS, NPG };
 
 static struct {
     int page, sub[NPG], row[NPG];
@@ -281,6 +377,7 @@ static struct {
     int mod_cur;                        /* the routing list's line */
     int want;                           /* a patch to load when the stage is free, -1 none */
     int save_slot;
+    int wt_sel;                         /* the user wavetable chosen on the full store's page */
     uint32_t keys, btn;
     uint8_t key_note[NKEYS];
     uint8_t dirty_top, dirty_main, dirty_foot;
@@ -293,6 +390,7 @@ static struct {
 
 static struct {
     int on, dest, seq, err, save;
+    int park, tables;                   /* the render was parked for this transfer's tables; they have the arena */
     uint32_t at, bytes, loaded;
 } rx;
 
@@ -342,8 +440,8 @@ static int load_now(int i)
 {
     const uint8_t *p = 0;
     uint32_t n = 0;
-    if (!sfm_loaded() || rx.on)
-        return 0;                       /* the stage is busy: later */
+    if (!sfm_loaded() || rx.on || cb.on)
+        return 0;                       /* the stage is busy, or a bank comes: later */
     if (i < (int)bank_n) {
         p = bank_patch((uint32_t)i, &n);
     } else {
@@ -357,6 +455,7 @@ static int load_now(int i)
     }
     if (n && sfm_patch_unpack(&stage, p, n))
         sfm_patch_init(&stage);
+    wt_resolve(&stage, i < (int)bank_n ? bank : 0, bank_len);
     ui.scene = (int)stage.v[G_SCENE_ACTIVE] == 1;
     sfm_load(&stage);
     return 1;
@@ -489,7 +588,14 @@ static int save_user(int slot)
         sfm_patch.name[k++] = (char)('0' + (slot + 1) % 10);
         sfm_patch.name[k] = 0;
     }
-    n = sfm_patch_pack(&sfm_patch, pk, sizeof pk);
+    {                                   /* its tables by CRC alone: found in whichever bank has them */
+        uint32_t off[6], k;
+        for (k = 0; k < 6u; k++)
+            off[k] = sfm_patch.wt[k / 3u][k % 3u].off, sfm_patch.wt[k / 3u][k % 3u].off = SFM_WT_NONE;
+        n = sfm_patch_pack(&sfm_patch, pk, sizeof pk);
+        for (k = 0; k < 6u; k++)
+            sfm_patch.wt[k / 3u][k % 3u].off = off[k];
+    }
     if (!n)
         return -1;
     {
@@ -515,6 +621,67 @@ static int save_user(int slot)
     return 0;
 }
 
+/* The playing patch's tables that no bank has and the user store has not: into the store. 0 all kept; 1 the store is
+ * full (uwt_pend: the table waiting); -1 the flash refused */
+static int uwt_pend = -1;               /* scene * 3 + oscillator */
+static int uwt_keep(void)
+{
+    int i, k;
+    uwt_pend = -1;
+    for (i = 0; i < 6; i++) {
+        sfm_wt_t w = sfm_patch.wt[i / 3][i % 3], t;
+        const sfm_wtr_t *r = sfm_wt(i / 3, i % 3);
+        uint8_t h[16];
+        uint32_t n;
+        if (!w.crc || wt_in(bank, bank_len, &w) || wt_in(factory_bank, sizeof factory_bank, &w) || uwt_find(&w))
+            continue;
+        if (!r->t || r->size != w.size || r->frames != w.frames)
+            continue;                   /* (not playing: nothing to keep) */
+        for (k = 0; k < UWT_N && uwt_get(k, &t); k++)
+            ;
+        if (k == UWT_N) {
+            uwt_pend = i;
+            return 1;
+        }
+        n = (uint32_t)w.size * w.frames * 2u;
+        h[0] = 'S', h[1] = 'F', h[2] = 'T', h[3] = '1';
+        h[4] = (uint8_t)w.crc, h[5] = (uint8_t)(w.crc >> 8), h[6] = (uint8_t)(w.crc >> 16), h[7] = (uint8_t)(w.crc >> 24);
+        h[8] = (uint8_t)w.size, h[9] = (uint8_t)(w.size >> 8), h[10] = (uint8_t)w.frames, h[11] = (uint8_t)(w.frames >> 8);
+        h[12] = (uint8_t)w.flags, h[13] = (uint8_t)(w.flags >> 8), h[14] = h[15] = 0;
+        if (plat_data_erase(UWT_BASE + 4096u * (uint32_t)k) ||
+            plat_data_write(UWT_BASE + 4096u * (uint32_t)k + 16u, r->t, n) ||
+            plat_data_write(UWT_BASE + 4096u * (uint32_t)k, h, 16))
+            return -1;
+    }
+    return 0;
+}
+
+static void uwt_delete(int k) { (void)plat_data_erase(UWT_BASE + 4096u * (uint32_t)k); }
+
+/* which user patches use each stored table: the first's slot (-1 none) and how many */
+static int uwt_user[UWT_N], uwt_users[UWT_N];
+static void uwt_usage(void)
+{
+    int k, s, i;
+    sfm_wt_t t[UWT_N];
+    for (k = 0; k < UWT_N; k++)
+        uwt_user[k] = -1, uwt_users[k] = 0, t[k].crc = uwt_get(k, &t[k]) ? t[k].crc : 0;
+    for (s = 0; s < SFM_USER_N; s++) {
+        uint32_t n, c[6];
+        const uint8_t *p = user_name[s][0] && user_obj(s / 2) ? user_half(s, &n) : 0;
+        if (!p || !sfm_patch_wt_crcs(p, n, c))
+            continue;
+        for (k = 0; k < UWT_N; k++)
+            for (i = 0; i < 6; i++)
+                if (t[k].crc && c[i] == t[k].crc) {
+                    if (uwt_user[k] < 0)
+                        uwt_user[k] = s;
+                    uwt_users[k]++;
+                    break;
+                }
+    }
+}
+
 /* ================================================================ SysEx */
 static void sx_answer(uint8_t cmd, uint8_t status, const uint8_t *extra, uint32_t n)
 {
@@ -529,6 +696,62 @@ static void sx_answer(uint8_t cmd, uint8_t status, const uint8_t *extra, uint32_
 
 static void banks_changed(void);
 
+/* a patch coming with wavetables: the render parked, then the arena for them (each shrunk to SFM_WT_MAX0 samples) */
+static void rx_tables(void)
+{
+    uint32_t bytes;
+    void *a;
+    if (rx.tables || !sfm_fxp_has_tables(&fxp))
+        return;
+    if (!sfm_parked()) {
+        sfm_park();
+        rx.park = 1;
+        return;
+    }
+    a = sfm_arena(&bytes);
+    if (!a)
+        return;
+    rx.park = 1;
+    sfm_fxp_tables(&fxp, (int16_t *)a, (bytes < SFM_WT_RAM ? bytes : SFM_WT_RAM) / 2u, SFM_WT_MAX0);
+    rx.tables = 1;
+}
+
+/* the patch playing again after a transfer that parked the render and loaded nothing */
+static void rx_unpark(void)
+{
+    if (rx.park && sfm_loaded())
+        ui.want = ui.patch;
+    rx.park = 0;
+}
+
+/* a sent bank's patch: its tables into the bank first (each once), their offsets into it */
+static int cb_tables(sfm_patch_t *p)
+{
+    int sc, o;
+    uint32_t k;
+    for (sc = 0; sc < 2; sc++)
+        for (o = 0; o < 3; o++) {
+            sfm_wt_t *w = &p->wt[sc][o];
+            uint32_t bytes = (uint32_t)w->size * w->frames * 2u;
+            if (!w->crc || !w->src)
+                continue;
+            for (k = 0; k < ncbt && cbt[k].crc != w->crc; k++)
+                ;
+            if (k == ncbt) {
+                uint32_t at = (cb.at + 3u) & ~3u;
+                if (ncbt == CB_TABLES || cb_write(CB_HEAD + at, w->src, bytes))
+                    return -1;
+                cbt[k].crc = w->crc, cbt[k].off = at;
+                cbt[k].size = w->size, cbt[k].frames = w->frames, cbt[k].flags = w->flags;
+                ncbt++;
+                cb.at = at + ((bytes + 3u) & ~3u);
+            }
+            w->off = cbt[k].off;
+            w->src = 0;
+        }
+    return 0;
+}
+
 int app_sysex(const uint8_t *p, uint32_t n)
 {
     if (n < 4u || p[0] != 0x7Du || p[1] != 0x53u || p[2] != 0x46u)
@@ -541,6 +764,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
         }
         rx.on = 1;
         rx.dest = n > 4u ? p[4] : 0;
+        rx.tables = 0;
+        if (rx.dest != 0x7F)
+            rx.park = 0;
         rx.seq = 0;
         rx.err = 0;
         rx.bytes = 0;
@@ -572,7 +798,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
             int r = sfm_fxp_feed(&fxp, buf, k);
             if (r < 0)
                 rx.err = r == FXP_ERR_HEADER ? 1 : 2;
+            rx_tables();
         }
+        cb.ms = plat_ms();
         rx.bytes += k;
         rx.at = plat_ms();
         sx_answer(2, (uint8_t)rx.err, &p[4], 1);
@@ -597,10 +825,12 @@ int app_sysex(const uint8_t *p, uint32_t n)
         if (st) {
             app_say("NOT LOADED", st == 1 ? "NOT A SURGE PATCH" : st == 7 ? "NEEDS AN INPUT" : "BAD PATCH");
             sx_answer(3, st, 0, 0);
+            if (rx.dest != 0x7F)
+                rx_unpark();
             return 1;
         }
         if (rx.dest == 0x7F) {          /* the next patch of a bank being sent */
-            uint32_t n = cb.on && cb.got < cb.count ? sfm_patch_pack(&stage, pk, sizeof pk) : 0u;
+            uint32_t n = cb.on && cb.got < cb.count && !cb_tables(&stage) ? sfm_patch_pack(&stage, pk, sizeof pk) : 0u;
             uint8_t o[4];
             uint32_t off = 8u + 4u * cb.got;
             o[0] = (uint8_t)cb.at, o[1] = (uint8_t)(cb.at >> 8), o[2] = (uint8_t)(cb.at >> 16), o[3] = (uint8_t)(cb.at >> 24);
@@ -624,7 +854,8 @@ int app_sysex(const uint8_t *p, uint32_t n)
             return 1;
         }
         ui.scene = (int)stage.v[G_SCENE_ACTIVE] == 1;
-        sfm_load(&stage);
+        sfm_load(&stage);               /* (its tables in the arena, where the render builds them) */
+        rx.park = 0;
         rx.loaded++;
         rx.save = rx.dest >= 1 && rx.dest <= SFM_USER_N ? rx.dest : 0;   /* saved once the render has it */
         app_say("LOADED", stage.name);
@@ -646,6 +877,10 @@ int app_sysex(const uint8_t *p, uint32_t n)
         }
         cb.on = 1, cb.count = count, cb.got = 0, cb.erased = 0;
         cb.at = 8u + 4u * (count + 1u);
+        cb.ms = plat_ms();
+        ncbt = 0;
+        sfm_park();                     /* silent while it comes: its patches' tables are received into the arena */
+        rx.park = 1;
         banks_changed();                /* the built-in bank meanwhile: the sent one's sectors are about to go */
         h[0] = 'S', h[1] = 'F', h[2] = 'B', h[3] = '1';   /* the count at the end: the patches that loaded */
         if (cb_write(CB_HEAD, h, 4)) {
@@ -666,7 +901,33 @@ int app_sysex(const uint8_t *p, uint32_t n)
             sx_answer(7, 4, 0, 0);
             return 1;
         }
+        if (ncbt) {                     /* the tables' index, at offset[count] */
+            uint8_t e[16];
+            uint32_t k, at = (cb.at + 3u) & ~3u;
+            e[0] = 'S', e[1] = 'F', e[2] = 'W', e[3] = '1', e[4] = (uint8_t)ncbt, e[5] = (uint8_t)(ncbt >> 8), e[6] = e[7] = 0;
+            if (cb_write(CB_HEAD + at, e, 8)) {
+                cb.on = 0;
+                sx_answer(7, 6, 0, 0);
+                return 1;
+            }
+            cb.at = at;
+            for (k = 0; k < ncbt; k++) {
+                uint32_t c = cbt[k].crc, f = cbt[k].off;
+                e[0] = (uint8_t)c, e[1] = (uint8_t)(c >> 8), e[2] = (uint8_t)(c >> 16), e[3] = (uint8_t)(c >> 24);
+                e[4] = (uint8_t)f, e[5] = (uint8_t)(f >> 8), e[6] = (uint8_t)(f >> 16), e[7] = (uint8_t)(f >> 24);
+                e[8] = (uint8_t)cbt[k].size, e[9] = (uint8_t)(cbt[k].size >> 8);
+                e[10] = (uint8_t)cbt[k].frames, e[11] = (uint8_t)(cbt[k].frames >> 8);
+                e[12] = (uint8_t)cbt[k].flags, e[13] = (uint8_t)(cbt[k].flags >> 8), e[14] = e[15] = 0;
+                if (cb_write(CB_HEAD + at + 8u + 16u * k, e, 16)) {
+                    cb.on = 0;
+                    sx_answer(7, 6, 0, 0);
+                    return 1;
+                }
+            }
+        }
         o[0] = (uint8_t)cb.at, o[1] = (uint8_t)(cb.at >> 8), o[2] = (uint8_t)(cb.at >> 16), o[3] = (uint8_t)(cb.at >> 24);
+        if (ncbt)
+            cb.at += 8u + 16u * ncbt;
         if (cb_write(CB_HEAD + 8u + 4u * cb.got, o, 4)) {
             cb.on = 0;
             sx_answer(7, 6, 0, 0);
@@ -757,6 +1018,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     sfm_render(lr, n, (float)master_q12 * (1.0f / 4096.0f) * 8300000.0f);
 }
+
+void app_loop(void) { sfm_poll(); }   /* a patch's wavetables, built while the render waits */
 
 void app_panic(void) { sfm_all_off(); }
 

@@ -117,6 +117,29 @@ typedef struct {
 enum { LIM_OSC = 1, LIM_FILTER = 2, LIM_WS = 4, LIM_FX = 8, LIM_LFO = 16, LIM_UNISON = 32, LIM_WAVETABLE = 64,
        LIM_MPE = 128, LIM_VOICES = 256 };
 
+/* ---------------------------------------------------------------- wavetables (sfm_wt.c)
+ * A table an oscillator plays: int16 at 1/16384, frame after frame (size samples each), and after it, where it is
+ * built for the render, its mipmaps (sfm_wt_words in all). Surge's wtflags: */
+enum { WTF_SAMPLE = 1, WTF_LOOP = 2, WTF_INT16 = 4, WTF_INT16_16 = 8 };
+#define SFM_WT_LEVELS 13                /* mipmap levels at most (Surge: 16; a frame is 4096 samples at most) */
+#define SFM_WT_MAX0 1024u               /* samples a table keeps at most (2 KB): bigger ones shrink (sfm_wt_fit) */
+#define SFM_WT_NONE 0xFFFFFFFFu
+typedef struct {
+    uint32_t crc;                       /* of its samples (sfm_wt_crc); 0: no table */
+    uint16_t size, frames, flags, pad;  /* samples a frame (a power of 2), frames, WTF_* */
+    uint32_t off;                       /* where its samples are in the bank it came from; SFM_WT_NONE: not known */
+    const int16_t *src;                 /* its samples, once found (flash, or the arena it was received into) */
+} sfm_wt_t;
+
+int sfm_wt_levels(int size);
+uint32_t sfm_wt_level_at(int size, int frames, int l);   /* level l's first word */
+uint32_t sfm_wt_words(int size, int frames);             /* the words of a table and its mipmaps */
+void sfm_wt_mips(int16_t *t, int size, int frames, int flags);   /* level 0 there: the rest after it */
+/* shrinks level 0 in place to max0 samples at most (halved in length to 256, then every other frame, then shorter):
+ * it needs half its words free after it. Its words, 0 when it cannot */
+uint32_t sfm_wt_fit(int16_t *t, int *size, int *frames, int flags, uint32_t max0);
+uint32_t sfm_wt_crc(const int16_t *t, uint32_t words);
+
 typedef struct {
     char name[32], category[24], author[24];
     int32_t revision;
@@ -131,6 +154,7 @@ typedef struct {
     uint8_t mono_prio[2], mono_env[2];  /* nonparamconfig: per scene */
     uint8_t pad;
     char macro_label[8][12];
+    sfm_wt_t wt[2][3];                  /* each oscillator's wavetable, [scene][oscillator] */
 } sfm_patch_t;
 
 /* a parameter's name as Surge saves it ("a_filter1_cutoff"); 0 when unknown */
@@ -142,12 +166,16 @@ void sfm_patch_init(sfm_patch_t *p);
 /* Surge's patch-version fixes (SurgePatch::load_xml's "revision" cases) and SurgeFM's LIM_ flags */
 void sfm_patch_migrate(sfm_patch_t *p);
 void sfm_patch_limits(sfm_patch_t *p);
+/* 1 when scene sc's oscillator o is heard in p (its scene plays, it is not muted) */
+int sfm_osc_heard(const sfm_patch_t *p, int sc, int o);
 /* 1 when p needs an audio input to sound (a heard Audio In oscillator, a vocoder or Audio In effect): the FM-1 has none */
 int sfm_needs_input(const sfm_patch_t *p);
 
 /* the stored form: a header, then the values that differ from the defaults. 0 = too big for n */
 uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n);
 int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n);   /* 0 ok */
+/* a packed patch's wavetables' CRCs, read in place (crc[scene * 3 + oscillator], 0 none): how many */
+int sfm_patch_wt_crcs(const uint8_t *in, uint32_t n, uint32_t crc[6]);
 
 /* a parameter's key in a preset, and back */
 static inline uint16_t sfm_pkey(int id)

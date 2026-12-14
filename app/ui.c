@@ -668,6 +668,20 @@ static void go_page(int pg)
     }
 }
 
+/* after a save: the patch's wavetables that no bank has into the user store; a full store: its page */
+static void keep_tables(void)
+{
+    int r = uwt_keep();
+    if (r > 0) {
+        ui.wt_sel = 0;
+        uwt_usage();
+        go_page(PG_WTS);
+        app_say("WAVETABLE STORE FULL", "SAVE DELETES ONE");
+    } else if (r < 0) {
+        app_say("SAVED, BUT NOT", "ITS WAVETABLE");
+    }
+}
+
 static void set_scene(int sc)
 {
     ui.scene = sc & 1;
@@ -680,7 +694,7 @@ static void set_scene(int sc)
 
 static void input(void)
 {
-    static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP};
+    static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP, B_SAVE};
     uint32_t b = plat_buttons(), press = b & ~ui.btn;
     int32_t d;
     int j, pg;
@@ -703,13 +717,33 @@ static void input(void)
         ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
     }
     if (ui.page == PG_SAVE && press & 1u << B_SAVE) {
-        app_say(save_user(ui.save_slot) ? "NOT SAVED" : "SAVED", sfm_patch.name);
+        int r = save_user(ui.save_slot);
+        app_say(r ? "NOT SAVED" : "SAVED", sfm_patch.name);
         if (!user_name[ui.save_slot][0])
             app_say("NOT SAVED", "THE STORE IS FULL");
         else
             ui.patch = (int)bank_n + ui.save_slot, view_sync(), settings_save();
         go_page(PG_BROWSE);
+        if (!r)
+            keep_tables();
         press = 0;
+    }
+    if (ui.page == PG_WTS && press & 1u << B_SAVE) {   /* the chosen table out, the new one in its place */
+        int r;
+        uwt_delete(ui.wt_sel);
+        r = uwt_keep();
+        if (r > 0) {                    /* (another of the patch's tables waits) */
+            uwt_usage();
+            app_say("DELETED: ANOTHER", "WAVETABLE WAITS");
+            ui.dirty_main = 1;
+        } else {
+            app_say(r ? "WAVETABLE NOT KEPT" : "WAVETABLE KEPT", r ? "THE FLASH REFUSED IT" : sfm_patch.name);
+            go_page(PG_BROWSE);
+        }
+        press = 0;
+    } else if (ui.page == PG_WTS && press) {
+        app_say("WAVETABLE NOT KEPT", "THE PATCH WILL PLAY A SAW");
+        uwt_pend = -1;
     }
     if (press & 1u << B_ARP) {          /* ARP: the arpeggiator; again, the effects; again, back */
         go_page(ui.page == PG_ARP ? PG_FX : PG_ARP);
@@ -742,13 +776,18 @@ static void input(void)
         if (ui.page == PG_SAVE) {
             ui.save_slot = ((ui.save_slot + d) % SFM_USER_N + SFM_USER_N) % SFM_USER_N;
             ui.dirty_main = ui.dirty_foot = 1;
+        } else if (ui.page == PG_WTS) {
+            ui.wt_sel = ((ui.wt_sel + d) % UWT_N + UWT_N) % UWT_N;
+            ui.dirty_main = 1;
         } else {
             browse(d);
         }
     }
     d = plat_enc(EN_ALGO);
     if (d) {
-        if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {
+        if (ui.page == PG_WTS) {
+            ;
+        } else if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {
             mod_next_src(d > 0 ? 1 : -1);
         } else if (ui.page == PG_BROWSE) {
             browse_cat(d > 0 ? 1 : -1);
@@ -768,7 +807,7 @@ static void input(void)
             if (n)
                 ui.mod_cur = ((ui.mod_cur + d) % n + n) % n;
             ui.dirty_main = ui.dirty_foot = 1;
-        } else if (ui.page != PG_SAVE) {
+        } else if (ui.page != PG_SAVE && ui.page != PG_WTS) {
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             ui.row[ui.page] = ((ui.row[ui.page] + d) % r.rows + r.rows) % r.rows;
             ui.dirty_main = ui.dirty_foot = 1;
@@ -785,6 +824,11 @@ static void input(void)
             if (j == 0) {
                 ui.save_slot = ((ui.save_slot + d) % SFM_USER_N + SFM_USER_N) % SFM_USER_N;
                 ui.dirty_main = ui.dirty_foot = 1;
+            }
+        } else if (ui.page == PG_WTS) {
+            if (j == 0) {
+                ui.wt_sel = ((ui.wt_sel + d) % UWT_N + UWT_N) % UWT_N;
+                ui.dirty_main = 1;
             }
         } else if (ui.page == PG_MODS) {
             mods_input(j, d);
@@ -843,6 +887,7 @@ static void pic_osc(int o)
     q.p = sfm_patch.v + SFM_SC(ui.scene) + S_OSC + o * O_N;
     q.fl = sfm_patch.fl + SFM_SC(ui.scene) + S_OSC + o * O_N;
     q.dt = sfm_patch.dt + SFM_SC(ui.scene) + S_OSC + o * O_N;
+    q.wt = sfm_wt(ui.scene, o);
     osc_start(&os, q, pitch);
     for (b = 0; b < 24; b++) {          /* past the start, then kept */
         for (k = 0; k < BLK; k++)
@@ -1038,6 +1083,7 @@ static void page_title(char *t)
     }
     case PG_GLO: put(t, "SCENE / GLOBAL"); break;
     case PG_SAVE: put(t, "SAVE PATCH"); break;
+    case PG_WTS: put(t, "WAVETABLES: THE STORE IS FULL"); break;
     case PG_MODS: put(put(t, ui.scene ? "SCENE B" : "SCENE A"), " MOD ROUTINGS"); break;
     case PG_ARP: put(t, "ARPEGGIATOR"); break;
     case PG_FX: put(put(put(t, "FX "), FXSLOT[s]), sfm_fx_played((int)sfm_patch.v[G_FX + s * FX_N]) ||
@@ -1100,6 +1146,36 @@ static void draw_save(void)
             cv_rect(0, y, 240, 17, S_ORANGE);
         cv_text(4, y, &FONT_XS, t, cur ? S_BLACK : S_LABEL);
         cv_text(70, y, &FONT_XS, user_name[s][0] ? user_name[s] : "(EMPTY)", cur ? S_BLACK : S_TEXT);
+    }
+}
+
+/* the user wavetables: each one's size and the user patches that play it; the chosen one in orange */
+static void draw_wts(void)
+{
+    int k;
+    for (k = 0; k < UWT_N; k++) {
+        sfm_wt_t w;
+        int y = HEAD_H + 4 + k * 17, cur = k == ui.wt_sel, has = uwt_get(k, &w);
+        char t[40], *e = put_int(t, k + 1);
+        if (cur)
+            cv_rect(0, y, 240, 17, S_ORANGE);
+        cv_text(4, y, &FONT_XS, t, cur ? S_BLACK : S_LABEL);
+        if (!has) {
+            cv_text(24, y, &FONT_XS, "(EMPTY)", cur ? S_BLACK : S_TEXT);
+            continue;
+        }
+        e = put_int(t, w.size);
+        e = put(e, "x");
+        put_int(e, w.frames);
+        cv_text(24, y, &FONT_XS, t, cur ? S_BLACK : S_LABEL);
+        if (uwt_user[k] < 0) {
+            put(t, "NOT USED");
+        } else {
+            e = put(t, user_name[uwt_user[k]]);
+            if (uwt_users[k] > 1)
+                e = put(e, " +"), put_int(e, uwt_users[k] - 1);
+        }
+        text_in(90, y, &FONT_XS, t, 146, cur ? S_BLACK : S_TEXT);
     }
 }
 
@@ -1275,7 +1351,7 @@ static void draw_main(void)
         cv_begin(240, MAIN_H / 2, S_BG);
         cv_oy = -oy;                    /* the whole area's coordinates; this half keeps its own rows */
         cv_rect(0, 0, 240, HEAD_H, S_PANEL);
-        if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {
+        if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS && ui.page != PG_WTS) {
             char m[24];                 /* the armed source, in Surge's modulation green */
             int w;
             src_name(m, ui.mod_src);
@@ -1285,7 +1361,7 @@ static void draw_main(void)
             text_in(w + 12, 1, &FONT_XS, t, 160 - w, S_ORANGE);
         } else
             cv_text(4, 1, &FONT_XS, t, S_ORANGE);
-        if (ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {   /* SELECT turns the pages of four */
+        if (ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS && ui.page != PG_WTS) {   /* SELECT: pages of four */
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             char pg[16], *e = put(pg, "PAGE ");
             e = put_int(e, (ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0) + 1);
@@ -1296,6 +1372,7 @@ static void draw_main(void)
         switch (ui.page) {
         case PG_BROWSE: draw_list(oy); break;
         case PG_SAVE: draw_save(); break;
+        case PG_WTS: draw_wts(); break;
         case PG_MODS: draw_mods(); break;
         case PG_FX: draw_fx(); break;
         case PG_MIX: draw_mix(); break;
@@ -1322,7 +1399,7 @@ static void draw_foot(void)
     int j;
     cv_begin(240, FOOT_H, S_BG);
     cv_rect(0, 0, 240, 1, S_PANEL);
-    if (ui.page == PG_BROWSE || ui.page == PG_SAVE || ui.page == PG_MODS) {
+    if (ui.page == PG_BROWSE || ui.page == PG_SAVE || ui.page == PG_MODS || ui.page == PG_WTS) {
         char *e;
         if (ui.page == PG_BROWSE) {
             int k = view_pos();
@@ -1334,6 +1411,9 @@ static void draw_foot(void)
                                              : "PRESET: PATCH  ALGO: CATEGORY  HOME: USER", S_LABEL);
             if (!bank)
                 cv_text(150, 4, &FONT_T, "NO FACTORY BANK", S_ORANGE);
+        } else if (ui.page == PG_WTS) {
+            cv_text(4, 4, &FONT_XS, "SAVE: DELETE IT, KEEP THE NEW", S_TEXT);
+            cv_text(4, 21, &FONT_T, "PRESET / K1: WAVETABLE  OTHER: LEAVE", S_LABEL);
         } else if (ui.page == PG_MODS) {
             cv_text(4, 4, &FONT_XS, "K1 DEPTH  K2 MUTE  K4 REMOVE", S_TEXT);
             cv_text(4, 21, &FONT_T, "SELECT: ROUTING   REC ON A PAGE: ADD", S_LABEL);
@@ -1426,11 +1506,22 @@ void app_frame(void)
             settings_save();
             app_say("SAVED TO USER", user_name[s]);
             ui.dirty_main = ui.dirty_foot = 1;
+            keep_tables();
         }
     }
     if (rx.on && plat_ms() - rx.at > 3000u) {   /* a transfer that stopped */
         rx.on = 0;
         app_say("NOT LOADED", "THE TRANSFER STOPPED");
+        if (!cb.on)
+            rx_unpark();
+    }
+    if (rx.park && !rx.on && !cb.on && ui.want < 0 && sfm_parked())   /* parked for a transfer that loaded nothing */
+        rx_unpark();
+    if (cb.on && !rx.on && plat_ms() - cb.ms > 5000u) {   /* a bank that stopped coming: the built-in one */
+        cb.on = 0;
+        rx.park = 0;
+        app_say("BANK NOT KEPT", "THE TRANSFER STOPPED");
+        banks_changed();
     }
     v = sfm_active();
     if (v != ui.voices) {
@@ -1472,7 +1563,7 @@ void app_frame(void)
         draw_foot();
     }
     {
-        static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP};
+        static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP, B_SAVE};
         plat_leds(1u << PB[ui.page] | (ui.mod_on ? 1u << B_REC : 0u) | (ui.scene ? 1u << B_PLAY : LED_PLAY_GREEN),
                   ui.keys);
         plat_play_red(ui.scene);
@@ -1517,6 +1608,12 @@ int app_expect(const char *what, int *got)
         *got = view_n;
     } else if (ui_eq(what, "in_view")) {
         *got = view_pos() >= 0;
+    } else if (ui_eq(what, "user_tables")) {   /* the user wavetables stored */
+        sfm_wt_t w;
+        int k, n = 0;
+        for (k = 0; k < UWT_N; k++)
+            n += uwt_get(k, &w);
+        *got = n;
     } else if (ui_eq(what, "user_saved")) {
         int i, n = 0;
         for (i = 0; i < SFM_USER_N; i++)

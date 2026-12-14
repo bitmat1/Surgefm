@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Loads Surge .fxp files with SurgeFM's loader and checks the stored form: every file named on the command line is
  * fed in 640-byte pieces (as SysEx frames bring it), packed, unpacked and compared. Prints a summary line per patch
- * with -v. Build: cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c -o build/fxp_test */
+ * with -v. Build: cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxp_test */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -24,6 +24,14 @@ void sfm_init(void *arena, uint32_t bytes);   /* arena: the pool's, 0 for no com
  * says the copy is done */
 void sfm_load(const sfm_patch_t *p);
 int sfm_loaded(void);
+/* Wavetables: a patch with tables (sfm_patch_t wt, their src set) parks the render (fades out, lets go of the
+ * arena) until sfm_poll, on the main loop, has built them in the arena; then it loads. sfm_park parks it for a
+ * transfer that receives tables into the arena (sfm_arena gives it while parked, 0 before); a load ends the park. */
+#define SFM_WT_RAM (128u * 1024u)       /* the arena's bytes the tables may take at most: the effects keep the rest */
+void sfm_poll(void);
+void sfm_park(void);
+int sfm_parked(void);
+void *sfm_arena(uint32_t *bytes);
 /* after changing a value that sets up voices (a type, the scene mode, a routing): the render re-reads the patch */
 void sfm_touch(void);
 

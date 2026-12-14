@@ -15,11 +15,13 @@
 
 #define PI2 6.28318530718f
 
-int osc_played_type(int t)
+int osc_played_type(int t, int has_table)
 {
     switch (t) {
     case OT_CLASSIC: case OT_SINE: case OT_FM2: case OT_FM3: case OT_MODERN: case OT_SHNOISE:
         return t;
+    case OT_WAVETABLE:
+        return has_table ? t : OT_CLASSIC;
     case OT_AUDIOIN:
         return -1;                      /* no audio input: silent */
     default:
@@ -36,15 +38,67 @@ SFM_HOT static inline float pitch_dp(float pitch)       /* periods per sample */
 static int uni_count(int type, sfm_oscp_t q)
 {
     int n;
-    if (type != OT_CLASSIC && type != OT_MODERN && type != OT_SINE)
+    if (type == OT_WAVETABLE && (q.wt->flags & WTF_SAMPLE) && q.dt[O_P6] == 1)
+        return 1;                       /* SAMPLE_PLAY_COUNT: the voices are plays */
+    if (type != OT_CLASSIC && type != OT_MODERN && type != OT_SINE && type != OT_WAVETABLE)
         return 1;
     n = (int)q.p[O_P6];
     return n < 1 ? 1 : n > SFM_UNI ? SFM_UNI : n;
 }
 
+/* ================================================================ Wavetable (WavetableOscillator.cpp)
+ * Surge's: a step at each of the table's samples, its level the morphed frames' (deform*), skewed and saturated
+ * (distort_level), band-limited, then integrated with a slight leak. SurgeFM band-limits each step with a polyBLEP
+ * at 1x (Surge: a windowed sinc at 2x), and picks the mipmap from the pitch and the formant so that a sample has
+ * one step at most. The morph's lag takes its modulation too (Surge's, in 1.4 mode, the unmodulated value only). */
+static void wt_frame_pos(const sfm_wtr_t *w, float morph, int nointerp, int legacy, float *ipol,
+                         int *tid)
+{
+    float shape = morph * ((float)w->frames - 1.0f + (float)nointerp) * 0.99999f;
+    int id = (int)shape, hi = w->frames - 2 + nointerp;
+    if (shape < 0.0f)
+        id = 0;
+    *ipol = legacy ? shape - (float)id : shape;
+    *tid = id < 0 ? 0 : id > hi ? (hi < 0 ? 0 : hi) : id;
+}
+
+static void wt_start(sfm_osc_t *o, sfm_oscp_t q, int retrig)
+{
+    const sfm_wtr_t *w = q.wt;
+    int nointerp = !(q.fl[O_P0] & PF_EXT), legacy = !(q.dt[O_P0] & 1), i, tid, plays = 1;
+    float ipol, a = f_clamp(q.p[O_P2], 0.0f, 1.0f);
+    o->w_shape = q.p[O_P0];
+    o->w_vskew = f_clamp(q.p[O_P1], -1.0f, 1.0f);
+    o->w_hskew = f_clamp(q.p[O_P4], -1.0f, 1.0f);
+    o->w_clip = -8.0f * a * a * a;
+    o->w_skew = 0.0f;
+    o->w_form = f_max(0.0f, q.p[O_P3]);
+    o->w_hpf = 1.0f;
+    o->w_first = 1;
+    wt_frame_pos(w, f_clamp(o->w_shape, 0.0f, 1.0f), nointerp, legacy, &ipol, &tid);
+    if (w->flags & WTF_SAMPLE) {
+        ipol = 0.0f, tid -= 1;
+        if (q.dt[O_P6] == 1)
+            plays = (int)f_clamp(q.p[O_P6], 1.0f, 16.0f);
+        if (w->flags & WTF_LOOP)
+            plays = 1000000;
+    }
+    o->w_ipol = o->w_lipol = ipol;
+    for (i = 0; i < SFM_UNI; i++) {
+        sfm_uni_t *u = &o->u[i];
+        u->ph = 0.0f;
+        u->sync_ph = (float)tid;
+        u->tf = (float)plays;
+        u->last = u->last2 = 0.0f;
+        u->prevL = 0.0f;
+        u->prevR = 0.0f;
+        u->seg = retrig || (w->flags & WTF_SAMPLE) ? 0 : (int)(rand01() * (float)w->size) & (w->size - 1);
+    }
+}
+
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
 {
-    int i, retrig = q.p[O_RETRIGGER] > 0.5f, t = osc_played_type((int)q.p[O_TYPE]);
+    int i, retrig = q.p[O_RETRIGGER] > 0.5f, t = osc_played_type((int)q.p[O_TYPE], q.wt && q.wt->t);
     (void)pitch;
     o->type = t;
     o->n = uni_count(t, q);
@@ -71,6 +125,8 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
         if (t == OT_FM2 || t == OT_FM3 || t == OT_SINE)
             u->ph = retrig ? 0.0f : r;
     }
+    if (t == OT_WAVETABLE)
+        wt_start(o, q, retrig);
 }
 
 /* DriftLFO::next (sst-basic-blocks OscillatorDriftUnisonCharacter.h): heavily filtered noise, about +-0.5 */
@@ -98,6 +154,164 @@ SFM_HOT static void uni_setup(int n, int v, float *det, float *pl, float *pr)
         d = -d;
     *pl = 1.0f - d;
     *pr = 1.0f + d;
+}
+
+/* the frames' level at sample st of mipmap m (frames past the end are silent: a sample's padding) */
+SFM_HOT static inline float wt_read(const sfm_wtr_t *w, int m, int fr, int st)
+{
+    int ls = w->size >> m;
+    if (fr < 0 || fr >= w->frames)
+        return 0.0f;
+    return (float)w->t[w->frames * (2 * w->size - 2 * ls) + fr * ls + st] * (1.0f / 16384.0f);
+}
+
+SFM_HOT static void run_wavetable(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+                                  float fmdepth, float *L, float *R)
+{
+    const sfm_wtr_t *w = q.wt;
+    int nointerp = !(q.fl[O_P0] & PF_EXT), legacy = !(q.dt[O_P0] & 1), sample = w->flags & WTF_SAMPLE;
+    int nt = w->frames + (sample ? 3 : 0);              /* (Surge pads a sample with three silent frames) */
+    int pad_loop = legacy ? 3 - nointerp : 4, pad_end = legacy ? 2 - nointerp : 1, v, k;
+    float spread = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f), att = o->n == 1 ? 1.0f : f_rsqrt((float)o->n);
+    float a = f_clamp(q.p[O_P2], 0.0f, 1.0f), formant_t = f_max(0.0f, q.p[O_P3]), t_ipol, t_lipol;
+    float c0, invt, hpf, fa, fb;
+    /* update_lagvals and the frame position (process_block) */
+    o->w_shape += (q.p[O_P0] - o->w_shape) * 0.05f;
+    o->w_vskew += (f_clamp(q.p[O_P1], -1.0f, 1.0f) - o->w_vskew) * 0.05f;
+    o->w_hskew += (f_clamp(q.p[O_P4], -1.0f, 1.0f) - o->w_hskew) * 0.05f;
+    o->w_clip += (-8.0f * a * a * a - o->w_clip) * 0.05f;
+    c0 = 440.0f * f_exp2((f_min(pitch, 148.0f) - 69.0f) * (1.0f / 12.0f)) * SFM_SR_INV;
+    invt = f_min(1.0f, c0 * 0.5f);
+    hpf = f_min(0.99818737f, f_exp2(4.0f * invt * -0.00723183f));   /* (1 - 40/SR)^2 and 0.995^(4 f/2SR), a 2x sample */
+    hpf *= hpf;
+    if (w->frames == 1) {
+        t_ipol = t_lipol = 0.0f;
+        for (v = 0; v < o->n; v++)
+            o->u[v].sync_ph = 0.0f;
+    } else if (sample) {
+        t_ipol = t_lipol = 0.0f;        /* (each voice's frame: its own) */
+    } else {
+        float shape = f_clamp(o->w_shape, 0.0f, 1.0f) * ((float)w->frames - 1.0f + (float)nointerp) * 0.99999f;
+        int id = (int)shape, last = (int)o->u[0].sync_ph, hi = w->frames - 2 + nointerp;
+        t_lipol = o->w_ipol;
+        t_ipol = legacy ? shape - (float)id : shape;
+        id = id < 0 ? 0 : id > hi ? hi : id;
+        if (legacy) {                   /* XT 1.3.4 and before: one frame boundary a block at most */
+            if (id > last) {
+                if (t_lipol != 1.0f)
+                    id = last, t_ipol = 1.0f;
+                else
+                    t_lipol = 0.0f;
+            } else if (id < last) {
+                if (t_lipol != 0.0f)
+                    id = last, t_ipol = 0.0f;
+                else
+                    t_lipol = 1.0f;
+            }
+        }
+        for (v = 0; v < o->n; v++)
+            o->u[v].sync_ph = (float)id;
+    }
+    o->w_ipol = t_ipol;
+    o->w_lipol = t_lipol;
+    fa = f_exp2(-o->w_form * (1.0f / 12.0f));          /* the formant's ratio, from last block's to this one's */
+    fb = (f_exp2(-formant_t * (1.0f / 12.0f)) - fa) * (1.0f / (float)BLK);
+    for (v = 0; v < o->n; v++) {
+        sfm_uni_t *u = &o->u[v];
+        float det, pl, pr, c, prev = u->prevL, lev = u->last2;
+        int m = (int)u->prevR, st = u->seg;
+        uni_setup(o->n, v, &det, &pl, &pr);
+        pl *= att, pr *= att;
+        c = 440.0f * f_exp2((f_min(pitch + drift * drift_next(u) + spread * det, 148.0f) - 69.0f) * (1.0f / 12.0f)) *
+            SFM_SR_INV;
+        c = f_min(c, 0.5f);
+        for (k = 0; k < BLK; k++) {
+            float d = c, bprev = 0.0f, bcur = 0.0f, cur;
+            int guard = 0;
+            if (fm)
+                d *= f_clamp(1.0f + fmdepth * fm[k], 0.1f, 1.9f);
+            while (u->ph < d && guard++ < 16) {     /* the steps in this sample */
+                float x, bp, lvl, dt, xt, form, g, ip;
+                int ls, fr;
+                form = fa + fb * (float)k;
+                if (st == 0 || o->w_first) {   /* a cycle starts: the skew, the mipmap; a sample's next frame */
+                    o->w_skew = o->w_hskew;
+                    if (sample && st == 0) {
+                        int f = (int)u->sync_ph + 1;
+                        if (f > nt - pad_loop) {
+                            if (u->tf < 1000000.0f)
+                                u->tf -= 1.0f;
+                            if (u->tf > 0.0f) {
+                                f = 0;
+                            } else {
+                                u->sync_ph = (float)(nt - pad_end);
+                                u->ph = 1.0e9f;     /* it has ended */
+                                break;
+                            }
+                        }
+                        u->sync_ph = (float)f;
+                    }
+                    for (m = 0; m < w->levels - 1 && (w->size >> (m + 1)) >= 2 &&
+                                (float)(w->size >> m) * d > form;
+                         m++)
+                        ;
+                }
+                ls = w->size >> m;
+                st &= ls - 1;
+                bp = ((float)k + u->ph / d) * (1.0f / (float)BLK);
+                fr = (int)u->sync_ph;
+                if (legacy) {           /* deformLegacy */
+                    ip = (1.0f - (float)nointerp) * ((1.0f - bp) * t_lipol + bp * t_ipol);
+                    lvl = wt_read(w, m, fr, st) * (1.0f - ip) + wt_read(w, m, fr + 1 - nointerp, st) * ip;
+                } else {                /* deformContinuous */
+                    float tb, pp = nointerp ? 1.0f : bp;
+                    int f0, f1;
+                    tb = sample ? u->sync_ph : (1.0f - pp) * t_lipol + pp * t_ipol;
+                    f0 = (int)tb;
+                    f1 = f0 + 1 < nt - 1 ? f0 + 1 : nt - 1;
+                    ip = (tb - (float)f0) * (float)(1 - nointerp);
+                    lvl = wt_read(w, m, f0, st) * (1.0f - ip) + wt_read(w, m, f1, st) * ip;
+                }
+                {                       /* distort_level */
+                    float sk = o->w_vskew * 0.5f, cl = o->w_clip;
+                    lvl = lvl - sk * lvl * lvl + sk;
+                    lvl = f_clamp(lvl * (1.0f - cl) + cl * lvl * lvl * lvl, -1.0f, 1.0f);
+                }
+                g = lvl - u->last;
+                u->last = lvl;
+                x = 1.0f - f_clamp(u->ph / d, 0.0f, 1.0f);  /* this sample's part after the step */
+                lev += g;
+                bcur -= g * 0.5f * (1.0f - x) * (1.0f - x);
+                bprev += g * 0.5f * x * x;
+                /* the step's length: skewed, the formant's share (the cycle's last step takes the rest) */
+                dt = 1.0f / (float)ls;
+                xt = ((float)st + 0.5f) * dt;
+                xt = 1.0f + o->w_skew * 4.0f * xt * (xt - 1.0f) * (2.0f * xt - 1.0f) * 2.59807621f;
+                dt *= form * xt;
+                if (st >= ls - 1)
+                    dt += 1.0f - form;
+                u->ph += f_max(dt, 0.0f);
+                st = (st + 1) & (ls - 1);
+            }
+            u->ph -= d;
+            lev *= hpf;
+            cur = lev + bcur;
+            prev += bprev;
+            if (stereo) {
+                L[k] += prev * pl;
+                R[k] += prev * pr;
+            } else {
+                L[k] += prev * att;
+            }
+            prev = cur;
+        }
+        u->prevL = prev;
+        u->prevR = (float)m;
+        u->seg = st;
+        u->last2 = lev;
+    }
+    o->w_form = formant_t;
+    o->w_first = 0;
 }
 
 /* ================================================================ Classic */
@@ -558,6 +772,9 @@ SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
         break;
     case OT_SHNOISE:
         run_shnoise(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
+        break;
+    case OT_WAVETABLE:
+        run_wavetable(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
         break;
     default:
         break;                          /* silent */

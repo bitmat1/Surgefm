@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* SurgeFM's Surge patch loader (sfm_fxp.h). The .fxp container: 60 bytes of VST2 program header ('CcnK', 'FPCh',
  * chunk size), then Surge's patch_header ('sub3', the XML's size, the wavetables' sizes, little-endian), then the XML,
- * then any wavetable data (skipped: SurgeFM has no wavetables yet). The XML is read with a small streaming tokenizer:
+ * then each wavetable (Surge's wt_header, 'vawt', then its samples), kept if sfm_fxp_tables gave them somewhere. The XML is read with a small streaming tokenizer:
  * it knows elements and attributes, nothing more, which is all a Surge patch uses. Surge XT is Copyright 2018-2024
  * its authors (and 2004-2018 Claes Johanson, Vember Audio), GPL-3.0-or-later. */
 #include "sfm_fxp.h"
@@ -403,6 +403,109 @@ static void xml_char(sfm_fxp_t *s, char c)
 
 static uint32_t le32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
 
+/* ---------------------------------------------------------------- wavetables (Wavetable::BuildWT) */
+void sfm_fxp_tables(sfm_fxp_t *s, int16_t *buf, uint32_t words, uint32_t max0)
+{
+    s->wt_buf = buf;
+    s->wt_cap = words;
+    s->wt_max0 = max0;
+}
+
+int sfm_fxp_has_tables(const sfm_fxp_t *s)
+{
+    int i;
+    for (i = 0; i < 6; i++)
+        if (s->wt_len[i])
+            return 1;
+    return 0;
+}
+
+static void wt_begin(sfm_fxp_t *s)    /* its header is in: whether it is kept, and which of its frames */
+{
+    const uint8_t *h = s->wt_h;
+    int sc = s->wt_i / 3, o = s->wt_i % 3;
+    uint32_t room = s->wt_cap > s->wt_used ? s->wt_cap - s->wt_used : 0u, f;
+    s->wt_n = le32(h + 4);
+    s->wt_f = (uint32_t)h[8] | (uint32_t)h[9] << 8;
+    s->wt_flags = (uint16_t)((uint32_t)h[10] | (uint32_t)h[11] << 8);
+    s->wt_k = 0, s->wt_v = 0, s->wt_vn = 0, s->wt_step = 1;
+    s->wt_keep = s->wt_buf && s->done && s->wt_n >= 4u && s->wt_n <= 4096u && !(s->wt_n & (s->wt_n - 1u)) &&
+                 s->wt_f >= 1u && s->wt_f <= 512u &&
+                 (int)s->p->v[SFM_SC(sc) + S_OSC + o * O_N + O_TYPE] == OT_WAVETABLE && sfm_osc_heard(s->p, sc, o);
+    if (!s->wt_keep)
+        return;
+    for (;;) {                          /* the frames kept, so that they and half again fit (sfm_wt_fit) */
+        f = (s->wt_f + s->wt_step - 1u) / s->wt_step;
+        if (s->wt_n * f + (s->wt_n * f >> 1) <= room)
+            break;
+        if ((s->wt_flags & WTF_SAMPLE) || f <= 2u) {
+            s->wt_keep = 0;
+            return;
+        }
+        s->wt_step <<= 1;
+    }
+}
+
+static void wt_end(sfm_fxp_t *s)      /* its samples are in: shrunk to fit, its mipmaps' room kept */
+{
+    int16_t *t = s->wt_buf + s->wt_used;
+    int size = (int)s->wt_n, frames = (int)((s->wt_f + s->wt_step - 1u) / s->wt_step);
+    uint32_t words;
+    sfm_wt_t *w = &s->p->wt[s->wt_i / 3][s->wt_i % 3];
+    s->wt_keep = 0;
+    if (!sfm_wt_fit(t, &size, &frames, s->wt_flags, s->wt_max0))
+        return;
+    words = sfm_wt_words(size, frames);
+    if (s->wt_used + words > s->wt_cap)
+        return;
+    w->crc = sfm_wt_crc(t, (uint32_t)size * (uint32_t)frames);
+    w->size = (uint16_t)size, w->frames = (uint16_t)frames;
+    w->flags = (uint16_t)(s->wt_flags & (WTF_SAMPLE | WTF_LOOP));
+    w->off = SFM_WT_NONE;
+    w->src = t;
+    s->wt_used += (words + 3u) & ~3u;   /* (as sfm_poll lays them out: so that it builds them where they are) */
+}
+
+static void wt_byte(sfm_fxp_t *s, uint8_t c)
+{
+    uint32_t at;
+    while (s->wt_i < 6 && s->wt_at >= s->wt_len[s->wt_i])
+        s->wt_i++, s->wt_at = 0;
+    if (s->wt_i >= 6)
+        return;
+    at = s->wt_at++;
+    if (at < 12u) {
+        s->wt_h[at] = c;
+        if (at == 11u)
+            wt_begin(s);
+        return;
+    }
+    if (!s->wt_keep)
+        return;
+    s->wt_v |= (uint32_t)c << (8 * s->wt_vn++);
+    if (s->wt_vn == ((s->wt_flags & WTF_INT16) ? 2 : 4)) {
+        uint32_t fr = s->wt_k / s->wt_n, i = s->wt_k % s->wt_n;
+        int16_t q;
+        if (!(s->wt_flags & WTF_INT16)) {   /* a float: Surge's float2i15_block */
+            union { uint32_t u; float f; } x;
+            float v;
+            x.u = s->wt_v;
+            v = x.f * 16384.0f;
+            v = v != v ? 0.0f : v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v;
+            q = (int16_t)(int)v;
+        } else if (s->wt_flags & WTF_INT16_16) {
+            q = (int16_t)((int16_t)s->wt_v >> 1);   /* the full 16 bits (i162float_block): to 1/16384 */
+        } else {
+            q = (int16_t)s->wt_v;
+        }
+        if (fr % s->wt_step == 0u)
+            s->wt_buf[s->wt_used + fr / s->wt_step * s->wt_n + i] = q;
+        s->wt_v = 0, s->wt_vn = 0;
+        if (++s->wt_k == s->wt_n * s->wt_f)
+            wt_end(s);
+    }
+}
+
 int sfm_fxp_feed(sfm_fxp_t *s, const uint8_t *b, uint32_t n)
 {
     uint32_t i;
@@ -427,6 +530,11 @@ int sfm_fxp_feed(sfm_fxp_t *s, const uint8_t *b, uint32_t n)
                 }
                 s->xml_at = 92;
                 s->xml_len = le32(h + 64);
+                {
+                    int k;
+                    for (k = 0; k < 6; k++)
+                        s->wt_len[k] = le32(h + 68 + 4 * k);
+                }
                 if (s->xml_len == 0 || s->xml_len > (1u << 22)) {
                     s->err = FXP_ERR_HEADER;
                     return s->err;
@@ -440,8 +548,12 @@ int sfm_fxp_feed(sfm_fxp_t *s, const uint8_t *b, uint32_t n)
             }
             continue;
         }
-        if (at >= s->xml_at && at - s->xml_at < s->xml_len && !s->done)
-            xml_char(s, (char)c);
+        if (at >= s->xml_at && at - s->xml_at < s->xml_len) {
+            if (!s->done)
+                xml_char(s, (char)c);
+        } else if (at >= s->xml_at && s->xml_len != 0xFFFFFFFFu) {
+            wt_byte(s, c);
+        }
     }
     return s->done ? FXP_DONE : FXP_MORE;
 }

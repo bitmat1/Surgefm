@@ -482,6 +482,11 @@ void sfm_patch_migrate(sfm_patch_t *p)
                     o[O_RETRIGGER] = 1.0f;
                 if (rev <= 21)
                     ofl[O_P5] &= (uint8_t)~PF_EXT, odt[O_P6] = 0;
+            } else if (t == OT_WAVETABLE) { /* WavetableOscillator.cpp */
+                if (rev <= 16)
+                    ofl[O_P0] |= PF_EXT;
+                if (rev <= 25)
+                    odt[O_P0] = 0;          /* XT_134_EARLIER: the morph steps between frames */
             } else if (t == OT_MODERN) {
                 if (rev <= 29)
                     ofl[O_P0] &= (uint8_t)~PF_DEACT, ofl[O_P1] &= (uint8_t)~PF_DEACT,
@@ -566,6 +571,14 @@ void sfm_patch_migrate(sfm_patch_t *p)
     p->revision = 31;
 }
 
+int sfm_osc_heard(const sfm_patch_t *p, int sc, int o)
+{
+    const float *v = p->v + SFM_SC(sc);
+    if ((int)p->v[G_SCENEMODE] == SM_SINGLE && sc != (int)p->v[G_SCENE_ACTIVE])
+        return 0;
+    return v[S_MIX + o * MX_N + MX_MUTE] < 0.5f && v[S_MIX + o * MX_N + MX_LEVEL] > 0.0f;
+}
+
 /* what SurgeFM cannot play as Surge does */
 void sfm_patch_limits(sfm_patch_t *p)
 {
@@ -580,10 +593,12 @@ void sfm_patch_limits(sfm_patch_t *p)
             int t = (int)o[O_TYPE];
             if (v[S_MIX + i * MX_N + MX_MUTE] > 0.5f)
                 continue;
-            if (t == OT_WAVETABLE || t == OT_WINDOW)
-                lim |= LIM_WAVETABLE;
+            if ((t == OT_WAVETABLE && !p->wt[sc][i].crc) || t == OT_WINDOW)
+                lim |= LIM_WAVETABLE;       /* (a wavetable without its table, which is not kept: a saw stands in) */
+            if (t == OT_WAVETABLE && p->wt[sc][i].crc && o[O_P6] > 4.0f)
+                lim |= LIM_UNISON;
             else if (t != OT_CLASSIC && t != OT_SINE && t != OT_FM2 && t != OT_FM3 && t != OT_MODERN &&
-                     t != OT_SHNOISE)
+                     t != OT_SHNOISE && t != OT_WAVETABLE)
                 lim |= LIM_OSC;
             if ((t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE) && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;
@@ -717,6 +732,15 @@ uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n)
                 w16(&o, (uint32_t)(int32_t)(s < 0.0f ? s - 0.5f : s + 0.5f) & 0xFFFFu);
             }
         }
+    for (sc = 0; sc < 2; sc++)          /* the wavetables: where their samples are (the bank's own business) */
+        for (i = 0; i < 3; i++) {
+            const sfm_wt_t *w = &p->wt[sc][i];
+            if (!w->crc)
+                continue;
+            ROOM(17);
+            w8(&o, 10), w8(&o, (uint32_t)(sc * 3 + i)), w32(&o, w->crc), w16(&o, w->size), w16(&o, w->frames),
+                w16(&o, w->flags), w32(&o, w->off);
+        }
     for (i = 0; i < 8; i++) {
         if (p->macro[i] == 0.0f && !(p->macro_bip >> i & 1) && (p->macro_label[i][0] == '-' || !p->macro_label[i][0]))
             continue;
@@ -820,6 +844,20 @@ int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n)
             }
             b += 19;
             break;
+        case 10:
+            if (b + 17 > end)
+                return -1;
+            if (b[1] < 6) {
+                sfm_wt_t *w = &p->wt[b[1] / 3][b[1] % 3];
+                w->crc = r32(b + 2);
+                w->size = (uint16_t)r16(b + 6), w->frames = (uint16_t)r16(b + 8), w->flags = (uint16_t)r16(b + 10);
+                w->off = r32(b + 12);
+                w->src = 0;
+                if (w->size < 2 || (w->size & (w->size - 1)) || w->size > 4096 || !w->frames)
+                    w->crc = 0;
+            }
+            b += 17;
+            break;
         case 6:
             if (b + 7 > end)
                 return -1;
@@ -854,4 +892,47 @@ int sfm_needs_input(const sfm_patch_t *p)
             return 1;               /* (the ring modulator's last carrier is the audio input) */
     }
     return 0;
+}
+
+int sfm_patch_wt_crcs(const uint8_t *in, uint32_t n, uint32_t crc[6])
+{
+    const uint8_t *b = in, *end;
+    uint32_t total;
+    int k = 0, i;
+    for (i = 0; i < 6; i++)
+        crc[i] = 0;
+    if (n < 8 || in[0] != 'S' || in[1] != 'F' || in[2] != 'P' || in[3] != '1')
+        return 0;
+    total = r16(in + 4);
+    if (total > n || total < 8)
+        return 0;
+    end = in + total;
+    b += 6;
+    for (i = 0; i < 2; i++) {           /* the name and the category */
+        while (b < end && *b)
+            b++;
+        b++;
+    }
+    while (b < end && *b) {
+        int len;
+        switch (*b) {                   /* each record's length, as sfm_patch_unpack reads them */
+        case 1: len = 7; break;
+        case 7: len = 4; break;
+        case 8: len = 3; break;
+        case 9: len = 6; break;
+        case 2: len = 6; break;
+        case 3: len = 11; break;
+        case 4: len = 11 + 32; break;
+        case 5: len = 19; break;
+        case 6: len = 7; break;
+        case 10: len = 17; break;
+        default: return k;
+        }
+        if (b + len > end)
+            return k;
+        if (*b == 10 && b[1] < 6)
+            crc[b[1]] = r32(b + 2), k++;
+        b += len;
+    }
+    return k;
 }
