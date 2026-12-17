@@ -928,6 +928,9 @@ SFM_HOT static inline float ws_lp(voice_t *v, int t, float x, float drive)
 
 /* a voice's block, from RAM on either core: its sound into OL, OR (adding); nothing outside the voice changes (its note
  * ends and steals: voice_end, after) */
+/* once a block: flash code (sfm_osc.c pitch_dp_far) */
+__attribute__((noinline)) static float db_far(float db) { return db_to_linear(db); }
+
 SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
 {
     float (*bufs)[2][BLK] = w->bufs, (*dl)[BLK] = w->dl, (*dr)[BLK] = w->dr, *fmsum = w->fmsum;
@@ -988,7 +991,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
 
     /* the oscillators: 3, then 2, then 1, so FM runs 3 > 2 > 1 */
     fmmode = (int)base[S_FM_SWITCH];
-    fmdepth = db_to_linear(lc[S_FM_DEPTH]);
+    fmdepth = SFM_FAR(db_far)(lc[S_FM_DEPTH]);
     for (i = 2; i >= 0; i--) {
         const float *o = lc + S_OSC + i * O_N;
         int need = audible[i] || (i < 2 && audible[MX_RING12]) || (i > 0 && audible[MX_RING23]) ||
@@ -1055,7 +1058,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         v->lev[i] = lv;
     }
     {
-        float g = db_to_linear(lc[S_LEVEL_PFG]), d;
+        float g = SFM_FAR(db_far)(lc[S_LEVEL_PFG]), d;
         ramp_init(&v->lev[6], g, v->fresh, &d);
         if (v->lev[6] != 1.0f || d != 0.0f)
             for (ch = 0; ch < nch; ch++) {
@@ -1101,8 +1104,8 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     WS = wst != WS_NONE;
 
     /* gains, mixes and pans, ramped across the block */
-    tdrive = db_to_linear(ext(lc[S_WS_DRIVE], fl[S_WS_DRIVE] & PF_EXT, 2.0f));
-    tgain = db_to_linear(lc[S_VCA_LEVEL] + lc[S_VCA_VELSENSE] * (1.0f - v->vel)) * v->env[0].output;
+    tdrive = SFM_FAR(db_far)(ext(lc[S_WS_DRIVE], fl[S_WS_DRIVE] & PF_EXT, 2.0f));
+    tgain = SFM_FAR(db_far)(lc[S_VCA_LEVEL] + lc[S_VCA_VELSENSE] * (1.0f - v->vel)) * v->env[0].output;
     tfb = ext(lc[S_FEEDBACK], fl[S_FEEDBACK] & PF_EXT, 4.0f);
     if (serial || fbc == FB_RING || fbc == FB_WIDE) {
         tm1 = f_min(1.0f, 1.0f - lc[S_F_BALANCE]);

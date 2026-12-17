@@ -122,10 +122,12 @@ enum { LIM_OSC = 1, LIM_FILTER = 2, LIM_WS = 4, LIM_FX = 8, LIM_LFO = 16, LIM_UN
  * built for the render, its mipmaps (sfm_wt_words in all). Surge's wtflags: */
 enum { WTF_SAMPLE = 1, WTF_LOOP = 2, WTF_INT16 = 4, WTF_INT16_16 = 8 };
 #define SFM_WT_LEVELS 13                /* mipmap levels at most (Surge: 16; a frame is 4096 samples at most) */
-#define SFM_WT_MAX0 1024u               /* samples a table keeps at most (2 KB): bigger ones shrink (sfm_wt_fit) */
+#define SFM_WT_MAX0 512u                /* samples a table keeps at most (1 KB): bigger ones shrink (sfm_wt_fit) */
+#define SFM_WT_ID0 1024u                /* a table's name (its CRC) is of its samples shrunk to this: tables were kept so
+                                           long once, and patches saved then still name them so */
 #define SFM_WT_NONE 0xFFFFFFFFu
 typedef struct {
-    uint32_t crc;                       /* of its samples (sfm_wt_crc); 0: no table */
+    uint32_t crc;                       /* its name: the CRC of its samples shrunk to SFM_WT_ID0; 0: no table */
     uint16_t size, frames, flags, pad;  /* samples a frame (a power of 2), frames, WTF_* */
     uint32_t off;                       /* where its samples are in the bank it came from; SFM_WT_NONE: not known */
     const int16_t *src;                 /* its samples, once found (flash, or the arena it was received into) */

@@ -29,11 +29,18 @@ int osc_played_type(int t, int has_table)
     }
 }
 
-SFM_HOT static inline float pitch_dp(float pitch)       /* periods per sample */
+/* Once a block (a voice's pitch, its unison place, a wavetable's frame): flash code, called from the RAM code through
+ * SFM_FAR, so that RAM keeps only the sample loops (f_exp2 and the rest are inlined wherever they are used). */
+__attribute__((noinline)) static float pitch_dp_far(float pitch)       /* periods per sample */
 {
     float dp = 440.0f * f_exp2((pitch - 69.0f) * (1.0f / 12.0f)) * SFM_SR_INV;
     return dp > 0.45f ? 0.45f : dp;
 }
+#define pitch_dp(p) SFM_FAR(pitch_dp_far)(p)
+
+__attribute__((noinline)) static float exp2_far(float x) { return f_exp2(x); }
+
+__attribute__((noinline)) static float uni_att(int n) { return n == 1 ? 1.0f : f_rsqrt((float)n); }
 
 static int uni_count(int type, sfm_oscp_t q)
 {
@@ -137,7 +144,7 @@ SFM_HOT static inline float drift_next(sfm_uni_t *u)
 }
 
 /* UnisonSetup: voice v's detune in units of the spread, and its pans */
-SFM_HOT static void uni_setup(int n, int v, float *det, float *pl, float *pr)
+__attribute__((noinline)) static void uni_setup_far(int n, int v, float *det, float *pl, float *pr)
 {
     float mid, d;
     if (n == 1) {
@@ -156,6 +163,8 @@ SFM_HOT static void uni_setup(int n, int v, float *det, float *pl, float *pr)
     *pr = 1.0f + d;
 }
 
+#define uni_setup(n, v, d, l, r) SFM_FAR(uni_setup_far)(n, v, d, l, r)
+
 /* the frames' level at sample st of mipmap m (frames past the end are silent: a sample's padding) */
 SFM_HOT static inline float wt_read(const sfm_wtr_t *w, int m, int fr, int st)
 {
@@ -172,7 +181,7 @@ SFM_HOT static void run_wavetable(sfm_osc_t *o, sfm_oscp_t q, float pitch, float
     int nointerp = !(q.fl[O_P0] & PF_EXT), legacy = !(q.dt[O_P0] & 1), sample = w->flags & WTF_SAMPLE;
     int nt = w->frames + (sample ? 3 : 0);              /* (Surge pads a sample with three silent frames) */
     int pad_loop = legacy ? 3 - nointerp : 4, pad_end = legacy ? 2 - nointerp : 1, v, k;
-    float spread = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f), att = o->n == 1 ? 1.0f : f_rsqrt((float)o->n);
+    float spread = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f), att = SFM_FAR(uni_att)(o->n);
     float a = f_clamp(q.p[O_P2], 0.0f, 1.0f), formant_t = f_max(0.0f, q.p[O_P3]), t_ipol, t_lipol;
     float c0, invt, hpf, fa, fb;
     /* update_lagvals and the frame position (process_block) */
@@ -180,9 +189,9 @@ SFM_HOT static void run_wavetable(sfm_osc_t *o, sfm_oscp_t q, float pitch, float
     o->w_vskew += (f_clamp(q.p[O_P1], -1.0f, 1.0f) - o->w_vskew) * 0.05f;
     o->w_hskew += (f_clamp(q.p[O_P4], -1.0f, 1.0f) - o->w_hskew) * 0.05f;
     o->w_clip += (-8.0f * a * a * a - o->w_clip) * 0.05f;
-    c0 = 440.0f * f_exp2((f_min(pitch, 148.0f) - 69.0f) * (1.0f / 12.0f)) * SFM_SR_INV;
+    c0 = 440.0f * SFM_FAR(exp2_far)((f_min(pitch, 148.0f) - 69.0f) * (1.0f / 12.0f)) * SFM_SR_INV;
     invt = f_min(1.0f, c0 * 0.5f);
-    hpf = f_min(0.99818737f, f_exp2(4.0f * invt * -0.00723183f));   /* (1 - 40/SR)^2 and 0.995^(4 f/2SR), a 2x sample */
+    hpf = f_min(0.99818737f, SFM_FAR(exp2_far)(4.0f * invt * -0.00723183f));   /* (1 - 40/SR)^2 and 0.995^(4 f/2SR), a 2x sample */
     hpf *= hpf;
     if (w->frames == 1) {
         t_ipol = t_lipol = 0.0f;
@@ -214,15 +223,16 @@ SFM_HOT static void run_wavetable(sfm_osc_t *o, sfm_oscp_t q, float pitch, float
     }
     o->w_ipol = t_ipol;
     o->w_lipol = t_lipol;
-    fa = f_exp2(-o->w_form * (1.0f / 12.0f));          /* the formant's ratio, from last block's to this one's */
-    fb = (f_exp2(-formant_t * (1.0f / 12.0f)) - fa) * (1.0f / (float)BLK);
+    fa = SFM_FAR(exp2_far)(-o->w_form * (1.0f / 12.0f));  /* the formant's ratio, from last block's to this one's */
+    fb = (SFM_FAR(exp2_far)(-formant_t * (1.0f / 12.0f)) - fa) * (1.0f / (float)BLK);
     for (v = 0; v < o->n; v++) {
         sfm_uni_t *u = &o->u[v];
         float det, pl, pr, c, prev = u->prevL, lev = u->last2;
         int m = (int)u->prevR, st = u->seg;
         uni_setup(o->n, v, &det, &pl, &pr);
         pl *= att, pr *= att;
-        c = 440.0f * f_exp2((f_min(pitch + drift * drift_next(u) + spread * det, 148.0f) - 69.0f) * (1.0f / 12.0f)) *
+        c = 440.0f *
+            SFM_FAR(exp2_far)((f_min(pitch + drift * drift_next(u) + spread * det, 148.0f) - 69.0f) * (1.0f / 12.0f)) *
             SFM_SR_INV;
         c = f_min(c, 0.5f);
         for (k = 0; k < BLK; k++) {
@@ -324,7 +334,7 @@ typedef struct {
 } classic_shape_t;
 
 /* classicSegment (ClassicOscillator.cpp), evaluated over the whole cycle */
-SFM_HOT static void classic_shape(classic_shape_t *c, float wf, float sub, float pw, float pw2)
+SFM_HOT __attribute__((noinline)) static void classic_shape(classic_shape_t *c, float wf, float sub, float pw, float pw2)
 {
     float dur[4], e;
     int i;
@@ -368,7 +378,7 @@ SFM_HOT static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float d
     float wf = f_clamp(q.p[O_P0], -1.0f, 1.0f), sub = f_clamp(q.p[O_P3], 0.0f, 1.0f);
     float sync = q.p[O_P4] > 0.0f ? q.p[O_P4] : 0.0f;
     float spread = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f);
-    float att = o->n == 1 ? 1.0f : f_rsqrt((float)o->n);
+    float att = SFM_FAR(uni_att)(o->n);
     int synced = sync > 0.0001f, v, k;
     classic_shape_t c;
     if (o->type != (int)q.p[O_TYPE]) {  /* a stand-in for another type: Classic's defaults */
@@ -500,7 +510,7 @@ SFM_HOT static void run_modern(sfm_osc_t *o, sfm_oscp_t q, float pitch, float dr
     float pw_half = 1.0f - f_clamp(q.p[O_P3], 0.01f, 0.99f);
     float sync = q.p[O_P4] > 0.0f ? q.p[O_P4] : 0.0f;
     float spread = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f);
-    float att = o->n == 1 ? 1.0f : f_rsqrt((float)o->n);
+    float att = SFM_FAR(uni_att)(o->n);
     float fmd = 16.0f * fmdepth * fmdepth * fmdepth;
     int multi = q.dt[O_P2] & 0xF, synced = sync > 0.0001f, v, k;
     if (q.fl[O_P0] & PF_DEACT)
@@ -623,7 +633,7 @@ SFM_HOT static void run_sine(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drif
     int mode = (int)q.p[O_P0], v, k;
     float fb = ext(q.p[O_P1], q.fl[O_P1] & PF_EXT, 4.0f);
     float spread = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f);
-    float att = o->n == 1 ? 1.0f : f_rsqrt((float)o->n);
+    float att = SFM_FAR(uni_att)(o->n);
     float fv = 32.0f * F_PI * fmdepth * fmdepth * fmdepth * (1.0f / PI2);    /* radians to turns */
     if (mode < 0 || mode > 8)
         mode = 0;
@@ -657,7 +667,7 @@ SFM_HOT static void run_sine(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drif
 }
 
 /* ================================================================ FM2 / FM3 */
-SFM_HOT static float fm3_ratio(float f, int extended, int absolute, float omega_carrier)
+__attribute__((noinline)) static float fm3_ratio(float f, int extended, int absolute, float omega_carrier)
 {
     float m = f;
     if (absolute) {
@@ -692,8 +702,8 @@ SFM_HOT static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift,
         d2 = q.p[O_P2] * q.p[O_P2] * q.p[O_P2] * 8.0f * F_PI;
         phoff = PI2 * q.p[O_P5];
     } else {
-        r1 = fm3_ratio(q.p[O_P1], q.fl[O_P1] & PF_EXT, q.fl[O_P1] & PF_ABS, omega);
-        r2 = fm3_ratio(q.p[O_P3], q.fl[O_P3] & PF_EXT, q.fl[O_P3] & PF_ABS, omega);
+        r1 = SFM_FAR(fm3_ratio)(q.p[O_P1], q.fl[O_P1] & PF_EXT, q.fl[O_P1] & PF_ABS, omega);
+        r2 = SFM_FAR(fm3_ratio)(q.p[O_P3], q.fl[O_P3] & PF_EXT, q.fl[O_P3] & PF_ABS, omega);
         r3 = f_min(F_PI, PI2 * pitch_dp(60.0f + q.p[O_P5]));
         d1 = 32.0f * F_PI * q.p[O_P0] * q.p[O_P0] * q.p[O_P0];
         d2 = 32.0f * F_PI * q.p[O_P2] * q.p[O_P2] * q.p[O_P2];

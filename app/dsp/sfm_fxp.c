@@ -452,13 +452,18 @@ static void wt_end(sfm_fxp_t *s)      /* its samples are in: shrunk to fit, its 
     int size = (int)s->wt_n, frames = (int)((s->wt_f + s->wt_step - 1u) / s->wt_step);
     uint32_t words;
     sfm_wt_t *w = &s->p->wt[s->wt_i / 3][s->wt_i % 3];
+    uint32_t crc;
     s->wt_keep = 0;
+    /* its name taken at SFM_WT_ID0, then shrunk on (sfm_wt_fit's steps run in order: the same as shrinking at once) */
+    if (!sfm_wt_fit(t, &size, &frames, s->wt_flags, s->wt_max0 > SFM_WT_ID0 ? s->wt_max0 : SFM_WT_ID0))
+        return;
+    crc = sfm_wt_crc(t, (uint32_t)size * (uint32_t)frames);
     if (!sfm_wt_fit(t, &size, &frames, s->wt_flags, s->wt_max0))
         return;
     words = sfm_wt_words(size, frames);
     if (s->wt_used + words > s->wt_cap)
         return;
-    w->crc = sfm_wt_crc(t, (uint32_t)size * (uint32_t)frames);
+    w->crc = crc;
     w->size = (uint16_t)size, w->frames = (uint16_t)frames;
     w->flags = (uint16_t)(s->wt_flags & (WTF_SAMPLE | WTF_LOOP));
     w->off = SFM_WT_NONE;

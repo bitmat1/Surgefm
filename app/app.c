@@ -189,8 +189,9 @@ static int wt_in(const uint8_t *b, uint32_t len, sfm_wt_t *w)
     for (i = 0, x = b + at + 8u; i < n && x + 16u <= b + len; i++, x += 16) {
         uint32_t off = bank_rd32(x + 4);
         uint32_t sz = (uint32_t)x[8] | (uint32_t)x[9] << 8, fr = (uint32_t)x[10] | (uint32_t)x[11] << 8;
-        if (bank_rd32(x) != w->crc || sz != w->size || fr != w->frames || (off & 1u) || off + sz * fr * 2u > len)
+        if (bank_rd32(x) != w->crc || !sz || !fr || (off & 1u) || off + sz * fr * 2u > len)
             continue;
+        w->size = (uint16_t)sz, w->frames = (uint16_t)fr;   /* (by its name alone: it may be shorter than it was) */
         w->src = (const int16_t *)(const void *)(b + off);
         return 1;
     }
@@ -199,28 +200,31 @@ static int wt_in(const uint8_t *b, uint32_t len, sfm_wt_t *w)
 
 /* ---------------------------------------------------------------- user wavetables
  * A table of a patch saved to a user slot that no bank has (one sent over SysEx), kept in flash: a sector each,
- * "SFT1", u32 its CRC, u16 size, u16 frames, u16 flags, u16 0, then its samples (SFM_WT_MAX0 at most). Written
- * samples first, so that a table cut short does not check; deleted by erasing its sector. */
+ * "SFT2", u32 its name (SFM_WT_ID0's CRC), u16 size, u16 frames, u16 flags, u16 0, u32 its samples' CRC, then its
+ * samples (SFM_WT_MAX0 at most). Older ones are "SFT1", with no samples' CRC (their name is it) and up to
+ * SFM_WT_ID0 samples. Written samples first, so that a table cut short does not check; deleted by erasing its sector. */
 #define UWT_BASE 0xD4000u
 #define UWT_N 8
 #define UWT_MAGIC 0x31544653u           /* "SFT1" */
+#define UWT_MAGIC2 0x32544653u          /* "SFT2" */
 
 static uint32_t uwt_rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 
 static int uwt_get(int k, sfm_wt_t *w)  /* sector k's table, 0 when it has none */
 {
     const uint8_t *h = plat_data(UWT_BASE + 4096u * (uint32_t)k);
-    uint32_t sz, fr;
-    if (!h || bank_rd32(h) != UWT_MAGIC)
+    uint32_t sz, fr, at;
+    if (!h || (bank_rd32(h) != UWT_MAGIC && bank_rd32(h) != UWT_MAGIC2))
         return 0;
+    at = bank_rd32(h) == UWT_MAGIC2 ? 20u : 16u;
     sz = uwt_rd16(h + 8), fr = uwt_rd16(h + 10);
-    if (sz < 4u || sz > SFM_WT_MAX0 || (sz & (sz - 1u)) || !fr || sz * fr > SFM_WT_MAX0 ||
-        sfm_wt_crc((const int16_t *)(const void *)(h + 16), sz * fr) != bank_rd32(h + 4))
+    if (sz < 4u || sz > SFM_WT_ID0 || (sz & (sz - 1u)) || !fr || sz * fr > SFM_WT_ID0 ||
+        sfm_wt_crc((const int16_t *)(const void *)(h + at), sz * fr) != bank_rd32(h + (at == 20u ? 16u : 4u)))
         return 0;
     w->crc = bank_rd32(h + 4);
     w->size = (uint16_t)sz, w->frames = (uint16_t)fr, w->flags = (uint16_t)uwt_rd16(h + 12);
     w->off = SFM_WT_NONE;
-    w->src = (const int16_t *)(const void *)(h + 16);
+    w->src = (const int16_t *)(const void *)(h + at);
     return 1;
 }
 
@@ -229,8 +233,8 @@ static int uwt_find(sfm_wt_t *w)
     sfm_wt_t t;
     int k;
     for (k = 0; k < UWT_N; k++)
-        if (uwt_get(k, &t) && t.crc == w->crc && t.size == w->size && t.frames == w->frames) {
-            w->src = t.src;
+        if (uwt_get(k, &t) && t.crc == w->crc) {
+            w->size = t.size, w->frames = t.frames, w->src = t.src;
             return 1;
         }
     return 0;
@@ -308,7 +312,7 @@ static int wt_walk(int want, const sfm_wt_t *like, sfm_wt_t *out)
                 if (wt_in(bank, bank_len, &u) || wt_in(factory_bank, sizeof factory_bank, &u))
                     continue;
             }
-            if (k == want || (like && like->crc == t.crc && like->size == t.size && like->frames == t.frames)) {
+            if (k == want || (like && like->crc == t.crc)) {
                 if (out)
                     *out = t;
                 return k;
@@ -958,8 +962,8 @@ static int uwt_keep(void)
     for (i = 0; i < 6; i++) {
         sfm_wt_t w = sfm_patch.wt[i / 3][i % 3], t;
         const sfm_wtr_t *r = sfm_wt(i / 3, i % 3);
-        uint8_t h[16];
-        uint32_t n;
+        uint8_t h[20];
+        uint32_t n, c;
         if (!w.crc || wt_in(bank, bank_len, &w) || wt_in(factory_bank, sizeof factory_bank, &w) || uwt_find(&w))
             continue;
         if (!r->t || r->size != w.size || r->frames != w.frames)
@@ -972,13 +976,15 @@ static int uwt_keep(void)
             return 1;
         }
         n = (uint32_t)w.size * w.frames * 2u;
-        h[0] = 'S', h[1] = 'F', h[2] = 'T', h[3] = '1';
+        c = sfm_wt_crc(r->t, n / 2u);
+        h[0] = 'S', h[1] = 'F', h[2] = 'T', h[3] = '2';
         h[4] = (uint8_t)w.crc, h[5] = (uint8_t)(w.crc >> 8), h[6] = (uint8_t)(w.crc >> 16), h[7] = (uint8_t)(w.crc >> 24);
         h[8] = (uint8_t)w.size, h[9] = (uint8_t)(w.size >> 8), h[10] = (uint8_t)w.frames, h[11] = (uint8_t)(w.frames >> 8);
         h[12] = (uint8_t)w.flags, h[13] = (uint8_t)(w.flags >> 8), h[14] = h[15] = 0;
+        h[16] = (uint8_t)c, h[17] = (uint8_t)(c >> 8), h[18] = (uint8_t)(c >> 16), h[19] = (uint8_t)(c >> 24);
         if (plat_data_erase(UWT_BASE + 4096u * (uint32_t)k) ||
-            plat_data_write(UWT_BASE + 4096u * (uint32_t)k + 16u, r->t, n) ||
-            plat_data_write(UWT_BASE + 4096u * (uint32_t)k, h, 16)) {
+            plat_data_write(UWT_BASE + 4096u * (uint32_t)k + 20u, r->t, n) ||
+            plat_data_write(UWT_BASE + 4096u * (uint32_t)k, h, 20)) {
             dlog_put("uwt write %d failed", k, 0, 0, 0, 0);
             return -1;
         }

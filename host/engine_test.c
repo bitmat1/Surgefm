@@ -179,7 +179,9 @@ static const struct { float t; int note, vel; } phrase[] = {
 };
 #define PHRASE_S 14
 
-/* engine_test --wav OUT --phrase PATCH.fxp: the phrase through the FM-1's own engine, into OUT (16-bit stereo) */
+/* engine_test --wav OUT --phrase PATCH.fxp [--wt-max N]: the phrase through the FM-1's own engine, into OUT (16-bit stereo) */
+static uint32_t phrase_wt_max = SFM_WT_MAX0;   /* --wt-max: each table shrunk to this (the bank's mkbank --wt-max) */
+
 static int phrase_wav(const char *out, const char *path)
 {
     static unsigned char buf[1 << 17];
@@ -192,7 +194,7 @@ static int phrase_wav(const char *out, const char *path)
     len = (long)fread(buf, 1, sizeof buf, f);
     fclose(f);
     sfm_fxp_begin(&fx, &pa);
-    sfm_fxp_tables(&fx, wtstage, sizeof wtstage / 2, SFM_WT_MAX0);
+    sfm_fxp_tables(&fx, wtstage, sizeof wtstage / 2, phrase_wt_max);
     for (i = 0; i < len; i += 640)
         sfm_fxp_feed(&fx, buf + i, (uint32_t)(len - i < 640 ? len - i : 640));
     if (sfm_fxp_end(&fx) != FXP_DONE)
@@ -240,6 +242,8 @@ int main(int argc, char **argv)
     const char *wdir = 0;
     double t, tmax = 0, tsum = 0;
     sfm_init(comb, sizeof comb);
+    if (argc == 7 && !strcmp(argv[5], "--wt-max"))
+        phrase_wt_max = (uint32_t)atoi(argv[6]), argc = 5;
     if (argc == 5 && !strcmp(argv[1], "--wav") && !strcmp(argv[3], "--phrase"))
         return phrase_wav(argv[2], argv[4]);
     fail = saw_test();

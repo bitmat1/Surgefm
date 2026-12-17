@@ -65,6 +65,32 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   in the resource region, which the install did not write; the image now carries it. **Not otherwise tried.**
 - **S2: the CPU on the device.** Measure it with the meter on heavy patches. If it is too slow: the voice loop in RAM
   (`PLAT_RAM_CODE`), the second core (fm1-base `cpu2`: one scene or half the voices each), fewer voices.
+  **Measured on the FM-1 (2026-12-17, `host/compare/fm1_cpu.py`, both cores, RAM code 25.5 KB):** 8 notes held 4 s;
+  % of a 5.8 ms block, peaks read twice a second; "render" is the first core's whole block, the wait for the second's
+  included; "shed": voices let go meanwhile.
+
+  | Patch | What | Idle | Render | Core 2 | Voices | Shed |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: |
+  | 81 Soft Suitcase | heaviest on the Mac | 36 | 117 | 59 | 7 | 4 |
+  | 140 Well | heavy pad | 14 | 107 | 78 | 8 | 3 |
+  | 64 Unsettler | Classic, 4 unison | 32 | 90 | 45 | 8 | 1 |
+  | 165 Diamonds | Classic, 11 unison, wavetable | 14 | 90 | 61 | 8 | 1 |
+  | 27 Stone | Classic, 9 unison, wavetable | 2 | 92 | 79 | 8 | 1 |
+  | 131 Pad 1 | wavetable | 46 | 127 | 81 | 8 | 6 |
+  | 116 Bells and Sweep | dual scene, 4 unison, wavetable | 16 | 108 | 50 | 8 | 2 |
+  | 77 House Organ | dual scene | 35 | 127 | 74 | 8 | 5 |
+  | Bass 2 + reverb 2 (one voice) | reverb 2's cost | 34 | 55 | - | 1 | 0 |
+  | 2 Bass 2 (one voice) | the same without it | 14 | 34 | - | 1 | 0 |
+
+  (Measured with web/debug.html closed: its own reads reset the peaks; `fm1_cpu.py` now refuses to run beside it.)
+  What it says: every heavy patch runs past 90 % with 8 notes and sheds 1 to 6 voices; the effects cost much with no
+  note (Pad 1 46 %, Soft Suitcase 36 %, reverb 2 about 20 % of a block); the second core stays under the first (it
+  takes half the voices; the first does the other half, the scenes, the effects and waits). Voices are shed at **any one block** over 90 % (`app_overload`), where
+  FractalScope sheds only when the load stays high (its average over 95 %, or 8 blocks running): one late block now
+  costs a note.
+  **Phase 2 so far (docs/NEXT.md):** the factory bank's tables shrunk to 512 samples (216 KB, was 294; 78 KB of flash
+  free), every table named by its 1,024-sample CRC; RAM code 21.6 KB (was 25.5: the oscillators' and voice's
+  once-a-block maths moved to flash), the CPU the same within a point or two, the host renders bit for bit the same.
 - **S3: more of Surge's sounds**: wavetables (done: in the bank's flash, built in the arena), Window, String, the
   remaining filters, MSEG.
 - **S4: effects**: done but for XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai,

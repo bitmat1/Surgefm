@@ -33,7 +33,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `wt_resolve`); a user patch finds its table by CRC. A patch with tables parks the render (faded out, the arena let
   go) until `sfm_poll` (`app_loop`) has built them at the arena's start (128 KB at most, `SFM_WT_RAM`); the effects
   take the rest. A SysEx transfer with tables parks it too and receives them into the arena (`rx_tables`); a sent
-  bank writes each table once. Every table is at most 1024 samples (`SFM_WT_MAX0`); the bank takes turns by category
+  bank writes each table once. Every table is at most 512 samples (`SFM_WT_MAX0`), named by the CRC of its 1,024-sample form (`SFM_WT_ID0`, `sfm_fxp.c` `wt_end`), so patches saved before still find theirs; tables are found by that name alone (`wt_in`, `uwt_find`), and the user store writes "SFT2" (its samples' own CRC beside the name), still reading "SFT1"; the bank takes turns by category
   (a patch's folder), each category's wavetable patches first (`mkbank --wt-first`). The OSC page draws from a copy
   of the oscillator and its table checked against `sfm_gen` (reading them live while a patch loaded crashed the FM-1). The OSC page of a Wavetable oscillator has a fourth row, TABLE (`WTE`, `ID_WT`, `wt_turn` in `ui.c`): it steps
   through `wt_walk`'s list (`app.c`: the playing bank's "SFW1" tables, the built-in bank's, the user store's, each
@@ -45,7 +45,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
   renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
   (`voice_end`) on the first core. The hot path (`voice_dsp`, `osc_run` and its helpers, `filt_tick`, `ws_tick`) is
-  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (23.9 of 32 KB). It reaches flash code only through `SFM_FAR` (env, LFO,
+  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (21.6 of 32 KB; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
   `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
   `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
   bar shows `2C` while the second core runs. RAM is short (4.2 KB left).

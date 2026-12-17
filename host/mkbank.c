@@ -8,7 +8,7 @@
  * category has an equal share (a small one all it has): first the patches the FM-1 plays as Surge does (no LIMITED
  * flag but the effects'), each category's best first (with --wt-first, those with wavetables), then the others,
  * until there are COUNT. --skip leaves out the categories named ("Templates,MPE"). The wavetables
- * share KB (--wt, default 160) at most, each shrunk to SAMPLES (--wt-max, default 1024): a patch whose tables would
+ * share KB (--wt, default 160) at most, each shrunk to SAMPLES (--wt-max, default SFM_WT_MAX0: 512): a patch whose tables would
  * go past it is left out.
  * The file (little-endian): "SFB1", u16 count, u16 0, u32 offset[count + 1] from the file's start, then each patch as
  * sfm_patch_pack wrote it (its tables' offsets in it). At offset[count], when there are tables: "SFW1", u16 their
@@ -95,7 +95,7 @@ int main(int argc, char **argv)
 {
     static uint8_t buf[1 << 20], tmp[4096];
     static const char *src[MAXP];
-    int i, n = 0, cnt = 0, dropped = 0, more = 1, pass, wt_max = 1024, nwt = 0, wt_first = 0;
+    int i, n = 0, cnt = 0, dropped = 0, more = 1, pass, wt_max = (int)SFM_WT_MAX0, nwt = 0, wt_first = 0;
     const char *skip = 0;               /* categories left out, by folder name ("Templates,MPE") */
     long want;
     FILE *f;
