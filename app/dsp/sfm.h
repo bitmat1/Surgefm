@@ -66,6 +66,11 @@ void sfm_render(int32_t *lr, uint32_t n, float gain);
 /* the second core (fm1-base's plat_cpu2_run, plat_cpu2_wait): half the voices are rendered there, each block; 0, 0 for
  * one core (the default). From app_init */
 void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void));
+/* the CPU readout (app.c): a clock for timing the second core's jobs (plat_ticks24; 0: none), and the ticks it spent
+ * on voices since the last call (read in the audio interrupt, after sfm_render) */
+void sfm_set_clock(uint32_t (*ticks)(void));
+uint32_t sfm_cpu2_ticks(void);
+void sfm_arena_use(uint32_t *tables, uint32_t *all);   /* the arena's bytes: the wavetables', and all of it */
 
 /* for the screen */
 int sfm_active(void);                   /* voices sounding */

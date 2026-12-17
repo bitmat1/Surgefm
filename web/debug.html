@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SurgeFM's debug page (docs/TESTING.md section 4): the FM-1's live log and CPU, the screen as text, the crash
+     history with function names (symbols.json, written by every device build), on-screen controls, and "Compare
+     preset with original". Web MIDI with SysEx: Chrome or Edge, the FM-1 on USB. Serve the folder (python3 -m
+     http.server in web/) so symbols.json and renders/ can be read. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SurgeFM debug</title>
+<style>
+  :root { --bg: #151515; --panel: #393b45; --label: #979797; --text: #cdced4; --orange: #ff9000; --blue: #4aa3ff; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; margin: 0; }
+  header { background: var(--panel); padding: 8px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  header h1 { color: var(--orange); font-size: 18px; margin: 0; }
+  header a { color: var(--label); }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; padding: 14px; }
+  section { background: #1d1e22; border: 1px solid var(--panel); padding: 10px 12px; }
+  h2 { color: var(--orange); font-size: 14px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .05em; }
+  select, input, button { font: inherit; }
+  select, input[type=text] { background: #222; color: var(--text); border: 1px solid var(--panel); padding: 4px; }
+  button { background: var(--panel); color: var(--text); border: 0; padding: 5px 10px; margin: 2px; cursor: pointer; }
+  button.main { background: var(--orange); color: #000; font-weight: 600; }
+  button:active, button.on { background: var(--orange); color: #000; }
+  pre { margin: 0; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Menlo, monospace; }
+  #log { height: 260px; overflow-y: auto; background: #111; padding: 6px; }
+  #screen { min-height: 60px; background: #111; padding: 6px; }
+  #crashes { max-height: 260px; overflow-y: auto; background: #111; padding: 6px; }
+  canvas { background: #111; width: 100%; display: block; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+  .muted { color: var(--label); }
+  .keys button { width: 26px; padding: 18px 0 4px; font-size: 10px; }
+  .keys button.black { background: #000; color: var(--label); }
+  #cmpcan { height: auto; }
+  table { border-collapse: collapse; font-size: 12px; }
+  td, th { padding: 2px 8px; text-align: right; border-bottom: 1px solid #2a2b31; }
+  th { color: var(--label); font-weight: normal; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SurgeFM debug</h1>
+  <label class="muted">FM-1 <select id="port"></select></label>
+  <span id="status" class="muted">not connected</span>
+  <a href="librarian.html">librarian</a> <a href="loader.html">loader</a>
+</header>
+<main>
+  <section>
+    <h2>Log</h2>
+    <div class="row">
+      <input id="filter" type="text" placeholder="filter" size="16">
+      <button id="logsave">Save as text</button> <button id="logclear">Clear view</button>
+      <span class="muted" id="logn"></span>
+    </div>
+    <pre id="log"></pre>
+  </section>
+  <section>
+    <h2>CPU and voices</h2>
+    <canvas id="cpu" width="600" height="200"></canvas>
+    <div class="row muted" id="live">-</div>
+    <div class="row"><button id="stats">Read the debug stats (5-minute snapshots)</button></div>
+    <pre id="statsout" class="muted"></pre>
+  </section>
+  <section>
+    <h2>Screen</h2>
+    <div class="row"><button id="scr">Read the screen</button>
+      <label><input type="checkbox" id="listen"> say each change</label></div>
+    <pre id="screen"></pre>
+    <h2 style="margin-top:12px">Controls</h2>
+    <div class="row" id="btns"></div>
+    <div class="row" id="encs"></div>
+    <div class="row keys" id="keys"></div>
+    <div class="row"><span class="muted">MASTER</span> <input id="master" type="range" min="0" max="4096" value="2600">
+      <button id="masterpot">the pot's own</button></div>
+  </section>
+  <section>
+    <h2>Crashes</h2>
+    <div class="row">
+      <button id="crashread">Read the crash history</button> <button id="crashcopy">Copy report</button>
+      <button id="crashclear">Clear history</button> <button id="crashtest">Test crash</button>
+      <span class="muted" id="symst"></span>
+    </div>
+    <pre id="crashes"></pre>
+  </section>
+  <section style="grid-column: 1 / -1">
+    <h2>Compare preset with original</h2>
+    <p class="muted">Records the FM-1 playing the test phrase (14 s) from its USB audio, then plays it after Surge's
+      render of the same preset (<code>host/compare/compare_preset.sh NAME</code> puts it in <code>web/renders/</code>,
+      named as the patch). Turn MASTER up; the FM-1 must be the browser's audio input.</p>
+    <div class="row">
+      <label class="muted">Audio in <select id="ain"></select></label>
+      <button id="cmp" class="main">Compare preset with original</button>
+      <label class="muted">Surge's render <input id="surgefile" type="file" accept=".wav"></label>
+      <button id="playsurge">Play Surge</button> <button id="playfm1">Play FM-1</button>
+      <button id="playboth">Surge, then FM-1</button> <button id="savefm1">Save FM-1 WAV</button>
+    </div>
+    <div class="row muted" id="cmpst"></div>
+    <canvas id="cmpcan" width="1200" height="420"></canvas>
+    <table id="cmptab"></table>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const SF = [0x7D, 0x53, 0x46], LC = [0x7D, 0x4C, 0x43], LH = [0x7D, 0x4C, 0x48], LS = [0x7D, 0x4C, 0x53];
+const SR = [0x7D, 0x53, 0x52];
+const BTN = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"];
+const ENC = ["SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"];
+const WHY = ["", "misread a job", "a job late", "barred", "faulted", "no answer"];
+/* the test phrase: host/compare/phrase.py, host/engine_test.c */
+const PHRASE_S = 14, RATE = 44100;
+const EVENTS = [[0, 48, 100], [2, -48, 0], [4, 48, 100], [4, 52, 100], [4, 55, 100], [6, -48, 0], [6, -52, 0],
+  [6, -55, 0], [8, 72, 40], [9, -72, 0]];
+[60, 62, 64, 65, 67, 69, 71, 72].forEach((n, k) => EVENTS.push([10 + 0.25 * k, n, 100], [10.2 + 0.25 * k, -n, 0]));
+const PARTS = [["C3 held + release", 0, 4], ["C-E-G chord", 4, 8], ["C5 soft", 8, 10], ["run", 10, 14]];
+
+let midi = null, out = null, inp = null, btn = 0, keys = 0;
+let logLines = [], logSeq = -1, lastPatch = "", hist = [], syms = null, crashText = [];
+const waiters = [];
+
+/* ---------------------------------------------------------------- MIDI */
+function send(bytes) { if (out) out.send([0xF0, ...bytes, 0xF7]); }
+function onMessage(e) {
+  const d = Array.from(e.data);
+  if (d[0] !== 0xF0) return;
+  const body = d.slice(1, -1);
+  for (const w of waiters.slice()) if (w.test(body)) { w.got.push(body); if (w.done(body)) w.finish(); }
+  if (body[0] === 0x7D && body[1] === 0x53 && body[2] === 0x52 && body[3] === 16 && $("listen").checked)
+    sayLine(String.fromCharCode(...body.slice(5)));
+}
+/* frames whose body starts with head, until done(body) or secs */
+function ask(bytes, head, done, secs = 1.5) {
+  return new Promise((ok) => {
+    const w = { got: [], test: (b) => head.every((x, i) => b[i] === x), done };
+    const t = setTimeout(() => w.finish(), secs * 1000);
+    w.finish = () => { clearTimeout(t); const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1); ok(w.got); };
+    waiters.push(w);
+    send(bytes);
+  });
+}
+const ascii = (b, from) => String.fromCharCode(...b.slice(from));
+
+function listPorts() {
+  const sel = $("port"), had = sel.value;
+  sel.innerHTML = "";
+  for (const o of midi.outputs.values()) sel.add(new Option(o.name, o.name));
+  if (had) sel.value = had;
+  else for (const o of midi.outputs.values()) if (/SURGEFM|FM-1|FM1/i.test(o.name)) { sel.value = o.name; break; }
+  connect();
+}
+function connect() {
+  const name = $("port").value;
+  out = [...midi.outputs.values()].find((o) => o.name === name) || null;
+  for (const i of midi.inputs.values()) i.onmidimessage = null;
+  inp = [...midi.inputs.values()].find((i) => i.name === name) || [...midi.inputs.values()].find((i) => /SURGEFM|FM-1|FM1/i.test(i.name)) || null;
+  if (inp) inp.onmidimessage = onMessage;
+  $("status").textContent = out && inp ? "connected" : "no FM-1 port";
+}
+
+/* ---------------------------------------------------------------- log and CPU (app.c SysEx 0A, 0B) */
+async function pollLog() {
+  for (let more = true, n = 0; more && n < 4; n++) {
+    const all = logSeq < 0;
+    const s = Math.max(logSeq, 0);
+    const got = await ask([...SF, 0x0A, all ? 1 : 0, s & 0x7F, s >> 7 & 0x7F], [...SF, 0x7F, 0x0A], (b) => b[5] !== 0, 1);
+    more = false;
+    for (const b of got) {
+      if (b[5] === 0) {
+        const seq = b[6] | b[7] << 7, ds = b[8] | b[9] << 7 | b[10] << 14, t = ascii(b, 11);
+        if (seq === logSeq) continue;
+        logSeq = seq;
+        addLog((ds / 10).toFixed(1).padStart(7) + "  " + t);
+        const m = /^load (-?\d+) (.*)$/.exec(t);
+        if (m) lastPatch = m[2];
+      } else {
+        if (logSeq < 0) logSeq = b[6] | b[7] << 7;
+        more = b[5] === 2;
+      }
+    }
+  }
+}
+function addLog(line) {
+  logLines.push(line);
+  if (logLines.length > 5000) logLines.shift();
+  drawLog();
+}
+function drawLog() {
+  const f = $("filter").value.toLowerCase();
+  const shown = f ? logLines.filter((l) => l.toLowerCase().includes(f)) : logLines;
+  const el = $("log"), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+  el.textContent = shown.join("\n");
+  if (atEnd) el.scrollTop = el.scrollHeight;
+  $("logn").textContent = `${shown.length} lines`;
+}
+async function pollLive() {
+  const got = await ask([...SF, 0x0B], [...SF, 0x7F, 0x0B], () => true, 1);
+  if (!got.length) { $("live").textContent = "no answer (is SurgeFM running, a build with the debug page's SysEx?)"; return; }
+  const a = got[0].slice(7);
+  const r = { c0: a[0], c0pk: a[1], c1pk: a[2], v: a[3], vpk: a[4], shed: a[5] | a[6] << 7, patch: a[7] | a[8] << 7,
+    lim: a[9] | a[10] << 7, cpu2: a[11] & 1, parked: a[11] >> 1 & 1, why: a[11] >> 2 & 7, wt: a[12], stk: a[13] * 64 };
+  hist.push(r);
+  if (hist.length > 240) hist.shift();
+  $("live").textContent = `render ${r.c0}% (peak ${r.c0pk}%), second core ${r.cpu2 ? r.c1pk + "%" : "off" +
+    (r.why ? ": " + WHY[r.why] : "")}, voices ${r.v} (peak ${r.vpk}), shed ${r.shed}, patch ${r.patch}` +
+    `${lastPatch ? " " + lastPatch : ""}, LIMITED ${r.lim.toString(16)}, tables ${r.wt} KB` +
+    `${r.parked ? ", parked" : ""}, its stack ${r.stk} B`;
+  drawCpu();
+}
+function drawCpu() {
+  const c = $("cpu"), g = c.getContext("2d"), w = c.width, h = c.height;
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = "#333";
+  for (const p of [25, 50, 75, 100]) { const y = h - p / 120 * h; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+  g.fillStyle = "#979797"; g.font = "10px system-ui";
+  g.fillText("100%", 2, h - 100 / 120 * h - 2);
+  const line = (key, col, scale) => {
+    g.strokeStyle = col; g.beginPath();
+    hist.forEach((r, i) => { const x = w - (hist.length - 1 - i) * (w / 240), y = h - r[key] * scale;
+      if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.stroke();
+  };
+  line("c0pk", "#ff9000", h / 120);
+  line("c1pk", "#4aa3ff", h / 120);
+  line("vpk", "#7fd17f", h / 10);
+  g.fillStyle = "#ff9000"; g.fillText("render %", w - 160, 12);
+  g.fillStyle = "#4aa3ff"; g.fillText("core 2 %", w - 110, 12);
+  g.fillStyle = "#7fd17f"; g.fillText("voices", w - 58, 12);
+}
+async function readStats() {
+  const got = await ask(LS, LS, (b) => ascii(b, 3).startsWith("end"), 4);
+  $("statsout").textContent = got.map((b) => ascii(b, 3)).join("\n") || "no answer";
+}
+
+/* ---------------------------------------------------------------- the screen (the screen reader: fm1-reader) */
+async function readScreen() {
+  send([...SR, 1, 1]);
+  await new Promise((r) => setTimeout(r, 200));
+  const got = await ask([...SR, 3], [...SR, 16], () => false, 0.8);
+  $("screen").textContent = got.map((b) => ascii(b, 5)).join("\n") || "(nothing said)";
+}
+function sayLine(t) { $("screen").textContent = (t + "\n" + $("screen").textContent).slice(0, 2000); }
+setInterval(() => { if ($("listen").checked) send([...SR, 1, 1]); }, 2000);
+
+/* ---------------------------------------------------------------- controls (fm1-base remote frames F0 7D 4C 43) */
+function sendBtns() { send([...LC, 1, btn & 0x7F, btn >> 7 & 0x7F]); }
+function sendKeys() { send([...LC, 2, keys & 0x7F, keys >> 7 & 0x7F, keys >> 14 & 0x7F, keys >> 21 & 0x7F]); }
+let screenTimer = 0;
+function afterAction() { clearTimeout(screenTimer); screenTimer = setTimeout(readScreen, 350); }
+function holdButton(el, down, up) {
+  el.onpointerdown = (e) => { el.setPointerCapture(e.pointerId); down(); };
+  el.onpointerup = el.onpointercancel = () => { up(); afterAction(); };
+}
+BTN.forEach((n, k) => {
+  const b = document.createElement("button");
+  b.textContent = n;
+  holdButton(b, () => { btn |= 1 << k; sendBtns(); }, () => { btn &= ~(1 << k); sendBtns(); });
+  $("btns").append(b);
+});
+ENC.forEach((n, k) => {
+  const s = document.createElement("span");
+  s.innerHTML = `<span class="muted">${n}</span>`;
+  for (const [t, d] of [["-", -1], ["+", 1]]) {
+    const b = document.createElement("button");
+    b.textContent = t;
+    b.onclick = (e) => { send([...LC, 3, k, 64 + d * (e.shiftKey ? 10 : 1)]); afterAction(); };
+    s.append(b);
+  }
+  $("encs").append(s);
+});
+const NAMES = ["F", "F#", "G", "G#", "A", "A#", "B", "C", "C#", "D", "D#", "E"];
+for (let k = 0; k < 27; k++) {
+  const b = document.createElement("button"), nm = NAMES[k % 12];
+  b.textContent = nm;
+  if (nm.includes("#")) b.className = "black";
+  holdButton(b, () => { keys |= 1 << k; sendKeys(); }, () => { keys &= ~(1 << k); sendKeys(); });
+  $("keys").append(b);
+}
+$("master").oninput = () => { const v = Number($("master").value); send([...LC, 4, v & 0x7F, v >> 7]); };
+$("masterpot").onclick = () => send([...LC, 4, 4097 & 0x7F, 4097 >> 7]);
+
+/* ---------------------------------------------------------------- crashes, named from symbols.json */
+async function loadSyms() {
+  try {
+    const j = await (await fetch("symbols.json", { cache: "no-store" })).json();
+    syms = j.symbols.sort((a, b) => a[0] - b[0]);
+    $("symst").textContent = `symbols: ${syms.length}, from ${j.elf} built ${new Date(j.built * 1000).toLocaleString()}`;
+  } catch (e) {
+    $("symst").textContent = "no symbols.json (a device build writes it; serve web/ over http)";
+  }
+}
+function symName(a) {
+  if (!syms) return "";
+  let lo = 0, hi = syms.length - 1, best = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (syms[m][0] <= a) { best = m; lo = m + 1; } else hi = m - 1; }
+  for (let i = best; i >= 0 && i > best - 8; i--) {      /* (inside a sized symbol, else the nearest) */
+    const [v, sz, nm] = syms[i];
+    if (!sz || a < v + sz) return `${nm} +0x${(a - v).toString(16)}`;
+  }
+  return "?";
+}
+async function readCrashes() {
+  const got = await ask(LH, LH, (b) => ascii(b, 3).startsWith("end"), 3);
+  crashText = [];
+  for (const b of got) {
+    const t = ascii(b, 3);
+    if (t.startsWith("crash")) {
+      const f = {};
+      t.replace(/(\w+) ([0-9A-Fa-f/]+)/g, (_, k, v) => { f[k] = v; });
+      const pc = parseInt(f.pc, 16), rets = parseInt(f.rets, 16);
+      crashText.push(`${t}`, `  pc   ${f.pc}  ${symName(pc)}`, `  rets ${f.rets}  ${symName(rets)}`);
+    } else crashText.push(t);
+  }
+  $("crashes").textContent = crashText.join("\n") || "no answer";
+}
+$("crashread").onclick = readCrashes;
+$("crashcopy").onclick = () => navigator.clipboard.writeText([`SurgeFM crash report, ${$("symst").textContent}`, ...crashText].join("\n"));
+$("crashclear").onclick = async () => {
+  if (!confirm("Erase the FM-1's crash history?")) return;
+  const got = await ask([...LH, 0x43, 0x4C, 0x52], LH, () => true, 3);
+  $("crashes").textContent = got.map((b) => ascii(b, 3)).join("\n") || "no answer";
+};
+$("crashtest").onclick = async () => {
+  if (!confirm("Crash the FM-1 on purpose? It restarts; then read the crash history.")) return;
+  send([...SF, 0x0C, 0x43, 0x52, 0x41, 0x53, 0x48]);
+  $("crashes").textContent = "crashed on purpose: it restarts; reading the history in 8 s...";
+  setTimeout(readCrashes, 8000);
+};
+
+/* ---------------------------------------------------------------- compare preset with original */
+let fm1Buf = null, surgeBuf = null, actx = null;
+async function listAudio() {
+  try { await navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop())); } catch (e) { /* (names need a grant) */ }
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+  const sel = $("ain");
+  sel.innerHTML = "";
+  for (const d of devs) sel.add(new Option(d.label || d.deviceId, d.deviceId));
+  for (const d of devs) if (/SURGEFM|FM-1|FM1/i.test(d.label)) { sel.value = d.deviceId; break; }
+}
+function ctx() { if (!actx) actx = new AudioContext({ sampleRate: RATE }); return actx; }
+async function record() {
+  const a = ctx();
+  await a.resume();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: $("ain").value },
+    echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: RATE } });
+  const src = a.createMediaStreamSource(stream), proc = a.createScriptProcessor(4096, 2, 2);
+  const chunks = [];
+  proc.onaudioprocess = (e) => {
+    const l = e.inputBuffer.getChannelData(0), r = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : l;
+    const m = new Float32Array(l.length);
+    for (let i = 0; i < l.length; i++) m[i] = 0.5 * (l[i] + r[i]);
+    chunks.push(m);
+  };
+  src.connect(proc);
+  proc.connect(a.destination);
+  const t0 = performance.now() + 500;
+  for (const [t, n, v] of EVENTS) out.send(n >= 0 ? [0x90, n, v] : [0x80, -n, 0], t0 + t * 1000);
+  await new Promise((r) => setTimeout(r, (PHRASE_S + 1) * 1000 + 600));
+  out.send([0xB0, 123, 0]);
+  proc.disconnect(); src.disconnect();
+  stream.getTracks().forEach((t) => t.stop());
+  const n = chunks.reduce((s, c) => s + c.length, 0), x = new Float32Array(n);
+  let o = 0;
+  for (const c of chunks) { x.set(c, o); o += c.length; }
+  return x;
+}
+async function surgeRender() {
+  if ($("surgefile").files[0]) return decodeWav(await $("surgefile").files[0].arrayBuffer());
+  const name = lastPatch.trim();
+  if (!name) return null;
+  try {
+    const r = await fetch(`renders/${encodeURIComponent(name)}.wav`, { cache: "no-store" });
+    return r.ok ? decodeWav(await r.arrayBuffer()) : null;
+  } catch (e) { return null; }
+}
+function decodeWav(buf) {                                  /* mono float: PCM 16/24, float 32 */
+  const v = new DataView(buf);
+  let i = 12, fmt = null, data = null;
+  while (i + 8 <= v.byteLength) {
+    const id = String.fromCharCode(v.getUint8(i), v.getUint8(i + 1), v.getUint8(i + 2), v.getUint8(i + 3)), n = v.getUint32(i + 4, true);
+    if (id === "fmt ") fmt = { tag: v.getUint16(i + 8, true), ch: v.getUint16(i + 10, true), bits: v.getUint16(i + 22, true) };
+    if (id === "data") data = [i + 8, n];
+    i += 8 + n + (n & 1);
+  }
+  if (!fmt || !data) return null;
+  const bps = fmt.bits / 8, frames = Math.floor(data[1] / (bps * fmt.ch)), x = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let s = 0;
+    for (let c = 0; c < fmt.ch; c++) {
+      const p = data[0] + (f * fmt.ch + c) * bps;
+      s += fmt.tag === 3 ? v.getFloat32(p, true) : bps === 2 ? v.getInt16(p, true) / 32768
+        : ((v.getUint8(p) | v.getUint8(p + 1) << 8 | v.getInt8(p + 2) << 16) / 8388608);
+    }
+    x[f] = s / fmt.ch;
+  }
+  return x;
+}
+function onsetAlign(x, len) {
+  let pk = 0;
+  for (const s of x) pk = Math.max(pk, Math.abs(s));
+  let i = 0;
+  while (i < x.length && Math.abs(x[i]) < pk * 0.01) i++;
+  const y = new Float32Array(len);
+  y.set(x.subarray(i, i + len));
+  return y;
+}
+function fftPow(frame) {                                   /* radix-2, in place: power of bins 0..N/2 */
+  const N = frame.length, re = Float32Array.from(frame), im = new Float32Array(N);
+  for (let i = 1, j = 0; i < N; i++) {
+    let b = N >> 1;
+    for (; j & b; b >>= 1) j ^= b;
+    j ^= b;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; }
+  }
+  for (let len = 2; len <= N; len <<= 1) {
+    const a = -2 * Math.PI / len;
+    for (let i = 0; i < N; i += len)
+      for (let k = 0; k < len / 2; k++) {
+        const c = Math.cos(a * k), s = Math.sin(a * k), p = i + k, q = p + len / 2;
+        const tr = re[q] * c - im[q] * s, ti = re[q] * s + im[q] * c;
+        re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
+      }
+  }
+  const P = new Float32Array(N / 2 + 1);
+  for (let k = 0; k <= N / 2; k++) P[k] = re[k] * re[k] + im[k] * im[k];
+  return P;
+}
+const NFFT = 2048, HOP = 512, win = Float32Array.from({ length: NFFT }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / NFFT));
+function spectrogram(x) {
+  const out = [];
+  for (let i = 0; i + NFFT <= x.length; i += HOP) {
+    const f = new Float32Array(NFFT);
+    for (let k = 0; k < NFFT; k++) f[k] = x[i + k] * win[k];
+    out.push(fftPow(f));
+  }
+  return out;
+}
+const dB = (p) => 10 * Math.log10(Math.max(p, 1e-12));
+function drawSpec(g, S, x0, w, h, top, title) {
+  const img = g.createImageData(w, h), bins = NFFT / 2;
+  for (let y = 0; y < h; y++) {
+    const f = 30 * Math.pow(RATE / 2 / 30, 1 - y / h), b = Math.min(bins, Math.round(f / RATE * NFFT));
+    for (let xx = 0; xx < w; xx++) {
+      const col = S[Math.floor(xx / w * S.length)];
+      const t = Math.max(0, Math.min(1, (dB(col[b]) - (top - 90)) / 90));
+      const o = (y * w + xx) * 4;
+      img.data[o] = 255 * Math.min(1, t * 1.6); img.data[o + 1] = 255 * Math.max(0, t * 1.4 - 0.4);
+      img.data[o + 2] = 255 * Math.max(0, 0.6 - Math.abs(t - 0.35)); img.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(img, x0, 20);
+  g.fillStyle = "#cdced4"; g.font = "13px system-ui"; g.fillText(title, x0 + 4, 14);
+  g.fillStyle = "#979797"; g.font = "10px system-ui";
+  for (const f of [100, 1000, 10000]) g.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x0 + 2, 20 + h * (1 - Math.log(f / 30) / Math.log(RATE / 2 / 30)));
+  for (const [, s] of PARTS) { g.fillRect(x0 + s / PHRASE_S * w, 20, 1, h); }
+}
+function partMeasures(S, a, b) {
+  const i0 = Math.floor(a * RATE / HOP), i1 = Math.min(S.length, Math.floor(b * RATE / HOP));
+  let tot = 0, cen = 0, hf = 0;
+  const env = [];
+  for (let i = i0; i < i1; i++) {
+    let e = 0;
+    S[i].forEach((p, k) => { e += p; cen += p * k * RATE / NFFT; if (k * RATE / NFFT > 16000) hf += p; });
+    tot += e;
+    env.push(dB(e));
+  }
+  return { level: dB(tot / Math.max(1, i1 - i0)), cen: cen / Math.max(tot, 1e-20), hf: dB(hf) - dB(tot), env };
+}
+function corr(a, b) {
+  const n = Math.min(a.length, b.length), ma = a.slice(0, n).reduce((s, x) => s + x, 0) / n, mb = b.slice(0, n).reduce((s, x) => s + x, 0) / n;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < n; i++) { const da = a[i] - ma, db_ = b[i] - mb; sab += da * db_; saa += da * da; sbb += db_ * db_; }
+  return sab / Math.sqrt(saa * sbb || 1);
+}
+async function compare() {
+  if (!out) return;
+  const st = $("cmpst");
+  st.textContent = `recording the FM-1 playing the phrase (${PHRASE_S} s)...`;
+  $("cmp").disabled = true;
+  try {
+    const x = await record();
+    const len = PHRASE_S * RATE;
+    fm1Buf = onsetAlign(x, len);
+    await pollLog();
+    const s = await surgeRender();
+    surgeBuf = s ? onsetAlign(s, len) : null;
+    st.textContent = surgeBuf ? `${lastPatch}: the FM-1 against Surge's render` :
+      `no Surge render for "${lastPatch}": run host/compare/compare_preset.sh, or pick its WAV`;
+    const c = $("cmpcan"), g = c.getContext("2d");
+    g.fillStyle = "#111"; g.fillRect(0, 0, c.width, c.height);
+    const SF1 = spectrogram(fm1Buf), SS = surgeBuf ? spectrogram(surgeBuf) : null;
+    let top = -1e9;
+    for (const col of SS || SF1) for (const p of col) top = Math.max(top, dB(p));
+    const w = c.width / 2 - 6, h = c.height - 24;
+    if (SS) drawSpec(g, SS, 0, w, h, top, "Surge XT");
+    drawSpec(g, SF1, c.width / 2 + 6, w, h, top, "FM-1");
+    const rows = ["<tr><th></th><th>level dB</th><th>envelope r</th><th>brightness Hz</th><th>above 16 kHz dB</th></tr>"];
+    for (const [nm, a, b] of PARTS) {
+      const f = partMeasures(SF1, a, b), r = SS ? partMeasures(SS, a, b) : null;
+      rows.push(`<tr><th>${nm}</th><td>${r ? (f.level - r.level).toFixed(1) : f.level.toFixed(1)}</td>` +
+        `<td>${r ? corr(r.env, f.env).toFixed(2) : "-"}</td><td>${r ? r.cen.toFixed(0) + " → " : ""}${f.cen.toFixed(0)}</td>` +
+        `<td>${r ? r.hf.toFixed(0) + " → " : ""}${f.hf.toFixed(0)}</td></tr>`);
+    }
+    $("cmptab").innerHTML = rows.join("");
+  } catch (e) {
+    st.textContent = "not recorded: " + e.message;
+  }
+  $("cmp").disabled = false;
+}
+function play(x) {
+  if (!x) return Promise.resolve();
+  const a = ctx(), b = a.createBuffer(1, x.length, RATE);
+  b.copyToChannel(x, 0);
+  const s = a.createBufferSource();
+  s.buffer = b; s.connect(a.destination); s.start();
+  return new Promise((r) => { s.onended = r; });
+}
+function wavBlob(x) {
+  const b = new ArrayBuffer(44 + x.length * 4), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + x.length * 4, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 3, true);
+  v.setUint16(22, 1, true); v.setUint32(24, RATE, true); v.setUint32(28, RATE * 4, true); v.setUint16(32, 4, true);
+  v.setUint16(34, 32, true); w(36, "data"); v.setUint32(40, x.length * 4, true);
+  x.forEach((s, i) => v.setFloat32(44 + i * 4, s, true));
+  return new Blob([b], { type: "audio/wav" });
+}
+function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+$("cmp").onclick = compare;
+$("playsurge").onclick = () => play(surgeBuf);
+$("playfm1").onclick = () => play(fm1Buf);
+$("playboth").onclick = async () => { await play(surgeBuf); await play(fm1Buf); };
+$("savefm1").onclick = () => fm1Buf && download(wavBlob(fm1Buf), `${lastPatch || "fm1"}_fm1.wav`);
+$("logsave").onclick = () => download(new Blob([logLines.join("\n") + "\n"], { type: "text/plain" }), "surgefm-log.txt");
+$("logclear").onclick = () => { logLines = []; drawLog(); };
+$("filter").oninput = drawLog;
+$("scr").onclick = readScreen;
+$("stats").onclick = readStats;
+$("port").onchange = connect;
+
+/* ---------------------------------------------------------------- start */
+loadSyms();
+if (!navigator.requestMIDIAccess) {
+  $("status").textContent = "this browser has no Web MIDI: use Chrome or Edge";
+} else {
+  navigator.requestMIDIAccess({ sysex: true }).then((m) => {
+    midi = m;
+    midi.onstatechange = listPorts;
+    listPorts();
+    listAudio();
+    let busy = false;
+    setInterval(async () => {
+      if (!out || !inp || busy) return;
+      busy = true;
+      try { await pollLog(); await pollLive(); } finally { busy = false; }
+    }, 500);
+  }, () => { $("status").textContent = "MIDI access was refused: allow it (SysEx too) and reload"; });
+}
+</script>
+</body>
+</html>

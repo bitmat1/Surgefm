@@ -1315,6 +1315,21 @@ void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void))
     cpu2_wait = wait;
 }
 
+static uint32_t (*tick_fn)(void);       /* the CPU readout's clock (plat_ticks24), 0: none */
+static volatile uint32_t c2_ticks;      /* the second core's time in its jobs since sfm_cpu2_ticks last read it */
+void sfm_set_clock(uint32_t (*ticks)(void)) { tick_fn = ticks; }
+uint32_t sfm_cpu2_ticks(void)
+{
+    uint32_t t = c2_ticks;
+    c2_ticks = 0;
+    return t;
+}
+void sfm_arena_use(uint32_t *tables, uint32_t *all)
+{
+    *tables = wt_bytes;
+    *all = ar_bytes;
+}
+
 /* the second core's job: its voices into its own buffers */
 SFM_HOT static void voices_job(uint32_t arg)
 {
@@ -1327,6 +1342,15 @@ SFM_HOT static void voices_job(uint32_t arg)
         voice_t *v = job_v[i];
         voice_dsp(v, w, w->out[v->sc][0], w->out[v->sc][1]);
     }
+}
+
+/* the job as the second core runs it (flash code: it reaches the clock), timed for the CPU readout */
+static void voices_job_timed(uint32_t arg)
+{
+    uint32_t t0 = tick_fn ? tick_fn() : 0u;
+    SFM_FAR(voices_job)(arg);
+    if (tick_fn)
+        c2_ticks += tick_fn() - t0;
 }
 
 /* the block's voices: every other one to the second core when there is one, the rest here; then their note changes */
@@ -1343,7 +1367,7 @@ static void voices_block(void)
                 mine[n++] = &vo[i];
         }
     job_n = nj;
-    two = nj && cpu2_run(SFM_FAR(voices_job), 0);
+    two = nj && cpu2_run(voices_job_timed, 0);
     for (i = 0; i < n; i++)
         SFM_FAR(voice_dsp)(mine[i], &work[0], scn[mine[i]->sc].out[0], scn[mine[i]->sc].out[1]);
     if (nj) {

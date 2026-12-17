@@ -1,6 +1,6 @@
 # Testing SurgeFM against Surge, automatically
 
-Planning only: nothing here is built. This plan covers:
+Built (phase 1 of [NEXT.md](NEXT.md)); not yet tried with an FM-1 connected. This covers:
 - comparing one preset with Surge's, on request;
 - installing a build;
 - reading what went wrong;
@@ -64,8 +64,15 @@ envelope, the level and the pitch.
 
 The preset is rendered twice in Surge, so random parts (noise, random LFOs, drift) are not mistaken for differences.
 
-**Building `surgepy`:** `cmake -B build -DSURGE_BUILD_PYTHON_BINDINGS=ON && cmake --build build --target surgepy`, in
-a full clone of Surge with its submodules. If that fails, the Surge XT plugin in Ableton (AbletonMCP: load the
+**Running it:** `host/compare/compare_preset.sh NAME` does every step (the FM-1's only when it is connected) and puts
+Surge's render in `web/renders/` for the debug page. Its Python is `build/cmpenv`:
+`python3 -m venv build/cmpenv && build/cmpenv/bin/pip install numpy matplotlib mido python-rtmidi sounddevice`.
+
+**Building `surgepy`:** a clone of Surge in `build/surge` with its submodules but JUCE's, then
+`cmake -S build/surge -B build/surge-build -DCMAKE_BUILD_TYPE=Release -DSURGE_BUILD_PYTHON_BINDINGS=ON
+-DSURGE_SKIP_JUCE_FOR_RACK=ON -DSURGE_BUILD_TESTRUNNER=OFF -DSURGE_BUILD_XT=OFF -DSURGE_BUILD_FX=OFF
+-DSURGE_BUILD_CLAP=OFF && cmake --build build/surge-build --target surgepy` (about 10 minutes); `render_surge.py` finds
+it there. It must match build/cmpenv's Python (3.12 here). If that fails, the Surge XT plugin in Ableton (AbletonMCP: load the
 patch, record the track) or the standalone with `/patch/load` over OSC takes its place.
 
 ## 2. Installing a build automatically
@@ -87,7 +94,9 @@ patch, record the track) or the standalone with `/patch/load` over OSC takes its
 The 7 bytes of the app's own (`APP_STATS`) could hold: CPU % on each core, voices, voices shed, patch number and
 LIMITED flags.
 
-**A log channel** (`APP_LOG`, `F0 7D 4C 47 F7`: lines of up to 40 characters, read on request). SurgeFM would write:
+**A log channel** (`APP_LOG`, `F0 7D 4C 47 F7`: lines of up to 40 characters, read on request; SurgeFM's own SysEx
+`0A` gives the lines after a sequence number without clearing the platform's maxima, `0B` the live CPU and voices, `0C
+"CRASH"` a deliberate crash: app.c "debugging"). SurgeFM writes:
 - each patch load: the patch, its LIMITED flags, its tables and arena use, how long the load took, and whether the
   render parked;
 - each overload: the render's time, voices, and voices shed;

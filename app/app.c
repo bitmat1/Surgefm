@@ -472,6 +472,195 @@ void app_say(const char *a, const char *b)
     ui.dirty_top = 1;
 }
 
+/* ================================================================ debugging (docs/TESTING.md section 3)
+ * The log: a ring of recent lines (patch loads, overloads, the second core, SysEx transfers, the user wavetable
+ * store), read over USB-MIDI two ways: fm1-base's readout (APP_LOG, F0 7D 4C 47 F7: every line, "<s> <text>"), and
+ * SurgeFM's own SysEx 0A (the lines after a sequence number: web/debug.html polls it without clearing the platform's
+ * maxima, as the readout does). The CPU: each block's render time (the first core, waiting for the second included)
+ * and the second core's time in its jobs, in % of the block; their peaks for the live readout (SysEx 0B) and for the
+ * debug stats' 7 bytes (APP_STATS, fm1.toml debug_stats). Main loop, but the CPU's counters (audio interrupt). */
+#define DLOG_N 24u
+#define DLOG_W 34u                      /* a line's characters: with SysEx 0A's 5 bytes of sequence and time, 39 */
+typedef struct {
+    uint16_t seq;
+    uint32_t ds;                        /* plat_ms / 100 */
+    char t[DLOG_W + 1u];
+} dlog_t;
+static dlog_t dlog[DLOG_N] PLAT_POOL;
+static uint16_t dlog_seq;               /* the newest line's sequence number (1 up; 0: none yet) */
+
+static struct {
+    volatile uint8_t c0, c0_pk, c1_pk, v_pk, st_c0, st_c1, st_v;   /* % of the block; voices (live and stats peaks) */
+    volatile uint32_t over, shed;       /* overloads, voices shed (app_overload) */
+    uint32_t over_seen, over_ms, st_n;
+    volatile uint8_t over_pk;           /* the worst block among the overloads not yet logged */
+    int load_i, load_wait, load_park, cpu2_was, gave_was;
+    uint32_t load_ms, cpu2_stk;
+} dbg;
+
+/* a line into the ring: the format's %d and %x take a, b, c, d4 in turn, %s takes str, %% is % */
+static void dlog_put(const char *f, int32_t a, int32_t b, int32_t c, int32_t d4, const char *str)
+{
+    dlog_t *l = &dlog[++dlog_seq % DLOG_N];
+    char *e = l->t, *end = l->t + DLOG_W;
+    int32_t v[4] = {a, b, c, d4};
+    int k = 0;
+    if (!dlog_seq)
+        l = &dlog[++dlog_seq % DLOG_N], e = l->t, end = l->t + DLOG_W;   /* (0 means none) */
+    for (; *f && e < end; f++) {
+        if (*f != '%' || !f[1]) {
+            *e++ = *f;
+            continue;
+        }
+        f++;
+        if (*f == '%')
+            *e++ = '%';
+        else if (*f == 's') {
+            const char *q = str ? str : "";
+            while (*q && e < end)
+                *e++ = *q++;
+        } else if (k < 4) {
+            uint32_t x = (uint32_t)v[k++], d, base = *f == 'x' ? 16u : 10u;
+            char dg[11];
+            int n = 0;
+            if (base == 10u && v[k - 1] < 0) {
+                *e++ = '-';
+                x = (uint32_t)-v[k - 1];
+            }
+            do {
+                d = x % base;
+                dg[n++] = (char)(d < 10u ? '0' + d : 'A' + d - 10u);
+                x /= base;
+            } while (x && n < 11);
+            while (n && e < end)
+                *e++ = dg[--n];
+        }
+    }
+    *e = 0;
+    l->seq = dlog_seq;
+    l->ds = plat_ms() / 100u;
+}
+
+#ifdef APP_LOG
+void app_log(void (*line)(const char *t))
+{
+    uint32_t i;
+    for (i = DLOG_N - 1u; i < DLOG_N; i--) {   /* the oldest first */
+        const dlog_t *l = &dlog[(uint16_t)(dlog_seq - i) % DLOG_N];
+        char b[41], *e = b;
+        uint32_t s = l->ds / 10u, d = 100000u;
+        const char *q = l->t;
+        if (!l->seq || l->seq != (uint16_t)(dlog_seq - i) || dlog_seq < i + 1u)
+            continue;
+        while (d > s && d > 1u)
+            d /= 10u;
+        for (; d; d /= 10u)
+            *e++ = (char)('0' + s / d % 10u);
+        *e++ = ' ';
+        while (*q && e < b + 40)
+            *e++ = *q++;
+        *e = 0;
+        line(b);
+    }
+}
+#endif
+
+/* the block's CPU, from app_render (audio interrupt): render ticks and the second core's, n frames */
+static void dbg_cpu(uint32_t t0, uint32_t t1, uint32_t n)
+{
+    uint32_t b = n * (PLAT_TICKS_PER_US * 1000000u / 44100u), p0, p1;
+    uint8_t v = (uint8_t)sfm_active();
+    if (!b)
+        return;
+    p0 = t0 * 100u / b, p1 = t1 * 100u / b;
+    p0 = p0 > 255u ? 255u : p0, p1 = p1 > 255u ? 255u : p1;
+    dbg.c0 = (uint8_t)p0;
+    if (p0 > dbg.c0_pk) dbg.c0_pk = (uint8_t)p0;
+    if (p1 > dbg.c1_pk) dbg.c1_pk = (uint8_t)p1;
+    if (v > dbg.v_pk) dbg.v_pk = v;
+    if (p0 > dbg.st_c0) dbg.st_c0 = (uint8_t)p0;
+    if (p1 > dbg.st_c1) dbg.st_c1 = (uint8_t)p1;
+    if (v > dbg.st_v) dbg.st_v = v;
+}
+
+#ifdef APP_STATS
+/* the debug stats' 7 bytes (APP_STATS_LAYOUT): the peaks of the last 5 minutes (the snapshot's period): CPU % on each
+ * core, voices; the voices shed since the start; the patch playing and its LIMITED flags (LIM_OSC .. LIM_MPE) */
+void app_stats(uint8_t out[PLAT_STATS_APP])
+{
+    uint32_t sh = dbg.shed;
+    out[0] = dbg.st_c0, out[1] = dbg.st_c1, out[2] = dbg.st_v;
+    out[3] = (uint8_t)(sh < 255u ? sh : 255u);
+    out[4] = (uint8_t)ui.patch, out[5] = (uint8_t)((uint32_t)ui.patch >> 8);
+    out[6] = (uint8_t)sfm_patch.limited;
+    if (++dbg.st_n >= 300u)             /* (once a second) */
+        dbg.st_n = 0, dbg.st_c0 = dbg.st_c1 = dbg.st_v = 0;
+}
+int app_stats_quiet(void) { return sfm_active() == 0 && sfm_arp_playing() < 0; }
+#endif
+
+/* a patch load begins (i: the patch, -1 from SysEx): app_loop logs it when the render has it */
+static void dbg_load(int i)
+{
+    dbg.load_i = i;
+    dbg.load_wait = 1;
+    dbg.load_park = 0;
+    dbg.load_ms = plat_ms();
+}
+
+/* the main loop's part: a load done, overloads, the second core's state */
+static void dbg_poll(void)
+{
+    uint32_t now = plat_ms();
+    if (dbg.load_wait) {
+        if (sfm_parked())
+            dbg.load_park = 1;
+        if (sfm_loaded()) {
+            uint32_t tb, all;
+            int sc, o, nt = 0;
+            for (sc = 0; sc < 2; sc++)
+                for (o = 0; o < 3; o++)
+                    nt += sfm_patch.wt[sc][o].crc != 0u;
+            sfm_arena_use(&tb, &all);
+            dbg.load_wait = 0;
+            (void)all;
+            dlog_put("load %d %s", dbg.load_i, 0, 0, 0, sfm_patch.name);
+            dlog_put(dbg.load_park ? " lim %x wt %d %dK %dms parked" : " lim %x wt %d %dK %dms",
+                     (int32_t)sfm_patch.limited, nt, (int32_t)((tb + 1023u) / 1024u), (int32_t)(now - dbg.load_ms), 0);
+        }
+    }
+    if (dbg.over != dbg.over_seen && now - dbg.over_ms >= 1000u) {
+        dlog_put("overload x%d cpu %d%% v%d shed %d", (int32_t)(dbg.over - dbg.over_seen), dbg.over_pk,
+                 sfm_active(), (int32_t)dbg.shed, 0);
+        dbg.over_seen = dbg.over;
+        dbg.over_ms = now;
+        dbg.over_pk = 0;
+    }
+    {
+        int on = plat_cpu2_on(), g = plat_cpu2_gave_up();
+        uint32_t stk = plat_cpu2_stack();
+        if (on != dbg.cpu2_was || g != dbg.gave_was) {
+            static const char *const why[6] = {"", "misread a job", "a job late", "barred", "faulted", "no answer"};
+            dlog_put(on ? "cpu2 on stk %d" : "cpu2 off: %s stk %d", (int32_t)stk, 0, 0, 0,
+                     why[g >= 0 && g < 6 ? g : 0]);
+            dbg.cpu2_was = on, dbg.gave_was = g;
+        }
+        if (stk >= dbg.cpu2_stk + 256u) {   /* its deepest stack, each 256 bytes deeper */
+            dbg.cpu2_stk = stk;
+            dlog_put("cpu2 stack %d of %d", (int32_t)stk, 4096, 0, 0, 0);
+        }
+    }
+}
+
+/* a deliberate crash for testing the crash history and its names (SysEx 0C "CRASH"): a call to address 0, outside
+ * the PC limit (felucca-bsp fm1_guard.h): pc 0, rets inside this function */
+__attribute__((noinline)) static void dbg_test_crash(void)
+{
+    void (*volatile f)(void) = 0;
+    dlog_put("test crash", 0, 0, 0, 0, 0);
+    f();
+}
+
 /* ================================================================ settings */
 typedef struct {
     uint32_t magic;                     /* "SFS2" ("SFS1": the first four alone) */
@@ -520,6 +709,7 @@ static int load_now(int i)
         sfm_patch_init(&stage);
     wt_resolve(&stage, i < (int)bank_n ? bank : 0, bank_len);
     ui.scene = (int)stage.v[G_SCENE_ACTIVE] == 1;
+    dbg_load(i);
     sfm_load(&stage);
     return 1;
 }
@@ -704,6 +894,7 @@ static int uwt_keep(void)
             ;
         if (k == UWT_N) {
             uwt_pend = i;
+            dlog_put("uwt full", 0, 0, 0, 0, 0);
             return 1;
         }
         n = (uint32_t)w.size * w.frames * 2u;
@@ -713,13 +904,20 @@ static int uwt_keep(void)
         h[12] = (uint8_t)w.flags, h[13] = (uint8_t)(w.flags >> 8), h[14] = h[15] = 0;
         if (plat_data_erase(UWT_BASE + 4096u * (uint32_t)k) ||
             plat_data_write(UWT_BASE + 4096u * (uint32_t)k + 16u, r->t, n) ||
-            plat_data_write(UWT_BASE + 4096u * (uint32_t)k, h, 16))
+            plat_data_write(UWT_BASE + 4096u * (uint32_t)k, h, 16)) {
+            dlog_put("uwt write %d failed", k, 0, 0, 0, 0);
             return -1;
+        }
+        dlog_put("uwt write %d crc %x %dx%d", k, (int32_t)w.crc, w.size, w.frames, 0);
     }
     return 0;
 }
 
-static void uwt_delete(int k) { (void)plat_data_erase(UWT_BASE + 4096u * (uint32_t)k); }
+static void uwt_delete(int k)
+{
+    dlog_put("uwt delete %d", k, 0, 0, 0, 0);
+    (void)plat_data_erase(UWT_BASE + 4096u * (uint32_t)k);
+}
 
 /* which user patches use each stored table: the first's slot (-1 none) and how many */
 static int uwt_user[UWT_N], uwt_users[UWT_N];
@@ -755,6 +953,8 @@ static void sx_answer(uint8_t cmd, uint8_t status, const uint8_t *extra, uint32_
         f[k++] = extra[i] & 0x7Fu;
     f[k++] = 0xF7;
     (void)plat_sysex_send(f, k);
+    if (cmd != 2 && cmd != 4 && cmd != 9 && cmd < 0x0A)   /* (not the chunks, nor the questions) */
+        dlog_put("sysex %x status %d", cmd, status, 0, 0, 0);
 }
 
 static void banks_changed(void);
@@ -917,6 +1117,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
             return 1;
         }
         ui.scene = (int)stage.v[G_SCENE_ACTIVE] == 1;
+        dbg_load(-1);
         sfm_load(&stage);               /* (its tables in the arena, where the render builds them) */
         rx.park = 0;
         rx.loaded++;
@@ -1034,6 +1235,56 @@ int app_sysex(const uint8_t *p, uint32_t n)
         sx_answer(9, 0, a, 3);
         return 1;
     }
+    case 0x0A: {                        /* the log: from 0 the lines after sequence (two 7-bit bytes), 1 all */
+        uint32_t last = n > 6u ? ((uint32_t)p[5] | (uint32_t)p[6] << 7) : 0u, i, sent = 0;
+        int all = n > 4u && p[4] == 1u;
+        for (i = DLOG_N - 1u; i < DLOG_N && sent < 8u; i--) {   /* the oldest first, 8 at most a question */
+            const dlog_t *l = &dlog[(uint16_t)(dlog_seq - i) % DLOG_N];
+            uint32_t d = ((uint32_t)l->seq - last) & 0x3FFFu;
+            uint8_t a[5 + DLOG_W];
+            uint32_t k;
+            if (!l->seq || l->seq != (uint16_t)(dlog_seq - i) || (!all && (d == 0u || d > 0x2000u)))
+                continue;
+            a[0] = (uint8_t)(l->seq & 0x7F), a[1] = (uint8_t)(l->seq >> 7 & 0x7F);
+            a[2] = (uint8_t)(l->ds & 0x7F), a[3] = (uint8_t)(l->ds >> 7 & 0x7F), a[4] = (uint8_t)(l->ds >> 14 & 0x7F);
+            for (k = 0; k < DLOG_W && l->t[k]; k++)
+                a[5 + k] = (uint8_t)l->t[k];
+            sx_answer(0x0A, 0, a, 5 + k);
+            last = l->seq, all = 0, sent++;
+        }
+        {                               /* the end: 1 more waits; the newest sequence */
+            uint8_t a[2] = {(uint8_t)(dlog_seq & 0x7F), (uint8_t)(dlog_seq >> 7 & 0x7F)};
+            sx_answer(0x0A, ((dlog_seq - last) & 0x3FFFu) != 0u && sent == 8u ? 2 : 1, a, 2);
+        }
+        return 1;
+    }
+    case 0x0B: {                        /* the live readout; its peaks start again */
+        uint32_t tb, all, sh = dbg.shed, lim = sfm_patch.limited, pt = (uint32_t)ui.patch;
+        uint8_t a[16];
+        sfm_arena_use(&tb, &all);
+        a[0] = dbg.c0 > 127u ? 127u : dbg.c0;
+        a[1] = dbg.c0_pk > 127u ? 127u : dbg.c0_pk;
+        a[2] = dbg.c1_pk > 127u ? 127u : dbg.c1_pk;
+        a[3] = (uint8_t)sfm_active();
+        a[4] = dbg.v_pk;
+        a[5] = (uint8_t)(sh & 0x7F), a[6] = (uint8_t)(sh >> 7 & 0x7F);
+        a[7] = (uint8_t)(pt & 0x7F), a[8] = (uint8_t)(pt >> 7 & 0x7F);
+        a[9] = (uint8_t)(lim & 0x7F), a[10] = (uint8_t)(lim >> 7 & 0x7F);
+        a[11] = (uint8_t)((plat_cpu2_on() ? 1 : 0) | (sfm_parked() ? 2 : 0) | (plat_cpu2_gave_up() & 7) << 2);
+        a[12] = (uint8_t)((tb + 1023u) / 1024u);
+        a[13] = (uint8_t)(plat_cpu2_stack() / 64u);
+        a[14] = (uint8_t)(dlog_seq & 0x7F), a[15] = (uint8_t)(dlog_seq >> 7 & 0x7F);
+        dbg.c0_pk = dbg.c1_pk = dbg.v_pk = 0;
+        sx_answer(0x0B, 0, a, sizeof a);
+        return 1;
+    }
+    case 0x0C:                          /* a deliberate crash: 0C "CRASH" (the crash history's test) */
+        if (n == 9u && p[4] == 'C' && p[5] == 'R' && p[6] == 'A' && p[7] == 'S' && p[8] == 'H') {
+            sx_answer(0x0C, 0, 0, 0);
+            dbg_test_crash();
+        } else
+            sx_answer(0x0C, 2, 0, 0);
+        return 1;
     default:
         return 0;
     }
@@ -1060,8 +1311,12 @@ static void banks_init(void)
 void app_init(void)
 {
     sfm_init(arena, sizeof arena);
+    sfm_set_clock(plat_ticks24);        /* the second core's jobs timed, for the CPU readout */
     if (plat_cpu2_set(1) == 0)          /* the second core: half the voices (fm1.toml cpu2; one core after a failure) */
         sfm_set_cpu2(plat_cpu2_run, plat_cpu2_wait);
+    plat_stats_enable(1);               /* the debug stats' snapshots, every 5 minutes (fm1.toml debug_stats) */
+    dbg.cpu2_was = -1;                  /* (its state logged at the first pass) */
+    dlog_put("boot " APP_NAME " " APP_VERSION_STR, 0, 0, 0, 0, 0);
     banks_init();
     ui.want = -1;
 }
@@ -1079,14 +1334,27 @@ static void banks_changed(void)
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
+    uint32_t t0 = plat_ticks24();
     sfm_render(lr, n, (float)master_q12 * (1.0f / 4096.0f) * 8300000.0f);
+    dbg_cpu(plat_ticks24() - t0, sfm_cpu2_ticks(), n);
 }
 
-void app_loop(void) { sfm_poll(); }   /* a patch's wavetables, built while the render waits */
+void app_loop(void)
+{
+    sfm_poll();                         /* a patch's wavetables, built while the render waits */
+    dbg_poll();
+}
 
 void app_panic(void) { sfm_all_off(); }
 
-void app_overload(void) { sfm_shed(); }
+void app_overload(void)
+{
+    dbg.over++;
+    dbg.shed++;
+    if (dbg.c0 > dbg.over_pk)
+        dbg.over_pk = dbg.c0;
+    sfm_shed();
+}
 
 void app_ui_init(void)
 {

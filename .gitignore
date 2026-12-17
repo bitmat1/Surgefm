@@ -2,3 +2,5 @@ base/
 app/build/
 build/
 .DS_Store
+web/renders/
+web/symbols.json

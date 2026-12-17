@@ -14,3 +14,5 @@ credits = "DSP ported from Surge XT (Surge Synth Team, GPL-3.0-or-later). Built 
 words = "words.tsv"
 backup = true                  # the settings and user patches to a file and back over USB (tools/fm1_backup.py)
 gen = ["tools/bank2h.py res/factory.bin {gen}/factory_bank.h"]   # the factory bank (host/mkbank.c), in the image
+crash_history = true           # the last 8 crashes kept in flash (F0 7D 4C 48 F7; web/debug.html names them)
+debug_stats = true             # a snapshot every 5 minutes: render time, the second core, app.c's 7 bytes (APP_STATS)

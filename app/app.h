@@ -51,6 +51,13 @@ void app_backup_restored(void);
 #define APP_SYSEX
 int app_sysex(const uint8_t *p, uint32_t n);
 
+/* debugging (app.c "debugging"; fm1.toml crash_history, debug_stats): the log over fm1-base's readout, the stats' 7 bytes */
+#define APP_LOG
+void app_log(void (*line)(const char *t));
+#define APP_STATS
+#define APP_STATS_LAYOUT "cpu0 1 cpu1 1 voices 1 shed 1 patch 2 lim 1"
+#define APP_STATS_QUIET
+
 #define APP_LOOP                         /* app_loop: the wavetables built for the render (sfm_poll) */
 #define APP_OVERLOAD                     /* the render ran late: a voice let go */
 void app_overload(void);

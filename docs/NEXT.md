@@ -13,6 +13,10 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
 
 **Goal:** the assistant can install a build, read what went wrong, and say whether a preset sounds like Surge's.
 
+**State (2026-12-17):** all of it is written; the device build's checks say `ok` and the host tests pass. "compare
+Pianobass" gives its report from the Mac's renders. Not yet done with an FM-1 connected: the install from the command
+line, the test crash's name on the debug page, the FM-1's own recording, and the owner trying the debug page.
+
 1. **Install:** add `./build.sh --install`, which runs fm1-base's `../FractalScope/base/tools/fm1_install.py
    app/build/surgefm.fwsc --yes` after a device build and then waits for the FM-1 to answer HELLO.
 2. **Crash and stats records:** in `app/fm1.toml`, set `crash_history = true` and `debug_stats = true`.

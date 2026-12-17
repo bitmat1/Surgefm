@@ -57,6 +57,13 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   Every device check is `ok`, and the host tests pass on all 627 factory patches. **None of it has been tried on an
   FM-1 yet: the CPU load there is the first unknown.**
 
+- **Debugging and comparing (phase 1 of `docs/NEXT.md`; not yet tried with an FM-1):** `./build.sh --install`
+  installs and waits for HELLO; every device build writes `web/symbols.json`. `fm1.toml` has `crash_history` and
+  `debug_stats` (`app_stats`: CPU % on each core, voices, shed, patch, LIMITED). `app.c` "debugging": a log ring
+  (`dlog_put`: loads, overloads, the second core, SysEx, the user wavetable store) read by `APP_LOG` and SysEx `0A`;
+  `0B` live CPU and voices; `0C "CRASH"` a test crash. `web/debug.html` shows them. "compare PRESET": the
+  `compare-preset` skill, `host/compare/compare_preset.sh`.
+
 ## Layout
 
 | Path | What |
@@ -73,6 +80,8 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `app/dsp/sfm_fx.c` | Surge's effects: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool; the 16 slots and their routing |
 | `web/librarian.html`, `web/factory_bank.js` | Surge's repository's patches (GitHub API), by category; builds and sends a factory bank (SysEx 05/07/08) |
 | `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
+| `web/debug.html` | The live log, CPU and voices, the screen as text, crashes named from `symbols.json`, controls, "Compare preset with original" |
+| `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |
 | `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
 | `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `fx_test.c`, `arp_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events and patch changes; the newer effects (sound, NaN, level under random settings); the arpeggiator; the bank builder; `.fxp` to SysEx |
 
@@ -84,6 +93,8 @@ cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine
 cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxp_test && build/fxp_test PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test && build/click_test -j PATCHES.fxp
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)
+./build.sh --install             # and install it over USB-MIDI, then wait for the FM-1 (uv: fm1-base's device group)
+host/compare/compare_preset.sh "Piano Bass"   # one preset against Surge XT (docs/TESTING.md)
 ```
 
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
