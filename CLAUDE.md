@@ -61,7 +61,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   installs and waits for HELLO; every device build writes `web/symbols.json`. `fm1.toml` has `crash_history` and
   `debug_stats` (`app_stats`: CPU % on each core, voices, shed, patch, LIMITED). `app.c` "debugging": a log ring
   (`dlog_put`: loads, overloads, the second core, SysEx, the user wavetable store) read by `APP_LOG` and SysEx `0A`;
-  `0B` live CPU and voices; `0C "CRASH"` a test crash. `web/debug.html` shows them. "compare PRESET": the
+  `0B` live CPU and voices; `0C "CRASH"` a test crash; `0D 1/0` USB audio at full level (recordings) or after MASTER. `web/debug.html` shows them. "compare PRESET": the
   `compare-preset` skill, `host/compare/compare_preset.sh`. `host/compare/fm1_debug.py` reads the log, the live CPU
   and the screen from the command line, and presses buttons. **Tried on the FM-1:** the install, the log, the stats.
 - **Flash saves:** `FM1B_ERASE_SLICED` (app.h): one 8-17 ms erase window (the settings saved 3 s after a preset change)

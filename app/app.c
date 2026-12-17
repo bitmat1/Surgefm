@@ -1448,6 +1448,10 @@ int app_sysex(const uint8_t *p, uint32_t n)
         sx_answer(0x0B, 0, a, sizeof a);
         return 1;
     }
+    case 0x0D:                          /* USB audio at full level (1) or after MASTER (0): fm1_capture's recordings */
+        plat_usb_audio_full(n > 4u && p[4] == 1u);
+        sx_answer(0x0D, 0, 0, 0);
+        return 1;
     case 0x0C:                          /* a deliberate crash: 0C "CRASH" (the crash history's test) */
         if (n == 9u && p[4] == 'C' && p[5] == 'R' && p[6] == 'A' && p[7] == 'S' && p[8] == 'H') {
             sx_answer(0x0C, 0, 0, 0);

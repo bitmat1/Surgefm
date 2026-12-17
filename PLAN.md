@@ -136,8 +136,9 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   - Distortion +4 to 5 dB: Surge's feedback loop runs four times a sample (4x, the input held) and feeds back after
     the post high cut; SurgeFM's once, before it.
   - Flanger +5.5 dB (its gain heuristics are Surge's: not found yet).
-  - Chorus: soft and fast notes 10 to 18 dB of log-mel apart, much more below 400 Hz. Reverb 1: soft notes +3 dB.
-    Rotary +1.5 dB.
+  - Chorus: fixed (it read its line at one place a block: 17.8 to 4.2 dB on soft notes); still duller on top (a
+    linear read where Surge's is a sinc). Reverb 1: soft notes +3 dB. Rotary +1.5 dB.
+  The FM-1 itself (recorded at full level, SysEx 0D) matches the host render within 0.3 dB on the seven tried.
   - S&H noise oscillator +3 to 5 dB; Sine with feedback +4 dB (the feedback amount read differently?).
   - Sine, FM2, FM3: everything but the fundamental 60 dB above Surge's (fmath's sine is less exact than Surge's).
   - Wavetable and Classic: aliasing (no 2x oversampling, polyBLEP: the known trade); the Sine waveshaper and the Ring

@@ -78,6 +78,8 @@ def main(a):
     if "--no-send" not in a:
         send_patch(inp, out, open(a[0], "rb").read())
         time.sleep(1.5)                   # (the load: a patch with wavetables builds them first)
+    out.send(mido.Message("sysex", data=[0x7D, 0x53, 0x46, 0x0D, 1]))   # USB audio at full level, MASTER aside
+    time.sleep(0.1)
     secs = phrase.LENGTH + 1.0
     rec = sd.rec(int(secs * phrase.SR), samplerate=phrase.SR, channels=2, device=dev, dtype="float32")
     t0 = time.perf_counter() + 0.5
@@ -87,6 +89,7 @@ def main(a):
         out.send(mido.Message("note_on", note=n, velocity=v) if n >= 0 else mido.Message("note_off", note=-n))
     sd.wait()
     out.send(mido.Message("control_change", control=123, value=0))
+    out.send(mido.Message("sysex", data=[0x7D, 0x53, 0x46, 0x0D, 0]))   # MASTER again
     wavio.write(a[1], np.asarray(rec))
     pk = float(np.max(np.abs(rec)))
     print(f"fm1: {a[0]} on {name}, recorded from {dname} into {a[1]} (peak {20 * np.log10(pk + 1e-12):.1f} dBFS)")

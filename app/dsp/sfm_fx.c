@@ -814,10 +814,12 @@ static void chorus_run(int s, chorus_t *c, float *L, float *R)
             int a, b;
             c->t[i] += (target[i] - c->t[i]) * (1.0f / (float)BLK);
             dt = c->t[i];
-            a = c->wp - (int)dt;
+            a = c->wp + 1 + k - (int)dt;   /* this block's sample k is written at wp + 1 + k (Surge: wpos - dtime + k) */
             fr = dt - (float)(int)dt;
             if (a < 0)
                 a += CH_LEN;
+            if (a >= CH_LEN)
+                a -= CH_LEN;
             b = a - 1 < 0 ? CH_LEN - 1 : a - 1;
             v = c->buf[a] + (c->buf[b] - c->buf[a]) * fr;
             l += v * c->panL[i], r += v * c->panR[i];
