@@ -93,8 +93,8 @@ For each one:
 1. **Alias:** done on the host and the FM-1 (2.3-3.3 % a voice): 8 test presets (`osc_alias_*`) within 0.5 dB of
    Surge, the waves within about 2 dB of log-mel but Sine's aliasing (1x). Its "memory" waves read SurgeFM's own
    state. The owner's listening still to come.
-2. **Window:** the window table built in the arena like a wavetable, and a 4-tap interpolator, or 12-tap if the CPU
-   allows. Unison capped if needed.
+2. **Window:** done (2026-12-17): Surge's 8-tap sinc kept, its window table in flash; about 6 % of a block per unison
+   voice on the FM-1. Its patches are in the rebuilt factory bank. Waiting for the owner's ears.
 3. **String:** int16 lines of 2,048 samples from the arena, 1× (2× only for high notes if the CPU allows), and a cap
    on its voices.
 4. **Twist:** Plaits (MIT), from flash, with a small 48 to 44.1 kHz resampler in place of Surge's Lanczos. Its
@@ -124,6 +124,17 @@ firmwares already do well.
    on the FM-1 by the owner.
 
 **Done when** the owner has the research, has picked the changes, and finds the new interface easier on the FM-1.
+
+**Owner's notes for phase 4 (2026-12-17):**
+- A performance page: the four knobs play the macros (Surge's eight; none is on a page yet), each
+  knob showing its macro's name and where it goes (its targets). The current preset's name in a larger font.
+- HOME: the preset selection page, with the user presets as one more category beside the factory ones; HOME again goes
+  to the performance page.
+
+**Owner's note on wavetable IDs (2026-12-17):** no user preset needs keeping, so drop the 1,024-sample CRC: name each
+table by the CRC of its own 512-sample form (`SFM_WT_ID0`, `wt_end` in `sfm_fxp.c`, the bank's "SFW1" index, the
+user store's "SFT2" record, `wt_in`/`uwt_find`), rebuild the factory bank, and erase the user store and user slots
+once (their old IDs no longer match).
 
 ## Phase 5: room for the effects not yet played
 

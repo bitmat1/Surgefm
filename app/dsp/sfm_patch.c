@@ -502,6 +502,11 @@ void sfm_patch_migrate(sfm_patch_t *p)
                     ofl[O_P0] |= PF_EXT;
                 if (rev <= 25)
                     odt[O_P0] = 0;          /* XT_134_EARLIER: the morph steps between frames */
+            } else if (t == OT_WINDOW) {  /* WindowOscillator.cpp handleStreamingMismatches */
+                if (rev <= 12)
+                    o[O_P3] = -60.0f, ofl[O_P3] |= PF_DEACT, o[O_P4] = 70.0f, ofl[O_P4] |= PF_DEACT;
+                if (rev <= 15 && (int)o[O_P6] == 1)
+                    o[O_RETRIGGER] = 1.0f;
             } else if (t == OT_MODERN) {
                 if (rev <= 29)
                     ofl[O_P0] &= (uint8_t)~PF_DEACT, ofl[O_P1] &= (uint8_t)~PF_DEACT,
@@ -608,12 +613,12 @@ void sfm_patch_limits(sfm_patch_t *p)
             int t = (int)o[O_TYPE];
             if (v[S_MIX + i * MX_N + MX_MUTE] > 0.5f)
                 continue;
-            if ((t == OT_WAVETABLE && !p->wt[sc][i].crc) || t == OT_WINDOW)
+            if (SFM_OSC_TABLE(t) && !p->wt[sc][i].crc)
                 lim |= LIM_WAVETABLE;       /* (a wavetable without its table, which is not kept: a saw stands in) */
-            if (t == OT_WAVETABLE && p->wt[sc][i].crc && o[O_P6] > 4.0f)
+            if (SFM_OSC_TABLE(t) && p->wt[sc][i].crc && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;
             else if (t != OT_CLASSIC && t != OT_SINE && t != OT_FM2 && t != OT_FM3 && t != OT_MODERN &&
-                     t != OT_SHNOISE && t != OT_WAVETABLE && t != OT_ALIAS)
+                     t != OT_SHNOISE && t != OT_WAVETABLE && t != OT_ALIAS && t != OT_WINDOW)
                 lim |= LIM_OSC;
             if ((t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE || t == OT_ALIAS) && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;

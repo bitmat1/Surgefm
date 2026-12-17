@@ -82,7 +82,7 @@ static int playable(const sfm_patch_t *p)
     for (sc = 0; sc < 2; sc++)
         for (o = 0; o < 3; o++) {
             int t = (int)p->v[SFM_SC(sc) + S_OSC + o * O_N + O_TYPE];
-            if (sfm_osc_heard(p, sc, o) && (t == OT_WINDOW || (t == OT_WAVETABLE && !p->wt[sc][o].crc)))
+            if (sfm_osc_heard(p, sc, o) && SFM_OSC_TABLE(t) && !p->wt[sc][o].crc)
                 return 0;
         }
     return !sfm_needs_input(p);

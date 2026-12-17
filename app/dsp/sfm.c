@@ -1733,6 +1733,15 @@ static void do_load(void)
     ld_gen++;
 }
 
+F_AI float out_knee(float x)            /* x up to 0.8; above it, 0.8 + 0.2 tanh((x - 0.8) / 0.2) (f_soft) */
+{
+    float a = f_abs(x);
+    if (a <= 0.8f)
+        return x;
+    a = 0.8f + 0.2f * f_soft((a - 0.8f) * 5.0f);
+    return x < 0.0f ? -a : a;
+}
+
 void sfm_render(int32_t *lr, uint32_t n, float gain)
 {
     static float fxo[2][BLK];
@@ -1825,9 +1834,10 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
             a = f_max(f_abs(l), f_abs(r));
             if (a > amp)
                 amp = a;
-            /* Surge clips its output; a soft clip keeps the FM-1's converter clean above full scale */
-            lr[2u * (at + i)] = (int32_t)(f_soft(l) * gain);
-            lr[2u * (at + i) + 1u] = (int32_t)(f_soft(r) * gain);
+            /* Surge clips its output at full scale; linear below 0.8 (a soft clip at every level made chords
+               intermodulate), a soft knee above it keeps the FM-1's converter clean */
+            lr[2u * (at + i)] = (int32_t)(out_knee(l) * gain);
+            lr[2u * (at + i) + 1u] = (int32_t)(out_knee(r) * gain);
         }
         if (amp > peak)
             peak = amp;
@@ -1870,10 +1880,15 @@ uint32_t sfm_voice_guess(void)
             int t = (int)o[O_TYPE], u = 1;
             if (anysolo ? m[MX_SOLO] < 0.5f : m[MX_MUTE] > 0.5f)
                 continue;
-            if (t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE || t == OT_WAVETABLE)
+            if (t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE || SFM_OSC_TABLE(t) || t == OT_ALIAS)
                 u = (int)o[O_P6];
             u = u < 1 ? 1 : u > (int)SFM_UNI ? (int)SFM_UNI : u;
-            c += (t == OT_WAVETABLE ? 2560u : t == OT_CLASSIC || t == OT_MODERN ? 2048u : 1536u) + 896u * (uint32_t)(u - 1);
+            if (t == OT_WINDOW)         /* (a grain stream: about 6 % of a block on the FM-1; half that, as the
+                                           limit learns the rest) */
+                c += 3072u * (uint32_t)u;
+            else
+                c += (t == OT_WAVETABLE ? 2560u : t == OT_CLASSIC || t == OT_MODERN ? 2048u : 1536u) +
+                     896u * (uint32_t)(u - 1);
         }
         for (i = 0; i < 2; i++) {
             int f = (int)b[S_FILT + i * F_N + F_TYPE];

@@ -42,7 +42,7 @@ static rows_t page_rows(int pg, int sub)
             for (j = 0; j < 4; j++)
                 r.p[i][j] = (int16_t)(b + o[i][j]);
         r.rows = 3;
-        if ((int)sfm_patch.v[SFM_SC(ui.scene) + b + O_TYPE] == OT_WAVETABLE)
+        if (SFM_OSC_TABLE((int)sfm_patch.v[SFM_SC(ui.scene) + b + O_TYPE]))
             r.p[3][0] = (int16_t)WTE(sub), r.rows = 4;   /* its table */
         break;
     }
@@ -521,7 +521,7 @@ static void edit(int e, int32_t d)
         if (id == G_SCENE_ACTIVE)
             ui.scene = (int)v == 1;
         if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
-            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && (int)v == OT_WAVETABLE) {
+            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && SFM_OSC_TABLE((int)v)) {
             int sc = id >= SC_B, o = ((id - SC_A) % S_N - S_OSC) / O_N;
             if (!sfm_patch.wt[sc][o].crc && wt_count() > 0)
                 wt_ask(sc, o, 0);       /* a Wavetable with no table: the first */
@@ -1609,8 +1609,8 @@ static void draw_main(void)
             draw_trace(pic, S_ORANGE, oy);
             if (ui.page == PG_FILT && pic[0] < 0)
                 cv_text(70, HEAD_H + 60, &FONT_XS, "NO RESPONSE TO DRAW", S_LABEL);
-            if (ui.page == PG_OSC && (int)sfm_patch.v[SFM_SC(ui.scene) + S_OSC + ui.sub[PG_OSC] * O_N + O_TYPE] ==
-                                         OT_WAVETABLE) {   /* its table: place, size, a patch with it */
+            if (ui.page == PG_OSC &&
+                SFM_OSC_TABLE((int)sfm_patch.v[SFM_SC(ui.scene) + S_OSC + ui.sub[PG_OSC] * O_N + O_TYPE])) {   /* its table: place, size, a patch with it */
                 sfm_wt_t w;
                 const char *who;
                 char wl[64], *e;

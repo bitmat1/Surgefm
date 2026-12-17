@@ -86,11 +86,24 @@ typedef struct {
         struct {                        /* Alias: its noise's 8-bit xorshift (AliasOscillator.h UInt8RNG) */
             uint8_t rx, ry, rz, ra, rc;
         };
+        struct {                        /* Window: the grain's formant ratio (16.16), a sample's frame, its plays
+                                           left (WIN_LOOP_INF: looped), done */
+            uint32_t wfm;
+            int16_t wframe;
+            int8_t wloop;
+            uint8_t wdone;
+        };
     };
-    float tf;                           /* Modern: the sync turnover's crossfade */
+    union {
+        float tf;                       /* Modern: the sync turnover's crossfade */
+        struct {                        /* Window: the grain's two frames (Window.Table) */
+            uint16_t wt0, wt1;
+        };
+    };
     union {
         int seg;
-        uint32_t aph;                   /* Alias: its phase, a whole turn in 2^32 */
+        uint32_t aph;                   /* Alias: its phase, a whole turn in 2^32; Window: the grain's (16.16 of the
+                                           window's 1024 samples) */
     };
 } sfm_uni_t;
 
@@ -112,6 +125,9 @@ typedef struct {
         struct {
             float w_shape, w_vskew, w_hskew, w_clip, w_ipol, w_lipol, w_skew, w_form, w_hpf;
             int w_first;
+        };
+        struct {                        /* Window: the lagged morph; its low and high cuts' states [channel][2] */
+            float n_morph, n_hp[2][2], n_lp[2][2];
         };
     };
     sfm_uni_t u[SFM_UNI];

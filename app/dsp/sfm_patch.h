@@ -70,6 +70,7 @@ enum {
 /* Surge's enums the engine follows */
 enum { OT_CLASSIC, OT_SINE, OT_WAVETABLE, OT_SHNOISE, OT_AUDIOIN, OT_FM3, OT_FM2, OT_WINDOW, OT_MODERN, OT_STRING,
        OT_TWIST, OT_ALIAS, OT_N };
+#define SFM_OSC_TABLE(t) ((t) == OT_WAVETABLE || (t) == OT_WINDOW)   /* a type that plays the patch's wavetable */
 enum { PM_POLY, PM_MONO, PM_MONO_ST, PM_MONO_FP, PM_MONO_ST_FP, PM_LATCH };
 enum { FB_SERIAL1, FB_SERIAL2, FB_SERIAL3, FB_DUAL1, FB_DUAL2, FB_STEREO, FB_RING, FB_WIDE };
 enum { FM_OFF, FM_21, FM_321, FM_2AND3 };

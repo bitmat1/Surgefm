@@ -443,7 +443,7 @@ static void wt_begin(sfm_fxp_t *s)    /* its header is in: whether it is kept, a
     s->wt_k = 0, s->wt_v = 0, s->wt_vn = 0, s->wt_step = 1;
     s->wt_keep = s->wt_buf && s->done && s->wt_n >= 4u && s->wt_n <= 4096u && !(s->wt_n & (s->wt_n - 1u)) &&
                  s->wt_f >= 1u && s->wt_f <= 512u &&
-                 (int)s->p->v[SFM_SC(sc) + S_OSC + o * O_N + O_TYPE] == OT_WAVETABLE && sfm_osc_heard(s->p, sc, o);
+                 SFM_OSC_TABLE((int)s->p->v[SFM_SC(sc) + S_OSC + o * O_N + O_TYPE]) && sfm_osc_heard(s->p, sc, o);
     if (!s->wt_keep)
         return;
     for (;;) {                          /* the frames kept, so that they and half again fit (sfm_wt_fit) */

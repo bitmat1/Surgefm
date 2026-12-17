@@ -214,6 +214,10 @@ static int phrase_wav(const char *out, const char *path)
             to = (int)(phrase[k].t * 44100.0f + 0.5f);
         if (to - at > 256)
             to = at + 256;              /* (the FM-1's block) */
+        to = at + ((to - at + 31) / 32) * 32;   /* whole engine blocks: the rest of a part block was lost (a
+                                                   click at each event); events land on a block, as on the FM-1 */
+        if (to > end)
+            to = end;
         sfm_render(s + 2 * at, (uint32_t)(to - at), FS);
         at = to;
     }

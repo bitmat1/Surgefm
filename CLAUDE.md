@@ -26,6 +26,11 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   (`osc_alias_*` test presets), not yet heard by the owner. Its TX tables are generated (`app/tools/alias_tables.py` →
   `sfm_alias.h`); its additive partials are in the patch (`alias_amp`, stored record 11) and their waves built at load
   in the pool (`alias_build`). The scene low cut now always runs (it takes DC away, as Surge's).
+- **The Window oscillator** (phase 3's second, `run_window` in `sfm_osc.c`; tables `app/tools/window_table.c` →
+  `sfm_window.h`): measured on the FM-1 (about 6 % of a block per unison voice), compared with Surge (`osc_window_*`),
+  not yet heard by the owner. It plays the patch's wavetable like the Wavetable type (`SFM_OSC_TABLE`). In the factory
+  bank since 2026-12-17 (11 patches swapped in, 63 moved; every category kept 5 or more). The output is linear to 0.8 (`out_knee`); `engine_test --phrase`
+  renders whole blocks.
 - **Since the two cores, not yet tried on the FM-1:** eight more effects (rotary, frequency shifter, reverb 2,
   flanger, ring modulator, graphic EQ, waveshaper, MS tool: `sfm_fx.c`, checked on the host only by `host/fx_test.c`), the arpeggiator (`sfm.c` `arp_block`, run at each block's start; its settings `arp_v` in `par.h`, kept in
   the settings object, not the patch; MIDI clock through `sfm_clock`; `host/arp_test.c`) on the ARP button (ARP again: the effects),
