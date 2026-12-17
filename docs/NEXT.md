@@ -61,12 +61,15 @@ step can be undone.
 
 1. **Done (PLAN.md S2):** **Measure first:** read the CPU on the FM-1 with phase 1's stats, on a heavy patch with 8 voices held, Classic
    with 4 unison voices, a wavetable patch, and reverb 2. Write the numbers into PLAN.md.
-2. **Done, waiting for the owner's ears:** **Factory wavetables at 512 samples** (everything, SysEx and sent banks too, each named by its 1,024-sample CRC):
+2. **Done, heard by the owner:** **Factory wavetables at 512 samples** (everything, SysEx and sent banks too, each named by its 1,024-sample CRC):
    `build/mkbank --wt-first --skip Templates,MPE --wt-max 512 ...` frees 78 KB of flash and keeps all 145 wavetable
    patches. The owner compares a few wavetable presets with phase 1's tool. The user store and SysEx tables can stay
    at 1,024.
-3. **Done (25.5 to 21.6 KB, CPU the same), waiting for the owner's ears:** **RAM code:** move each oscillator's per-block setup out of `.c1_text` (behind `SFM_FAR`), keeping only the
+3. **Done (25.5 to 21.6 KB, CPU the same), heard by the owner:** **RAM code:** move each oscillator's per-block setup out of `.c1_text` (behind `SFM_FAR`), keeping only the
    sample loops, and stop inlining helpers called once a block. Aim to free 3 to 5 KB. Check the CPU again.
+   **Also done (PLAN.md S2):** reverb 1 at half the rate (32 to 19 % of a block, its rooms at full size), both
+   reverbs to 64 s, the voices the CPU allows (`vc_learn`: no more underruns on chords), one voice per key. The debug
+   log names each effect's cost, the voice limit and any underrun.
 4. **RAM:** move UI-only buffers to the pool. Plan a union in `sfm_osc_t` for the new oscillators' state.
 5. **Arena:** give it out per patch, the oscillators' needs first (tables, String lines, Twist buffers), then the
    effects.
