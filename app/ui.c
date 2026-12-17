@@ -4,6 +4,7 @@
 /* ================================================================ pages: rows of four parameters */
 #define GLB(i) (0x4000 | (i))           /* a global parameter (else a scene's, by its number in the scene) */
 #define ARPE(i) (0x2000 | (i))          /* an arpeggiator setting (par.h ID_ARP) */
+#define WTE(o) (0x1000 | (o))           /* a Wavetable oscillator's TABLE (par.h ID_WT) */
 #define NONE_ (-1)
 #define MAXROWS 5
 
@@ -41,6 +42,8 @@ static rows_t page_rows(int pg, int sub)
             for (j = 0; j < 4; j++)
                 r.p[i][j] = (int16_t)(b + o[i][j]);
         r.rows = 3;
+        if ((int)sfm_patch.v[SFM_SC(ui.scene) + b + O_TYPE] == OT_WAVETABLE)
+            r.p[3][0] = (int16_t)WTE(sub), r.rows = 4;   /* its table */
         break;
     }
     case PG_MIX: {
@@ -133,6 +136,8 @@ static int entry_id(int e)
         return e & 0x3FFF;
     if (e & 0x2000)
         return ID_ARP + (e & 0xFF);
+    if (e & 0x1000)
+        return ID_WT + (e & 3);
     return SFM_SC(ui.scene) + e;
 }
 
@@ -327,8 +332,134 @@ static void fx_defaults(int type_id, int t)
     }
 }
 
+/* the name of a patch that uses the table like w (the playing bank's first, else a user slot's), "" none */
+static const char *wt_user_name(const sfm_wt_t *w)
+{
+    uint32_t i, n, c[6];
+    int s, k;
+    const char *nm, *ct;
+    for (i = 0; i < bank_n; i++) {
+        const uint8_t *p = bank_patch(i, &n);
+        if (p && sfm_patch_wt_crcs(p, n, c))
+            for (k = 0; k < 6; k++)
+                if (c[k] == w->crc) {
+                    packed_names(p, n, &nm, &ct);
+                    return nm;
+                }
+    }
+    for (s = 0; s < SFM_USER_N; s++) {
+        const uint8_t *p = user_name[s][0] && user_obj(s / 2) ? user_half(s, &n) : 0;
+        if (p && sfm_patch_wt_crcs(p, n, c))
+            for (k = 0; k < 6; k++)
+                if (c[k] == w->crc)
+                    return user_name[s];
+    }
+    return "";
+}
+
+/* ================================================================ the wavetable picker
+ * TABLE, a Wavetable oscillator's last row, picks from wt_walk's list (the banks' tables, then the user store's).
+ * Once it rests WT_REST ms, the patch playing loads again with that table (a copy of it: the render parks, sfm_poll
+ * builds the table, the patch comes back). Nothing reads the tables live meanwhile. */
+#define WT_REST 150u
+static struct {
+    int on, sc, o, at;                  /* a pick waiting: place at for scene sc's oscillator o */
+    uint32_t due;
+} wtp;
+static float wt_v;
+
+static int wt_count(void) { return -1 - wt_walk(-1, 0, 0); }
+
+/* the place of scene sc's oscillator o's table in the list (a pick waiting: its), -1 none */
+static int wt_place(int sc, int o)
+{
+    sfm_wt_t w;
+    if (wtp.on && wtp.sc == sc && wtp.o == o)
+        return wtp.at;
+    w = sfm_patch.wt[sc][o];
+    o = w.crc ? wt_walk(-1, &w, 0) : -1;
+    return o < 0 ? -1 : o;
+}
+
+static void wt_ask(int sc, int o, int at)
+{
+    wtp.on = 1, wtp.sc = sc, wtp.o = o, wtp.at = at, wtp.due = plat_ms() + WT_REST;
+    ui.dirty_main = ui.dirty_foot = 1;
+}
+
+static void wt_turn(int o, int32_t d)
+{
+    int n = wt_count(), at = wt_place(ui.scene, o);
+    if (n < 1) {
+        app_say("NO WAVETABLES", "NO BANK HAS ONE");
+        return;
+    }
+    at = at < 0 ? (d > 0 ? 0 : n - 1) : at + (int)d;
+    wt_ask(ui.scene, o, at < 0 ? 0 : at >= n ? n - 1 : at);
+}
+
+/* from app_frame: a pick that has rested, loaded */
+static void wt_poll(void)
+{
+    sfm_wt_t w;
+    uint32_t g;
+    int sc, o;
+    if (!wtp.on || (int32_t)(plat_ms() - wtp.due) < 0 || !sfm_loaded() || sfm_parked() || rx.on || cb.on)
+        return;                         /* (a load under way: later) */
+    if (wt_walk(wtp.at, 0, &w) < 0) {
+        wtp.on = 0;
+        return;
+    }
+    g = sfm_gen();
+    stage = sfm_patch;
+    if (g != sfm_gen() || !sfm_loaded())
+        return;                         /* (not whole: again) */
+    wtp.on = 0;
+    for (sc = 0; sc < 2; sc++)          /* the other tables from flash again (none from the arena) */
+        for (o = 0; o < 3; o++) {
+            sfm_wt_t *t = &stage.wt[sc][o];
+            if (!t->crc || (sc == wtp.sc && o == wtp.o))
+                continue;
+            if (!wt_in(bank, bank_len, t) && !wt_in(factory_bank, sizeof factory_bank, t) && !uwt_find(t)) {
+                app_say("SAVE IT FIRST", "A TABLE IS NOT KEPT YET");
+                return;
+            }
+        }
+    stage.wt[wtp.sc][wtp.o] = w;
+    sfm_patch_limits(&stage);
+    sfm_load(&stage);
+    ui.dirty_main = ui.dirty_foot = 1;
+}
+
+/* the table on screen (a pick waiting: its): its place, size, frames and a patch that uses it */
+static int wt_info(int sc, int o, sfm_wt_t *w, const char **who)
+{
+    static uint32_t crc;
+    static char nm[32];
+    int at = wt_place(sc, o), k;
+    if (at < 0 || wt_walk(at, 0, w) < 0)
+        return -1;
+    if (w->crc != crc) {
+        const char *s = wt_user_name(w);
+        for (k = 0; s[k] && k < 31; k++)
+            nm[k] = s[k];
+        nm[k] = 0;
+        crc = w->crc;
+    }
+    *who = nm;
+    return at;
+}
+
 /* an entry's value: the patch's, or an arpeggiator setting */
-static float *pv(int id) { return id >= ID_ARP ? &arp_v[id - ID_ARP] : &sfm_patch.v[id]; }
+static float *pv(int id)
+{
+    if (id >= ID_WT) {
+        int a = wt_place(ui.scene, id - ID_WT);
+        wt_v = a < 0 ? 0.0f : (float)a;
+        return &wt_v;
+    }
+    return id >= ID_ARP ? &arp_v[id - ID_ARP] : &sfm_patch.v[id];
+}
 
 /* choices left out of a list: the Audio In oscillator (the FM-1 has no input) and the effects not played */
 static int hidden(int id, float v)
@@ -346,6 +477,10 @@ static void edit(int e, int32_t d)
     float v, step;
     if (id < 0)
         return;
+    if (id >= ID_WT) {
+        wt_turn(id - ID_WT, d);
+        return;
+    }
     p = par_of(id);
     v = *pv(id);
     if (stepped(&p)) {
@@ -382,6 +517,12 @@ static void edit(int e, int32_t d)
             sfm_touch();
         if (id == G_SCENE_ACTIVE)
             ui.scene = (int)v == 1;
+        if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
+            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && (int)v == OT_WAVETABLE) {
+            int sc = id >= SC_B, o = ((id - SC_A) % S_N - S_OSC) / O_N;
+            if (!sfm_patch.wt[sc][o].crc && wt_count() > 0)
+                wt_ask(sc, o, 0);       /* a Wavetable with no table: the first */
+        }
         ui.dirty_main = ui.dirty_foot = 1;
     }
 }
@@ -660,6 +801,7 @@ static void key_input(void)
 
 void app_input_only(void) { key_input(); }
 
+static void fx_move(int dc, int dr);
 static void go_page(int pg)
 {
     if (pg != ui.page) {
@@ -779,6 +921,8 @@ static void input(void)
         } else if (ui.page == PG_WTS) {
             ui.wt_sel = ((ui.wt_sel + d) % UWT_N + UWT_N) % UWT_N;
             ui.dirty_main = 1;
+        } else if (ui.page == PG_FX && !ui.mod_on) {   /* the FX grid: up and down */
+            fx_move(0, d > 0 ? 1 : -1);
         } else {
             browse(d);
         }
@@ -791,6 +935,8 @@ static void input(void)
             mod_next_src(d > 0 ? 1 : -1);
         } else if (ui.page == PG_BROWSE) {
             browse_cat(d > 0 ? 1 : -1);
+        } else if (ui.page == PG_FX) {  /* the FX grid: across */
+            fx_move(d > 0 ? 1 : -1, 0);
         } else if (page_subs(ui.page) > 1) {
             int n = page_subs(ui.page);
             ui.sub[ui.page] = ((ui.sub[ui.page] + d) % n + n) % n;
@@ -879,15 +1025,29 @@ static int16_t ylin(float v, float lo, float hi)
 static void pic_osc(int o)
 {
     static sfm_osc_t os;
-    static float L[BLK], R[BLK], s[256];
+    static float L[BLK], R[BLK], s[256], pv[O_N];
+    static uint8_t pf[O_N];
+    static uint16_t pd[O_N];
+    static sfm_wtr_t w;
     sfm_oscp_t q;
-    int b, k, n = 0;
+    int b, k, n = 0, at = SFM_SC(ui.scene) + S_OSC + o * O_N;
     float pitch = 65.876f;              /* 367.5 Hz: two cycles in 240 samples */
     float peakv = 0.05f;
-    q.p = sfm_patch.v + SFM_SC(ui.scene) + S_OSC + o * O_N;
-    q.fl = sfm_patch.fl + SFM_SC(ui.scene) + S_OSC + o * O_N;
-    q.dt = sfm_patch.dt + SFM_SC(ui.scene) + S_OSC + o * O_N;
-    q.wt = sfm_wt(ui.scene, o);
+    uint32_t g = sfm_gen();
+    /* a copy of the oscillator and its table, whole: the render may load another patch meanwhile (its table then
+     * gone, the oscillator's type another; reading them as they change crashed the FM-1). A load under way: later */
+    if (!sfm_loaded() || sfm_parked()) {
+        ui.dirty_main = 1;
+        return;
+    }
+    for (k = 0; k < O_N; k++)
+        pv[k] = sfm_patch.v[at + k], pf[k] = sfm_patch.fl[at + k], pd[k] = sfm_patch.dt[at + k];
+    w = *sfm_wt(ui.scene, o);
+    if (g != sfm_gen() || !sfm_loaded()) {
+        ui.dirty_main = 1;
+        return;
+    }
+    q.p = pv, q.fl = pf, q.dt = pd, q.wt = &w;
     osc_start(&os, q, pitch);
     for (b = 0; b < 24; b++) {          /* past the start, then kept */
         for (k = 0; k < BLK; k++)
@@ -1179,7 +1339,19 @@ static void draw_wts(void)
     }
 }
 
-/* Surge's FX grid: scene A's inserts, scene B's, the sends, the globals; the slot edited in orange */
+/* Surge's FX grid: a column each for scene A's inserts, scene B's, the sends, the globals, two rows a column (the
+ * slots 0..7 above, 8..15 below); the slot edited in orange. ALGO moves across, PRESET up and down */
+static int fx_slot(int c, int r) { return (r < 2 ? 0 : 8) + c * 2 + (r & 1); }
+
+static void fx_move(int dc, int dr)
+{
+    int s = ui.sub[PG_FX], c = (s & 7) >> 1, r = (s >= 8 ? 2 : 0) + (s & 1);
+    c = ((c + dc) % 4 + 4) % 4;
+    r = ((r + dr) % 4 + 4) % 4;
+    ui.sub[PG_FX] = fx_slot(c, r);
+    ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
+}
+
 static void draw_fx(void)
 {
     static const char *const COL[4] = {"A INSERT", "B INSERT", "SEND", "GLOBAL"};
@@ -1187,13 +1359,14 @@ static void draw_fx(void)
     for (c = 0; c < 4; c++) {
         cv_text(4 + c * 59, HEAD_H + 4, &FONT_T, COL[c], S_LABEL);
         for (r = 0; r < 4; r++) {
-            int s = (r < 2 ? 0 : 8) + c * 2 + (r & 1), t = (int)sfm_patch.v[G_FX + s * FX_N], y = HEAD_H + 20 + r * 30;
+            int s = fx_slot(c, r), t = (int)sfm_patch.v[G_FX + s * FX_N], y = HEAD_H + 18 + r * 28;
             int cur = s == ui.sub[PG_FX], off = !t || ((int)sfm_patch.v[G_FX_DISABLE] >> s & 1);
             uint16_t bg = cur ? S_ORANGE : off ? S_LINE : S_PANEL, fg = cur ? S_BLACK : off ? S_LABEL : S_TEXT;
-            cv_rect(2 + c * 59, y, 56, 26, bg);
+            cv_rect(2 + c * 59, y, 56, 25, bg);
             text_in(5 + c * 59, y + 6, &FONT_T, t > 0 && t < NFXT ? N_FXT[t] : "-", 52, fg);
         }
     }
+    cv_text(4, HEAD_H + 133, &FONT_T, "ALGO: ACROSS   PRESET: UP / DOWN", S_LABEL);
 }
 
 static void draw_arp(void)
@@ -1385,6 +1558,22 @@ static void draw_main(void)
             draw_trace(pic, S_ORANGE, oy);
             if (ui.page == PG_FILT && pic[0] < 0)
                 cv_text(70, HEAD_H + 60, &FONT_XS, "NO RESPONSE TO DRAW", S_LABEL);
+            if (ui.page == PG_OSC && (int)sfm_patch.v[SFM_SC(ui.scene) + S_OSC + ui.sub[PG_OSC] * O_N + O_TYPE] ==
+                                         OT_WAVETABLE) {   /* its table: place, size, a patch with it */
+                sfm_wt_t w;
+                const char *who;
+                char wl[64], *e;
+                int a = wt_info(ui.scene, ui.sub[PG_OSC], &w, &who);
+                if (a < 0)
+                    put(wl, "NO TABLE: A SAW PLAYS");
+                else {
+                    e = put_int(put(put_int(put(wl, "TABLE "), a + 1), "/"), wt_count());
+                    e = put_int(put(put_int(put(e, "  "), w.size), " X "), w.frames);
+                    if (who[0])
+                        put(put(e, "  "), who);
+                }
+                text_in(4, HEAD_H + 2, &FONT_XS, wl, 232, S_LABEL);
+            }
             break;
         }
         cv_oy = 0;
@@ -1446,7 +1635,14 @@ static void draw_foot(void)
                     fmt_depth(t, &p, k < 0 ? 0.0f : sfm_patch.mod[k].depth);
                 text_in(x + 3, 15, &FONT_T, t, 56, S_MOD);
             } else {
-                fmt_val(t, &p, v);
+                if (id >= ID_WT) {      /* TABLE: its place of how many */
+                    int a = wt_place(ui.scene, id - ID_WT);
+                    if (a < 0)
+                        put(t, "NONE");
+                    else
+                        put_int(put(put_int(t, a + 1), "/"), wt_count());
+                } else
+                    fmt_val(t, &p, v);
                 text_in(x + 3, 15, &FONT_T, t, 56, S_TEXT);
             }
             /* the slider: its track, the value from zero (or the bottom), Surge's handle */
@@ -1487,6 +1683,7 @@ void app_frame(void)
     static int was_loaded = 1;
     int v;
     input();
+    wt_poll();
     if (ui.want >= 0 && load_now(ui.want)) {
         ui.want = -1;
         ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
@@ -1608,12 +1805,18 @@ int app_expect(const char *what, int *got)
         *got = view_n;
     } else if (ui_eq(what, "in_view")) {
         *got = view_pos() >= 0;
+    } else if (ui_eq(what, "fx_slot")) {
+        *got = ui.sub[PG_FX];
     } else if (ui_eq(what, "user_tables")) {   /* the user wavetables stored */
         sfm_wt_t w;
         int k, n = 0;
         for (k = 0; k < UWT_N; k++)
             n += uwt_get(k, &w);
         *got = n;
+    } else if (ui_eq(what, "wt_place")) {   /* the OSC page's oscillator's table: its place in the list, -1 none */
+        *got = wt_place(ui.scene, ui.sub[PG_OSC]);
+    } else if (ui_eq(what, "wt_count")) {
+        *got = wt_count();
     } else if (ui_eq(what, "user_saved")) {
         int i, n = 0;
         for (i = 0; i < SFM_USER_N; i++)

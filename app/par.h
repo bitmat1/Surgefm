@@ -264,7 +264,7 @@ static const fxp_t FXP[FXT_N][12] = {
     [FXT_DELAY] = {{"LEFT", -8, 5, T_}, {"RIGHT", -8, 5, T_}, {"FEEDBACK", 0, 1, FM_PCT}, {"CROSSFEED", 0, 1, FM_PCT},
      {"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MOD RATE", -7, 9, FM_RATE},
      {"MOD DEPTH", 0, 2, FM_SEMI}, {"CHANNEL", -1, 1, FM_BIP}, {0}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB}},
-    [FXT_REVERB1] = {{"PRE-DELAY", -8, 1, T_}, {"SHAPE", 0, 3, FM_INT}, {"SIZE", 0, 1, FM_PCT}, {"DECAY", -4, 6, T_},
+    [FXT_REVERB1] = {{"PRE-DELAY", -8, 1, T_}, {"SHAPE", 0, 3, FM_INT}, {"SIZE", 0, 1, FM_PCT}, {"DECAY", -4, 3, T_},
      {"DAMPING", 0, 1, FM_PCT}, {"LOW CUT", -72, 70, FM_FREQ}, {"PEAK FREQ", -72, 70, FM_FREQ},
      {"PEAK GAIN", -24, 24, FM_DB}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MIX", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
      {0}},
@@ -289,7 +289,7 @@ static const fxp_t FXP[FXT_N][12] = {
                     {"WIDTH", -24, 24, FM_DB}, {"MIX", 0, 1, FM_PCT}},
     [FXT_FREQSHIFT] = {{"LEFT", -10, 10, FM_SHIFT}, {"RIGHT", -1, 1, FM_BIP}, {"TIME", -8, 5, T_},
                        {"FEEDBACK", 0, 1, FM_PCT}, {"MIX", 0, 1, FM_PCT}},
-    [FXT_REVERB2] = {{"PRE-DELAY", -8, 1, T_}, {"ROOM SIZE", -1, 1, FM_BIP}, {"DECAY", -4, 6, T_},
+    [FXT_REVERB2] = {{"PRE-DELAY", -8, 1, T_}, {"ROOM SIZE", -1, 1, FM_BIP}, {"DECAY", -4, 3, T_},
                      {"DIFFUSION", 0, 1, FM_PCT}, {"BUILDUP", 0, 1, FM_PCT}, {"MODULATION", 0, 1, FM_PCT},
                      {"LF DAMPING", 0, 1, FM_PCT}, {"HF DAMPING", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB},
                      {"MIX", 0, 1, FM_PCT}},
@@ -364,9 +364,17 @@ static par_t par_global(int i)
 
 /* a parameter by its number in sfm_patch_t (global or scene) */
 #define ID_ARP 0x2000                   /* the arpeggiator's settings as page entries (past SFM_NP) */
+#define ID_WT 0x2800                    /* a Wavetable oscillator's TABLE (ui.c wt_turn): ID_WT + oscillator */
 static par_t par_arp(int i);
+static int wt_count(void);
 static par_t par_of(int id)
 {
+    if (id >= ID_WT) {
+        par_t p = {"TABLE", 0, 1, FM_INT, 0, 0};
+        int n = wt_count();
+        p.hi = n > 1 ? (float)(n - 1) : 1.0f;
+        return p;
+    }
     if (id >= ID_ARP)
         return par_arp(id - ID_ARP);
     if (id < G_N)

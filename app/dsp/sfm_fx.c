@@ -162,10 +162,11 @@ typedef struct {
 enum { R1_PRE, R1_SHAPE, R1_SIZE, R1_DECAY, R1_DAMP, R1_LC, R1_F1, R1_G1, R1_HC, R1_MIX, R1_W };
 typedef struct {
     int16_t *tap[RTAPS], *pre;
-    int cap[RTAPS], len[RTAPS], pos[RTAPS], pcap, ppos;
+    int cap[RTAPS], wp[RTAPS], len[RTAPS], nlen[RTAPS], pcap, ppos;
+    int xf;                             /* a new size: each tap read at len and at nlen, faded across over REV_XF */
     float out[RTAPS], fb[RTAPS], panL[RTAPS], panR[RTAPS];
-    float size, decay;
-    int shape;
+    float size, decay, duck;            /* duck: the wet level around a change of shape (out, cleared, back in) */
+    int shape, fresh, ducking;
     bq_t lc, band, hc;
 } rev_t;
 
@@ -366,24 +367,62 @@ static void *rev_new(int s, uint32_t room)
         r->panR[t] = f_sqrt(0.5f + 0.495f * xbp);
     }
     r->size = -1.0f;
+    r->fresh = 1;
+    r->duck = 1.0f;
     return r;
+}
+
+#define REV_DECAY_MAX 3.0f              /* the decay's longest: 8 s (Surge's 64 s: more than the FM-1 needs) */
+#define REV_DUCK (1.0f / (4.0f * (float)BLK))   /* a change of shape: the wet out over 4 blocks, then in over 4 */
+#define REV_XF (8 * BLK)                /* a change of size: each tap's old length to its new one over 6 ms */
+
+static int rev_len(const rev_t *r, int shape, float size, int t)
+{
+    int n = rev_want(shape, size, t);
+    return n < r->cap[t] - 1 ? n : r->cap[t] - 1;
 }
 
 static void rev_run(int s, rev_t *r, float *L, float *R)
 {
     const float *p = P(s);
     float wL[BLK], wR[BLK], dv = f_clamp(p[R1_DAMP], 0.01f, 0.99f), dm = 1.0f - dv;
-    int k, t, pd, shape = (int)p[R1_SHAPE] & 3;
-    if (shape != r->shape || f_abs(p[R1_SIZE] - r->size) > 0.001f || f_abs(p[R1_DECAY] - r->decay) > 0.001f) {
-        for (t = 0; t < RTAPS; t++) {   /* the room: tap lengths (no longer than their lines), then the decay */
-            int n = rev_want(shape, p[R1_SIZE], t);
-            r->len[t] = n < r->cap[t] ? n : r->cap[t];
-            if (r->pos[t] >= r->len[t])
-                r->pos[t] = 0;
-            r->fb[t] = f_pow(DB60, (float)r->len[t] / (SFM_SR * f_exp2(p[R1_DECAY])));
+    float decay = f_min(p[R1_DECAY], REV_DECAY_MAX), dd = 0.0f, g = 0.0f, dg = 0.0f;
+    int k, t, pd, shape = (int)p[R1_SHAPE] & 3, newlen = 0;
+    if (shape != r->shape && !r->fresh && !r->ducking)
+        r->ducking = -1;                /* a new shape: every tap moves a lot; out, cleared, in (as Surge clears it) */
+    if (r->fresh || (r->ducking < 0 && r->duck <= 0.0f)) {
+        for (t = 0; t < RTAPS; t++) {
+            r->len[t] = r->nlen[t] = rev_len(r, shape, p[R1_SIZE], t);
+            r->out[t] = 0.0f;
+            if (!r->fresh) {            /* (a fresh one's lines are silent already) */
+                int i;
+                for (i = 0; i < r->cap[t]; i++)
+                    r->tap[t][i] = 0;
+            }
         }
-        r->shape = shape, r->size = p[R1_SIZE], r->decay = p[R1_DECAY];
+        r->shape = shape, r->size = p[R1_SIZE], r->decay = -100.0f, r->xf = 0;
+        if (!r->fresh)
+            r->ducking = 1;
+        r->fresh = 0;
     }
+    if (!r->ducking && !r->xf && f_abs(p[R1_SIZE] - r->size) > 0.0005f) {
+        for (t = 0; t < RTAPS; t++)     /* a new size (once the last has faded across): the new lengths */
+            r->nlen[t] = rev_len(r, shape, p[R1_SIZE], t);
+        r->size = p[R1_SIZE];
+        r->xf = REV_XF;
+        newlen = 1;
+    }
+    if (newlen || f_abs(decay - r->decay) > 0.001f) {   /* the feedback for the lengths faded to, and the decay */
+        for (t = 0; t < RTAPS; t++)
+            r->fb[t] = f_pow(DB60, (float)r->nlen[t] / (SFM_SR * f_exp2(decay)));
+        r->decay = decay;
+    }
+    if (r->xf) {
+        g = (float)(REV_XF - r->xf) * (1.0f / (float)REV_XF);
+        dg = 1.0f / (float)REV_XF;
+    }
+    if (r->ducking)
+        dd = (float)r->ducking * REV_DUCK;
     bq_peak(&r->band, omega(p[R1_F1] * (1.0f / 12.0f)), 2.0f, p[R1_G1]);
     bq_hp(&r->lc, omega(p[R1_LC] * (1.0f / 12.0f)), 0.5f);
     bq_lp(&r->hc, omega(p[R1_HC] * (1.0f / 12.0f)), 0.5f);
@@ -392,10 +431,27 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
     for (k = 0; k < BLK; k++) {
         float fb = 0.0f, l = 0.0f, rr = 0.0f;
         int rp;
-        for (t = 0; t < RTAPS; t++) {
-            float nw = (float)r->tap[t][r->pos[t]] * Q16_INV;
+        for (t = 0; t < RTAPS; t++) {   /* each tap read its length behind where it writes */
+            int i = r->wp[t] - r->len[t];
+            float nw;
+            if (i < 0)
+                i += r->cap[t];
+            nw = (float)r->tap[t][i];
+            if (r->xf) {                /* (a new size: the old length's sample faded into the new one's) */
+                int j = r->wp[t] - r->nlen[t];
+                if (j < 0)
+                    j += r->cap[t];
+                nw += g * ((float)r->tap[t][j] - nw);
+            }
+            nw *= Q16_INV;
             r->out[t] = r->out[t] * dv + nw * dm;
             fb += r->out[t];
+        }
+        if (r->xf) {
+            g += dg;
+            if (!--r->xf)
+                for (t = 0; t < RTAPS; t++)
+                    r->len[t] = r->nlen[t];
         }
         rp = r->ppos - pd;
         if (rp < 0)
@@ -404,13 +460,19 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
         r->ppos = r->ppos + 1 == r->pcap ? 0 : r->ppos + 1;
         r->pre[r->ppos] = q16(0.5f * (L[k] + R[k]));
         for (t = 0; t < RTAPS; t++) {
-            r->tap[t][r->pos[t]] = q16(r->fb[t] * (fb + r->out[t]));
-            r->pos[t] = r->pos[t] + 1 >= r->len[t] ? 0 : r->pos[t] + 1;
+            r->tap[t][r->wp[t]] = q16(r->fb[t] * (fb + r->out[t]));
+            r->wp[t] = r->wp[t] + 1 >= r->cap[t] ? 0 : r->wp[t] + 1;
             l += r->out[t] * r->panL[t];
             rr += r->out[t] * r->panR[t];
         }
+        if (r->ducking) {
+            r->duck = f_clamp(r->duck + dd, 0.0f, 1.0f);
+            l *= r->duck, rr *= r->duck;
+        }
         wL[k] = l, wR[k] = rr;
     }
+    if (r->ducking > 0 && r->duck >= 1.0f)
+        r->ducking = 0;
     if (!deact(s, R1_LC))
         bq_block(&r->lc, wL, wR);
     bq_block(&r->band, wL, wR);
@@ -1121,7 +1183,7 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
 {
     const float *p = P(s);
     float m = f_min(f_exp2(p[R2_SIZE]), r->kmax), wL[BLK], wR[BLK];
-    float decay = f_exp2(-9.96578428f * 0.5508f * m / (4.0f * f_exp2(p[R2_DECAY])));
+    float decay = f_exp2(-9.96578428f * 0.5508f * m / (4.0f * f_exp2(f_min(p[R2_DECAY], REV_DECAY_MAX))));
     float diff = 0.7f * p[R2_DIFF], build = 0.7f * p[R2_BUILD], hdc = f_clamp(0.8f * p[R2_HFD], 0.01f, 0.99f);
     float ldc = f_clamp(0.2f * p[R2_LFD], 0.01f, 0.99f), mod = p[R2_MOD] * SFM_SR * 0.005f;
     int i, j, k, tl[4], tr[4], pdt = (int)f_clamp(SFM_SR * f_exp2(p[R2_PRE]), 1.0f, (float)(R2_PRECAP - 1));
@@ -1325,7 +1387,7 @@ static void *fx_new(int s, int t)
 void fx_arena(void *base, uint32_t bytes)
 {
     ar_base = ar_at = (uint8_t *)base;
-    ar_end = ar_base + (base ? bytes : 0u);
+    ar_end = base ? ar_base + bytes : ar_base;
     for (int s = 0; s < 16; s++)
         sig_types[s] = -1, slot[s].type = 0, slot[s].st = 0;
 }

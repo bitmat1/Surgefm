@@ -256,6 +256,69 @@ static void wt_resolve(sfm_patch_t *p, const uint8_t *from, uint32_t from_len)
         }
 }
 
+/* ---------------------------------------------------------------- the table picker's list (ui.c wt_turn)
+ * Every table there is to pick, each once: the playing bank's, the built-in bank's (when a sent bank plays), then the
+ * user store's. wt_walk: table want into *out (its place), or the place of the table like *like; else -1 - the count */
+static const uint8_t *wt_index(const uint8_t *b, uint32_t len, uint32_t *n)
+{
+    uint32_t at, cnt;
+    *n = 0;
+    if (!b || len < 12u)
+        return 0;
+    cnt = (uint32_t)b[4] | (uint32_t)b[5] << 8;
+    if (8u + 4u * (cnt + 1u) > len)
+        return 0;
+    at = bank_rd32(b + 8u + 4u * cnt);
+    if (at + 8u > len || bank_rd32(b + at) != 0x31574653u)   /* "SFW1" */
+        return 0;
+    *n = (uint32_t)b[at + 4] | (uint32_t)b[at + 5] << 8;
+    if (at + 8u + 16u * *n > len)
+        *n = (len - at - 8u) / 16u;
+    return b + at + 8u;
+}
+
+static int wt_walk(int want, const sfm_wt_t *like, sfm_wt_t *out)
+{
+    const uint8_t *src[2] = {bank, bank == factory_bank ? 0 : factory_bank};
+    const uint32_t len[2] = {bank_len, sizeof factory_bank};
+    sfm_wt_t t, u;
+    uint32_t n, j;
+    int s, k = 0;
+    for (s = 0; s < 2 + UWT_N; s++) {
+        const uint8_t *x = s < 2 ? wt_index(src[s], len[s], &n) : 0;
+        if (s >= 2)
+            n = 1;
+        for (j = 0; j < n; j++) {
+            if (s < 2) {
+                uint32_t off = bank_rd32(x + 16u * j + 4u);
+                t.crc = bank_rd32(x + 16u * j);
+                t.size = (uint16_t)uwt_rd16(x + 16u * j + 8u), t.frames = (uint16_t)uwt_rd16(x + 16u * j + 10u);
+                t.flags = (uint16_t)uwt_rd16(x + 16u * j + 12u), t.pad = 0;
+                if (!t.crc || !t.size || !t.frames || (off & 1u) || off + (uint32_t)t.size * t.frames * 2u > len[s])
+                    continue;
+                t.off = SFM_WT_NONE;
+                t.src = (const int16_t *)(const void *)(src[s] + off);
+                u = t;
+                if (s == 1 && wt_in(bank, bank_len, &u))
+                    continue;           /* (the playing bank has it too) */
+            } else {
+                if (!uwt_get(s - 2, &t))
+                    continue;
+                u = t;
+                if (wt_in(bank, bank_len, &u) || wt_in(factory_bank, sizeof factory_bank, &u))
+                    continue;
+            }
+            if (k == want || (like && like->crc == t.crc && like->size == t.size && like->frames == t.frames)) {
+                if (out)
+                    *out = t;
+                return k;
+            }
+            k++;
+        }
+    }
+    return -1 - k;
+}
+
 static uint8_t cat_id(const char *c)
 {
     int i, k;

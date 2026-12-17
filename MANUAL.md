@@ -18,7 +18,7 @@ slots for your own.
 3. Turn **ALGO** to pick a category (Basses, Leads, Pads and so on). Only that category is shown.
 4. Press **HOME** again to switch between the factory patches and your own (user) patches.
 
-PRESET changes patch from any page, not just the browser.
+PRESET changes patch from any page, not just the browser (but on the effects grid it moves up and down).
 
 ## Editing a sound
 
@@ -43,6 +43,15 @@ On every page:
 
 **PLAY** switches between scene A (green) and scene B (red). A Surge patch has two scenes; you edit one at a time.
 
+## Choosing a wavetable
+
+When an oscillator's type is **WAVETABLE**, its OSC page has a fourth page of controls (SELECT): **TABLE**. Turn
+**K1** to step through every wavetable the FM-1 has: the bank's, then the ones kept with your saved patches. The top of
+the page shows the table's number, its size (samples x frames) and a patch that uses it. When you stop turning, the
+sound mutes for a moment while the table is prepared, then plays. Switching an oscillator to WAVETABLE picks the first
+table. **SAVE** keeps the choice in your patch. (A patch just sent from a computer must be saved before you change its
+tables: the FM-1 says "SAVE IT FIRST".)
+
 ## Arpeggiator (ARP)
 
 Press **ARP**. Turn **K1** to switch it on, then hold some notes: it plays them one at a time.
@@ -57,10 +66,11 @@ The arpeggiator belongs to the FM-1, not to a patch: it stays as you set it when
 ## Effects (ARP, then ARP again)
 
 Press **ARP** twice for Surge's effect slots, shown as a grid: inserts for scene A and B, sends, and global effects.
-Turn **ALGO** to choose a slot (it turns orange), then use K1 on the first page to pick its effect type: delay,
-reverb 1 or 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring
-modulator, waveshaper or MS tool. SELECT shows the effect's controls. Effects marked * (from some Surge patches) are
-kept in the patch but not played by the FM-1.
+Turn **ALGO** to move across the grid and **PRESET** to move up and down (the slot chosen turns orange), then use K1
+on the first page to pick its effect type: delay, reverb 1 or 2, phaser, rotary, distortion, EQ, graphic EQ,
+frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper or MS tool. SELECT shows the effect's
+controls. Effects marked * (from some Surge patches) are kept in the patch but not played by the FM-1. The reverbs'
+decay goes up to 8 seconds (Surge's 64); changing reverb 1's shape fades it out and back in, empty.
 
 ## Modulation (making an LFO move a control)
 

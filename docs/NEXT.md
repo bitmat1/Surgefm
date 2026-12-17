@@ -1,0 +1,90 @@
+# The next three phases
+
+Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN.md](../PLAN.md) first, then
+[TESTING.md](TESTING.md) and [OSCILLATORS.md](OSCILLATORS.md).
+
+**Rules for every phase**
+- Every device check must say `ok`, and the host tests must pass.
+- Never say something works on the FM-1 until the owner says so.
+- Commit only when asked.
+- The owner has a limited token budget: keep messages short and work efficiently.
+
+## Phase 1: debugging, installing, and comparing a preset
+
+**Goal:** the assistant can install a build, read what went wrong, and say whether a preset sounds like Surge's.
+
+1. **Install:** add `./build.sh --install`, which runs fm1-base's `../FractalScope/base/tools/fm1_install.py
+   app/build/surgefm.fwsc --yes` after a device build and then waits for the FM-1 to answer HELLO.
+2. **Crash and stats records:** in `app/fm1.toml`, set `crash_history = true` and `debug_stats = true`.
+   - `APP_STATS` fills the app's 7 bytes: CPU % on each core, voices, voices shed, the patch, its LIMITED flags.
+   - The build writes `web/symbols.json` (function addresses from `nm` on `app/build/surgefm.elf`), so a crash
+     address is shown as `function +offset`.
+3. **Log:** `APP_LOG` (fm1-base `F0 7D 4C 47 F7`). SurgeFM keeps a small ring of recent lines (40 characters each) and
+   gives them on request:
+   - patch loads (name, flags, tables, arena use, time, parked or not);
+   - overloads (render time, voices shed);
+   - the second core's state (`plat_cpu2_gave_up`, its deepest stack);
+   - SysEx transfers and their status;
+   - the user wavetable store's writes, deletes and full.
+4. **Comparison tools:** `host/compare/`.
+   - `render_surge.py PATCH.fxp`: Surge through `surgepy`. Build it from Surge's repo, with the Ableton plugin or the
+     standalone over OSC as the fallback.
+   - `engine_test --wav OUT --phrase PATCH.fxp`: the FM-1's own code on the Mac.
+   - `fm1_capture.py PATCH.fxp`: sends the patch over SysEx, plays the phrase over USB-MIDI, and records the FM-1's
+     USB audio.
+   - `compare.py`: the measures in TESTING.md section 1, printed as text, and one picture of the spectrograms side by
+     side.
+5. **The skill:** `.claude/skills/compare-preset/SKILL.md`. On "compare PRESET", compare that one preset (never the
+   whole bank) and report in a few lines what matches and what differs, the filter above all, and the likely cause.
+6. **Debug page:** `web/debug.html`, linked from the librarian and the loader. It shows:
+   - the live log;
+   - the CPU and voices chart;
+   - the screen as text;
+   - crashes with function names;
+   - on-screen controls;
+   - a **"Compare preset with original"** button: it records the FM-1 playing the phrase, plays it after Surge's
+     render, and shows both spectrograms and the measures.
+7. **Done when:**
+   - the FM-1 installs from the command line;
+   - a deliberate test crash shows its function's name on the debug page;
+   - "compare Pianobass" gives a short report;
+   - the owner has tried the debug page.
+
+## Phase 2: less memory and CPU, with the owner listening
+
+**Goal:** make room for the new oscillators. Each step is a separate build that the owner can listen to, and each
+step can be undone.
+
+1. **Measure first:** read the CPU on the FM-1 with phase 1's stats, on a heavy patch with 8 voices held, Classic
+   with 4 unison voices, a wavetable patch, and reverb 2. Write the numbers into PLAN.md.
+2. **Factory wavetables at 512 samples:**
+   `build/mkbank --wt-first --skip Templates,MPE --wt-max 512 ...` frees 78 KB of flash and keeps all 145 wavetable
+   patches. The owner compares a few wavetable presets with phase 1's tool. The user store and SysEx tables can stay
+   at 1,024.
+3. **RAM code:** move each oscillator's per-block setup out of `.c1_text` (behind `SFM_FAR`), keeping only the
+   sample loops, and stop inlining helpers called once a block. Aim to free 3 to 5 KB. Check the CPU again.
+4. **RAM:** move UI-only buffers to the pool. Plan a union in `sfm_osc_t` for the new oscillators' state.
+5. **Arena:** give it out per patch, the oscillators' needs first (tables, String lines, Twist buffers), then the
+   effects.
+6. **Done when:** the free space is written down, the CPU is no higher than before, and the owner says the sound is
+   still good.
+
+## Phase 3: the missing oscillators, one at a time
+
+Each oscillator is a separate build and test, in this order. Port from Surge's source, naming the file in the code.
+For each one:
+- compare 3 to 5 presets that use it (phase 1's skill), and report;
+- measure the CPU on the FM-1;
+- remove its LIMITED flag and add it to the factory bank's choice.
+
+1. **Alias:** cheap. Its "memory" waves read SurgeFM's own state.
+2. **Window:** the window table built in the arena like a wavetable, and a 4-tap interpolator, or 12-tap if the CPU
+   allows. Unison capped if needed.
+3. **String:** int16 lines of 2,048 samples from the arena, 1× (2× only for high notes if the CPU allows), and a cap
+   on its voices.
+4. **Twist:** Plaits (MIT), from flash, with a small 48 to 44.1 kHz resampler in place of Surge's Lanczos. Its
+   wavetable engine plays SurgeFM's wavetables, not Plaits' 100 KB tables; the speech engines are optional. Cap its
+   voices at 2 to 4 after measuring.
+
+**Done when** each oscillator has passed its comparisons and the owner has heard it. Its row in PLAN.md and in the
+README's "missing" list then moves to "ported".

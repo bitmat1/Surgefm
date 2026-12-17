@@ -844,8 +844,8 @@ int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n)
             }
             b += 19;
             break;
-        case 10:
-            if (b + 17 > end)
+        case 10:                        /* (16 bytes: read as 17 before, which lost the record after it) */
+            if (b + 16 > end)
                 return -1;
             if (b[1] < 6) {
                 sfm_wt_t *w = &p->wt[b[1] / 3][b[1] % 3];
@@ -856,7 +856,7 @@ int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n)
                 if (w->size < 2 || (w->size & (w->size - 1)) || w->size > 4096 || !w->frames)
                     w->crc = 0;
             }
-            b += 17;
+            b += 16;
             break;
         case 6:
             if (b + 7 > end)
@@ -925,7 +925,7 @@ int sfm_patch_wt_crcs(const uint8_t *in, uint32_t n, uint32_t crc[6])
         case 4: len = 11 + 32; break;
         case 5: len = 19; break;
         case 6: len = 7; break;
-        case 10: len = 17; break;
+        case 10: len = 16; break;
         default: return k;
         }
         if (b + len > end)

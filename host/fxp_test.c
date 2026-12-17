@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Loads Surge .fxp files with SurgeFM's loader and checks the stored form: every file named on the command line is
- * fed in 640-byte pieces (as SysEx frames bring it), packed, unpacked and compared. Prints a summary line per patch
+ * fed in 640-byte pieces (as SysEx frames bring it) with its wavetables, packed, unpacked and compared. Prints a summary line per patch
  * with -v. Build: cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxp_test */
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +10,7 @@
 static sfm_patch_t a, b;
 static sfm_fxp_t fx;
 static uint8_t buf[1 << 20], pk[16384];
+static int16_t tables[1 << 17];         /* the patches' wavetables (so that their records are stored and read back) */
 
 int main(int argc, char **argv)
 {
@@ -26,6 +27,7 @@ int main(int argc, char **argv)
         len = fread(buf, 1, sizeof buf, f);
         fclose(f);
         sfm_fxp_begin(&fx, &a);
+        sfm_fxp_tables(&fx, tables, sizeof tables / 2, SFM_WT_MAX0);
         for (at = 0; at < len; at += 640)
             sfm_fxp_feed(&fx, buf + at, (uint32_t)(len - at < 640 ? len - at : 640));
         r = sfm_fxp_end(&fx);
@@ -45,7 +47,16 @@ int main(int argc, char **argv)
                 bad++;
                 break;
             }
-        if (a.nmod != b.nmod || strcmp(a.name, b.name)) { printf("FAIL roundtrip mods/name %s\n", argv[i]); bad++; }
+        if (a.nmod != b.nmod || strcmp(a.name, b.name) || memcmp(a.macro, b.macro, sizeof a.macro) ||
+            a.macro_bip != b.macro_bip || a.limited != b.limited) { printf("FAIL roundtrip mods/name/macros %s\n", argv[i]); bad++; }
+        for (k = 0; k < 6; k++) {
+            const sfm_wt_t *x = &a.wt[k / 3][k % 3], *y = &b.wt[k / 3][k % 3];
+            if (x->crc != y->crc || (x->crc && (x->size != y->size || x->frames != y->frames || x->flags != y->flags))) {
+                printf("FAIL roundtrip wavetable %s\n", argv[i]);
+                bad++;
+                break;
+            }
+        }
         for (k = 0; k < 16; k++)
             if (a.limited >> k & 1) lim[k]++;
         if (verbose)

@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Builds SurgeFM's factory bank (compiled into the image) from Surge .fxp patches, with the firmware's own loader.
  *   cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/mkbank
- *   build/mkbank [--list LIST.js] [--wt KB] [--wt-max SAMPLES] [--wt-first] OUT.bin COUNT patch.fxp ...
+ *   build/mkbank [--list LIST.js] [--wt KB] [--wt-max SAMPLES] [--wt-first] [--skip CATS] OUT.bin COUNT patch.fxp ...
  * Patches the FM-1 cannot play near to Surge are left out: a Window oscillator that is heard, a wavetable whose
  * table does not fit, or one that needs an audio input (sfm_needs_input).
- * Of the rest, COUNT go in by category, taking turns, so every category gets its share: first the patches the FM-1
- * plays as Surge does (no LIMITED flag but the effects'), then the others, until there are COUNT; with --wt-first,
- * the clean ones with wavetables before the other clean ones. The wavetables
+ * Of the rest, COUNT go in by category (a patch's folder), taking turns, a patch from each a round, so that every
+ * category has an equal share (a small one all it has): first the patches the FM-1 plays as Surge does (no LIMITED
+ * flag but the effects'), each category's best first (with --wt-first, those with wavetables), then the others,
+ * until there are COUNT. --skip leaves out the categories named ("Templates,MPE"). The wavetables
  * share KB (--wt, default 160) at most, each shrunk to SAMPLES (--wt-max, default 1024): a patch whose tables would
  * go past it is left out.
  * The file (little-endian): "SFB1", u16 count, u16 0, u32 offset[count + 1] from the file's start, then each patch as
@@ -95,6 +96,7 @@ int main(int argc, char **argv)
     static uint8_t buf[1 << 20], tmp[4096];
     static const char *src[MAXP];
     int i, n = 0, cnt = 0, dropped = 0, more = 1, pass, wt_max = 1024, nwt = 0, wt_first = 0;
+    const char *skip = 0;               /* categories left out, by folder name ("Templates,MPE") */
     long want;
     FILE *f;
     const char *list = 0;
@@ -103,6 +105,8 @@ int main(int argc, char **argv)
             list = argv[2], argc -= 2, argv += 2;
         else if (argc > 2 && !strcmp(argv[1], "--wt"))
             wt_budget = (uint32_t)atol(argv[2]) * 1024u, argc -= 2, argv += 2;
+        else if (argc > 2 && !strcmp(argv[1], "--skip"))
+            skip = argv[2], argc -= 2, argv += 2;
         else if (argc > 1 && !strcmp(argv[1], "--wt-first"))
             wt_first = 1, argc -= 1, argv += 1;
         else if (argc > 2 && !strcmp(argv[1], "--wt-max"))
@@ -111,7 +115,7 @@ int main(int argc, char **argv)
             break;
     }
     if (argc < 4) {
-        fprintf(stderr, "usage: mkbank [--list LIST.js] [--wt KB] [--wt-max SAMPLES] [--wt-first] OUT.bin COUNT patch.fxp ...\n");
+        fprintf(stderr, "usage: mkbank [--list LIST.js] [--wt KB] [--wt-max SAMPLES] [--wt-first] [--skip CATS] OUT.bin COUNT patch.fxp ...\n");
         return 2;
     }
     want = atol(argv[2]);
@@ -156,7 +160,20 @@ int main(int argc, char **argv)
                 fprintf(stderr, "wt %s lim %x\n", argv[i], p->limited);
         }
         pa[n] = p;
-        snprintf(cat[n], sizeof cat[n], "%s", p->category);
+        {                               /* its category: its folder's name (as the factory's are kept), else its own */
+            const char *e = strrchr(argv[i], '/'), *b = e;
+            while (b && b > argv[i] && b[-1] != '/')
+                b--;
+            if (e && b && e > b)
+                snprintf(cat[n], sizeof cat[n], "%.*s", (int)(e - b), b);
+            else
+                snprintf(cat[n], sizeof cat[n], "%s", p->category);
+        }
+        if (skip && strstr(skip, cat[n])) { /* a category left out (--skip) */
+            dropped++;
+            free(p);
+            continue;
+        }
         src[n] = argv[i];
         clean[n] = !(p->limited & ~(uint16_t)LIM_FX);
         {
@@ -167,33 +184,36 @@ int main(int argc, char **argv)
         }
         n++;
     }
-    /* by category, taking turns: the categories in the order they came, a patch from each per round */
-    for (pass = 0; pass < 3; pass++) {   /* the clean ones with wavetables (--wt-first), the clean ones, the others */
+    /* by category, taking turns: the categories in the order they came, a patch from each per round (every category
+     * an equal share, a small one all it has); first the ones that play as in Surge, each category's wavetable ones
+     * first (--wt-first), then the others */
+    for (pass = 0; pass < 2; pass++) {
         more = 1;
         while (more && cnt < want) {
-            int c;
+            int c, k;
             more = 0;
-            for (i = 0; i < n && cnt < want; i++) {
-                if (used[i] || rank[i] != pass)
-                    continue;
-                for (c = 0; c < i; c++)     /* the first unused of its category this round */
-                    if (!used[c] && rank[c] == pass && !strcmp(cat[c], cat[i]))
+            for (c = 0; c < n && cnt < want; c++) {
+                int best = -1;
+                for (k = 0; k < c; k++)     /* c: the first patch of its category (a category's turn) */
+                    if (!strcmp(cat[k], cat[c]))
                         break;
-                if (c < i)
+                if (k < c)
                     continue;
-                if (wt_in + new_bytes(pa[i]) > wt_budget) {
-                    used[i] = 3;        /* its tables do not fit: left out */
-                    more = 1;
+                for (i = c; i < n; i++)     /* its best unused one: the lowest rank, the first */
+                    if (!used[i] && !strcmp(cat[i], cat[c]) && (pass ? rank[i] == 2 : rank[i] < 2) &&
+                        (best < 0 || rank[i] < rank[best]))
+                        best = i;
+                if (best < 0)
+                    continue;
+                more = 1;
+                if (wt_in + new_bytes(pa[best]) > wt_budget) {
+                    used[best] = 3;     /* its tables do not fit: left out */
                     continue;
                 }
-                take_tables(pa[i]);
-                used[i] = 1;
+                take_tables(pa[best]);
+                used[best] = 2;
                 cnt++;
-                more = 1;
             }
-            for (i = 0; i < n; i++)
-                if (used[i] == 1)
-                    used[i] = 2;
         }
     }
     {

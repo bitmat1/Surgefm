@@ -27,7 +27,7 @@ from the web librarian.
 | SAVE | Save to a user slot: PRESET picks it, SAVE saves, any other button leaves | |
 | PLAY | Scene A (green) or B (red): the scene edited, and the one that plays in Single mode | |
 
-- **PRESET** turns to the next patch of the category on any page. On the browser, **ALGO** picks the category (the
+- **PRESET** turns to the next patch of the category on any page (on the FX grid it moves up and down). On the browser, **ALGO** picks the category (the
   user bank: ALL slots, or one category of what you saved), and **HOME** switches between factory and user patches.
 - **SELECT** turns the page: each page holds four parameters, which **K1-K4** edit, and the title bar says PAGE n/m.
   The footer shows them as Surge's sliders, in Surge's units; a modulated one has a green bar for its depth.
@@ -61,7 +61,7 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
   page, and skipped when choosing a type).
 - **Wavetables** play, with their morph, skews, saturation, formant and unison (4 voices at most). Every table is
   shrunk to 1024 samples at most (frames to 256 samples, then to 8 frames, then 128 samples, then fewer frames):
-  152 of the built-in bank's 256 patches have one. A patch saved to a user slot with a table no bank has keeps it in
+  145 of the built-in bank's 256 patches have one. A patch saved to a user slot with a table no bank has keeps it in
   the user wavetable store (8 tables in flash); when that is full, a page lists them with the user patches that play
   each, and SAVE deletes the one chosen to keep the new one. The store is not in the USB backup.
 - **Window, String, Twist and Alias** oscillators play as Classic.
@@ -71,6 +71,48 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
 - Unison is capped at 4 voices an oscillator; Surge's newer filters (ladders, OB-Xd, K35, warps, cascades) play as the
   nearest classic one; MSEG and Formula LFOs play as sines; tempo sync assumes 120 BPM.
 - The oscillators run at 44.1 kHz without Surge's 2× oversampling, so the top octaves alias a little more.
+
+## What is ported from Surge XT, what is missing, what the FM-1 cannot do
+
+**Ported** (C, float, one voice at a time, in Surge's own parameter units: see [PLAN.md](PLAN.md))
+- The voice: two scenes and their modes (single, split, dual, channel split), 3 oscillators, oscillator FM routings,
+  the mixer with ring modulation and noise, pre-filter gain, pan, width, scene low cut. 8 voices, half of them on the
+  second core.
+- Oscillators: Classic (polyBLEP in place of Surge's BLIT), Modern, Sine (shapes 0 to 8), FM2, FM3, S&H noise and
+  Wavetable.
+- The filter block in all eight configurations with feedback. Filters: LP and HP 12 and 24 (every subtype), BP,
+  notch, allpass, the legacy ladder, comb + and −, and S&H.
+- Waveshapers: soft, hard, asymmetric, sine and digital.
+- Both ADSR modes with their shapes; 12 LFOs (7 shapes, deform, envelope, step sequencer).
+- Modulation routing from voice and scene sources, macros, pitch bend, the wheel and aftertouch.
+- Effects: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus,
+  flanger, ring modulator, waveshaper and MS tool, in 16 slots with their routing.
+- Surge's patch format: the `.fxp` and XML loader with its revision migrations, SysEx loading, a 256-patch factory bank.
+
+**Missing so far** (a patch that uses one of these is flagged LIMITED, and the nearest ported thing stands in)
+- Oscillators: Window, String, Twist and Alias, which play a Classic saw. Sine's shapes 9 to 27 and its low and high
+  cut; Modern's sub-octave. [docs/OSCILLATORS.md](docs/OSCILLATORS.md) plans them.
+- Filters: Surge XT's newer types (the ladders, OB-Xd, K35, Diode, Cutoff Warp, Resonance Warp, Tri-pole and the
+  others) play as the nearest classic filter. The newer waveshapers play as soft.
+- LFOs: MSEG and Formula play as sines. Tempo sync assumes 120 BPM.
+- Effects: XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai, floaty delay,
+  airwindows, neuron, resonator, chow, exciter, convolution) are kept in the patch but not played.
+- Modulation: MPE and note expressions. Unison above 4 voices plays as 4.
+- Tuning files (`.scl`, `.kbm`) and MTS-ESP.
+
+**What the FM-1 cannot do** (its hardware, not porting work)
+- **Audio input:** it has none. Audio In oscillators, the vocoder, and a ring modulator on the input are refused.
+- **CPU:** two 360 MHz cores, where Surge runs on a desktop CPU. So the oscillators and effects run at 44.1 kHz
+  without Surge's 2× oversampling, which aliases a little more at the top. There are 8 voices (Surge: 64), and
+  unison stops at 4 (Surge: 16). Twist's Plaits engines could run only a few voices at a time.
+- **Memory:** 96 KB of RAM and 336 KB of pool, against Surge's gigabytes. Wavetables are shrunk to 1,024 samples, and
+  a patch's tables share 128 KB of RAM. Delay lines are 16-bit; the flanger's lines are 8,192 samples (Surge 32,768);
+  reverb 2's pre-delay stops at 93 ms (Surge 2 s); the reverbs' decay stops at 8 s (Surge 64 s). String's lines
+  would need to be about 1/16 of Surge's.
+- **Flash:** a 568 KB firmware slot holds the code and the 256-patch factory bank, not Surge's 600-plus patches and
+  its full wavetable library. 60 user slots, 8 user wavetables, and one sent bank of up to 116 KB.
+- **The screen and controls:** a 240×240 display and 7 encoders, so there is no MSEG or Formula editor and no
+  wavetable editor.
 
 ## Build
 

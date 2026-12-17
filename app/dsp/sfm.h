@@ -31,6 +31,9 @@ int sfm_loaded(void);
 void sfm_poll(void);
 void sfm_park(void);
 int sfm_parked(void);
+/* a count of the loads and parks (the render's): a main-loop reader of sfm_patch or sfm_wt copies what it needs, then
+ * checks the count has not moved (the copy is whole) */
+uint32_t sfm_gen(void);
 void *sfm_arena(uint32_t *bytes);
 /* after changing a value that sets up voices (a type, the scene mode, a routing): the render re-reads the patch */
 void sfm_touch(void);

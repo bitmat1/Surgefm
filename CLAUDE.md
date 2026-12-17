@@ -33,9 +33,14 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `wt_resolve`); a user patch finds its table by CRC. A patch with tables parks the render (faded out, the arena let
   go) until `sfm_poll` (`app_loop`) has built them at the arena's start (128 KB at most, `SFM_WT_RAM`); the effects
   take the rest. A SysEx transfer with tables parks it too and receives them into the arena (`rx_tables`); a sent
-  bank writes each table once. Every table is at most 1024 samples (`SFM_WT_MAX0`); the bank puts wavetable patches
-  first (`mkbank --wt-first`). A user patch's table that no bank has goes to the user wavetable store (`uwt_*`,
-  0xD4000, 8 sectors taken from the sent bank's, which is now 29); a full store opens `PG_WTS` (`keep_tables`). Host tests: `engine_test` (tables on), `host/tests/5_`..`8_`.
+  bank writes each table once. Every table is at most 1024 samples (`SFM_WT_MAX0`); the bank takes turns by category
+  (a patch's folder), each category's wavetable patches first (`mkbank --wt-first`). The OSC page draws from a copy
+  of the oscillator and its table checked against `sfm_gen` (reading them live while a patch loaded crashed the FM-1). The OSC page of a Wavetable oscillator has a fourth row, TABLE (`WTE`, `ID_WT`, `wt_turn` in `ui.c`): it steps
+  through `wt_walk`'s list (`app.c`: the playing bank's "SFW1" tables, the built-in bank's, the user store's, each
+  once); 150 ms after the knob rests `wt_poll` loads a copy of the patch with that table (other tables found again in
+  flash; one only in the arena: "SAVE IT FIRST"). Switching a type to Wavetable with no table picks the first.
+  `host/tests/9_wavetable_pick.txt`. A user patch's table that no bank has goes to the user wavetable store (`uwt_*`,
+  0xD4000, 8 sectors taken from the sent bank's, which is now 29); a full store opens `PG_WTS` (`keep_tables`). Host tests: `engine_test` (tables on), `host/tests/5_`..`9_`.
 - **Two cores and RAM code** (not yet measured on the FM-1): `fm1.toml` turns on the second core (`cpu2`, with
   `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
   renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
@@ -43,7 +48,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `SFM_HOT`: fm1-base's `.c1_text`, in RAM (23.9 of 32 KB). It reaches flash code only through `SFM_FAR` (env, LFO,
   `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
   `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
-  bar shows `2C` while the second core runs. RAM is short (4.3 KB left).
+  bar shows `2C` while the second core runs. RAM is short (4.2 KB left).
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the
@@ -83,7 +88,7 @@ cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_t
 
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
 - The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/mkbank`,
-  then `build/mkbank --wt-first --list web/factory_bank.js app/res/factory.bin 256 SURGE/resources/data/patches_factory/*/*.fxp`.
+  then `build/mkbank --wt-first --skip Templates,MPE --list web/factory_bank.js app/res/factory.bin 256 SURGE/resources/data/patches_factory/*/*.fxp`.
   Changing the stored form means rebuilding it. A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,
   "the sent bank"), its commit record written last. (Not the resource region: the FM-1 showed no bank from it, installed with M-Flasher.)
 - Every device check must say `ok`. The owner installs `app/build/surgefm.fwsc` with M-Flasher. You can't test on

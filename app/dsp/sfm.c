@@ -206,6 +206,7 @@ static sfm_wtr_t wtb[2][3] SFM_POOL;    /* what sfm_poll built, for the load */
 static uint8_t *ar_mem;
 static uint32_t ar_bytes, wt_bytes;
 static volatile int park_req, parked, wt_ready;
+static volatile uint32_t ld_gen;        /* counts the loads and parks: the main loop's copies of the patch check it */
 static int ld_park;                     /* the fade out ends in a park, not a load */
 
 static int wt_want(const sfm_patch_t *p)
@@ -221,6 +222,7 @@ static int wt_want(const sfm_patch_t *p)
 void sfm_park(void) { park_req = 1; }
 const sfm_wtr_t *sfm_wt(int sc, int o) { return &wtr[sc & 1][o % 3]; }
 int sfm_parked(void) { return parked; }
+uint32_t sfm_gen(void) { return ld_gen; }
 void *sfm_arena(uint32_t *bytes)
 {
     *bytes = ar_bytes;
@@ -278,6 +280,7 @@ static void park_now(void)              /* the render lets go of the arena */
     for (i = 0; i < 6u; i++)
         wtr[i / 3u][i % 3u].t = 0;
     parked = 1;
+    ld_gen++;
 }
 
 /* the arena again when the effects or the comb filters change (fx_layout): the voices' comb lines with it */
@@ -1444,6 +1447,7 @@ static void do_load(void)
     arena_layout(1);
     load_req = 0;
     touched = 0;
+    ld_gen++;
 }
 
 void sfm_render(int32_t *lr, uint32_t n, float gain)

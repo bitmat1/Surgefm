@@ -50,7 +50,7 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 | Wavetable | `WavetableOscillator.cpp`, `Wavetable.cpp` | `sfm_osc.c` `run_wavetable`, `sfm_wt.c`: a step per table sample, morphed, skewed and saturated as Surge's, with polyBLEP steps at 1x (Surge: windowed sinc at 2x: about -27 dB of aliasing at the top octave), the mipmap from pitch and formant, a step a sample at most. Tables int16, shrunk to 1024 samples (`sfm_wt_fit`), mipmaps built in the arena while the render waits (`sfm_poll`). The morph's lag takes its modulation too |
 | Window | `WindowOscillator.cpp` | Not yet: plays as Classic (flagged) |
 | String, Twist, Alias | | Not yet: Classic stands in (flagged) |
-| Effects | sst-effects | `sfm_fx.c`: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool, in a 256,000-byte pool arena (int16 delay lines; the reverbs share what the rest leave). Vocoder and Audio In need an input the FM-1 lacks (refused, `sfm_needs_input`); the rest of XT's kept, not played. Not oversampled; ring modulator unison 4 (Surge 16); reverb 2's pre-delay 93 ms (Surge 2 s); flanger lines 8192 samples (Surge 32768) |
+| Effects | sst-effects | `sfm_fx.c`: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool, in a 256,000-byte pool arena (int16 delay lines; the reverbs share what the rest leave). Vocoder and Audio In need an input the FM-1 lacks (refused, `sfm_needs_input`); the rest of XT's kept, not played. Not oversampled; ring modulator unison 4 (Surge 16); reverb 2's pre-delay 93 ms (Surge 2 s); both reverbs' decay 8 s at most (Surge 64 s); reverb 1's lines written all the way round and read behind (a size change fades each tap across, a shape change fades out, clears and fades in: Surge's lines jump); flanger lines 8192 samples (Surge 32768) |
 | The GUI | JUCE | Our own pages in Surge's colours (`app/ui.c`) |
 
 ## 4. Phases
@@ -69,6 +69,11 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   remaining filters, MSEG.
 - **S4: effects**: done but for XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai,
   floaty delay, airwindows, neuron, resonator, chow, exciter, convolution); then a web editor.
+
+- **Plans (not built):** [docs/OSCILLATORS.md](docs/OSCILLATORS.md): Window, String, Twist and Alias, how each works,
+  its cost on the FM-1, and what could be given up to make room. [docs/TESTING.md](docs/TESTING.md): comparing the
+  sound to Surge's automatically (surgepy, the host engine, the FM-1's USB audio), installing with fm1-base's
+  `fm1_install.py`, a log channel and a debug page for the web tools.
 
 ## 5. Open questions
 
