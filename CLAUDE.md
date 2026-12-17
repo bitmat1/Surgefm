@@ -31,6 +31,11 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   not yet heard by the owner. It plays the patch's wavetable like the Wavetable type (`SFM_OSC_TABLE`). In the factory
   bank since 2026-12-17 (11 patches swapped in, 63 moved; every category kept 5 or more). The output is linear to 0.8 (`out_knee`); `engine_test --phrase`
   renders whole blocks.
+- **The String oscillator** (phase 3's third, `run_string` in `sfm_osc.c`; its interpolator `app/tools/string_table.c` →
+  `sfm_string.h`): compared with Surge (`osc_string_*`), not yet tried on the FM-1. Each voice's strings
+  (`sfm_str_t`, 8.8 KB an oscillator) are in the arena before the comb lines and the effects (`arena_layout`,
+  `str_mem`; strings that move start again); the first block excites them (`str_excite`). Its OSC page draws no
+  picture. A new String takes Surge's defaults (`ui.c` `edit`: its deform types pick the sinc and fixed filters).
 - **Since the two cores, not yet tried on the FM-1:** eight more effects (rotary, frequency shifter, reverb 2,
   flanger, ring modulator, graphic EQ, waveshaper, MS tool: `sfm_fx.c`, checked on the host only by `host/fx_test.c`), the arpeggiator (`sfm.c` `arp_block`, run at each block's start; its settings `arp_v` in `par.h`, kept in
   the settings object, not the patch; MIDI clock through `sfm_clock`; `host/arp_test.c`) on the ARP button (ARP again: the effects),
@@ -54,10 +59,10 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
   renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
   (`voice_end`) on the first core. The hot path (`voice_dsp`, `osc_run` and its helpers, `filt_tick`, `ws_tick`) is
-  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (27.0 of 32 KB; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
+  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (31.9 of 32 KB: little left; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
   `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
   `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
-  bar shows `2C` while the second core runs. RAM is short (4.2 KB left; the pool 472 B above its 8 KB margin; the arena 254,000 B).
+  bar shows `2C` while the second core runs. RAM is short (4.0 KB left; the pool 472 B above its 8 KB margin; the arena 254,000 B).
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the

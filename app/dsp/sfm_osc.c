@@ -10,6 +10,8 @@
  *  S&H      SampleAndHoldOscillator.cpp: a correlated noise held for a period (simplified).
  *  Window   WindowOscillator.cpp: a grain of the patch's wavetable at each cycle, read at the formant's rate, times one
  *           of Surge's nine windows (windows.wt), both through its 8-tap int16 sinc; at 1x (Surge: 2x).
+ *  String   StringOscillator.cpp: two Karplus-Strong strings in int16 lines from the arena, their exciters, Stiffness's
+ *           filters; at 1x (Surge: 2x).
  *  Alias    AliasOscillator.cpp: its 8-bit phase, mask, threshold and waves, bit crushing, FM; at 1x (Surge: 2x).
  *
  * Unison follows sst-basic-blocks' UnisonSetup (detune spread, pan law, 1/sqrt(n)), at most SFM_UNI voices; drift is
@@ -23,7 +25,7 @@ int osc_played_type(int t, int has_table)
     switch (t) {
     case OT_CLASSIC: case OT_SINE: case OT_FM2: case OT_FM3: case OT_MODERN: case OT_SHNOISE: case OT_ALIAS:
         return t;
-    case OT_WAVETABLE: case OT_WINDOW:
+    case OT_WAVETABLE: case OT_WINDOW: case OT_STRING:
         return has_table ? t : OT_CLASSIC;
     case OT_AUDIOIN:
         return -1;                      /* no audio input: silent */
@@ -141,7 +143,7 @@ __attribute__((noinline)) static void win_start(sfm_osc_t *o, sfm_oscp_t q, int 
 
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
 {
-    int i, retrig = q.p[O_RETRIGGER] > 0.5f, t = osc_played_type((int)q.p[O_TYPE], q.wt && q.wt->t);
+    int i, retrig = q.p[O_RETRIGGER] > 0.5f, t = osc_played_type((int)q.p[O_TYPE], (int)q.p[O_TYPE] == OT_STRING ? q.str != 0 : q.wt && q.wt->t);
     (void)pitch;
     o->type = t;
     o->n = uni_count(t, q);
@@ -177,6 +179,8 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
         wt_start(o, q, retrig);
     if (t == OT_WINDOW)
         SFM_FAR(win_start)(o, q, retrig);
+    if (t == OT_STRING && q.str)
+        q.str->fresh = 2;               /* (excited on its first block, which knows the pitch) */
 }
 
 /* DriftLFO::next (sst-basic-blocks OscillatorDriftUnisonCharacter.h): heavily filtered noise, about +-0.5 */
@@ -1150,6 +1154,384 @@ SFM_HOT static void run_window(sfm_osc_t *o, sfm_oscp_t q, float pitch, float dr
     }
 }
 
+/* ================================================================ String (StringOscillator.cpp)
+ * Two plucked strings: lines as long as a period, read through an interpolator (Surge's 12-tap sinc at 2x, here the
+ * same kernel at 1x: sfm_string.h; its response is the strings' damping of their top partials), excited by a burst before the note or all along it, filtered by Stiffness and scaled by Decay on
+ * the way back in. At 1x (Surge: its oscillators' 2x, or 4x): the lines' lengths and the exciter's phases are in
+ * 44.1 kHz samples, and the loop's filters keep the frequencies in Hz that Surge's have at its own rate. Surge's
+ * filters ramp their coefficients, these change once a block; the character filter is not played (as for every
+ * oscillator here). */
+#include "sfm_string.h"
+enum { SX_NOISE, SX_PINK, SX_SINE, SX_TRI, SX_RAMP, SX_SQUARE, SX_SWEEP, SX_C_NOISE, SX_C_PINK, SX_C_SINE, SX_C_TRI,
+       SX_C_RAMP, SX_C_SQUARE, SX_C_SWEEP, SX_C_AUDIOIN, SX_C_SCENE_A };
+enum { SD_ONEX = 2, SD_TWOX = 4, SD_ZOH = 8, SD_LIN = 16, SD_SINC = 32, SD_FIXED = 64, SD_KEYTRACK = 128,
+       SD_COMPENSATE = 256 };
+#define STR_MASK (STR_LINE - 1)
+uint32_t (*sfm_osc_clock)(void);
+uint32_t sfm_str_tk[3], sfm_str_n, sfm_str_pk;
+#define STR_MIN 4.0f                    /* the sinc's half width: a line's shortest read */
+#define STR_MAX ((float)(STR_LINE - 8))
+#define STR_NOISE 0.70710678f            /* Surge's noise spreads over 44.1 kHz at its 2x rate, half of it above ours */
+
+typedef struct {                        /* a block's settings (str_block, flash) */
+    float tapt[2], fbt[2], t2lt, ext, fmdt, tonet, dp[2], r;
+    float cl[5], ch[5];                 /* the low and high pass (b0 b1 b2 a1 a2) */
+    int lp, hp;                         /* 0: through, 1: the biquad, 2: silent (Surge's high pass above its Nyquist) */
+    int mode, interp, add;              /* add: a constant exciter (its block in sfm_str_t dust), else a burst */
+    const int16_t *sinc;                /* the interpolator: Surge's sinc at 2x, or at 4x (os_twox: Window's flat one) */
+} str_blk_t;
+
+/* Surge's coefficients (sst-filters BiquadFilter.h coeff_LP, coeff_HP, coeff_LP2B), normalised, for a filter Surge
+ * sets with omega = calc_omega(note) * om (its oversampling) at its rate of os x 44.1 kHz: the same frequency in Hz
+ * here, at 44.1 kHz. Returns the mode (str_blk_t lp, hp). */
+__attribute__((noinline)) static int str_coef(float *c, float note, float om, float os, int type, float Q)
+{
+    float hz = 440.0f * f_exp2(note * (1.0f / 12.0f)), w, cs, sn, al, a0, b0, b1, b2;
+    if (hz * om > 22050.0f)             /* (omega > pi at Surge's rate) */
+        return type == 1 ? 2 : 0;
+    w = hz * om * os * SFM_SR_INV;      /* (turns at 44.1 kHz) */
+    if (w >= 0.499f) {
+        if (type != 1)
+            return 0;
+        w = 0.499f;
+    }
+    cs = cos_turn_lo(w), sn = f_sin_turn(w), al = sn / (2.0f * Q);
+    if (type == 2) {
+        float omg = w * PI2, wsq = omg * omg, pi2 = F_PI * F_PI;
+        float den = wsq * wsq + pi2 * pi2 + wsq * pi2 * (1.0f / Q - 2.0f);
+        float g1 = f_min(1.0f, f_sqrt(wsq * wsq / den) * 0.5f), A = 2.0f * f_sqrt(g1) * f_sqrt(2.0f - g1);
+        b0 = (1.0f - cs + g1 * (1.0f + cs) + A * sn) * 0.5f;
+        b1 = 1.0f - cs - g1 * (1.0f + cs);
+        b2 = (1.0f - cs + g1 * (1.0f + cs) - A * sn) * 0.5f;
+    } else if (type == 1) {
+        b0 = (1.0f + cs) * 0.5f, b1 = -(1.0f + cs), b2 = b0;
+    } else {
+        b0 = (1.0f - cs) * 0.5f, b1 = 1.0f - cs, b2 = b0;
+    }
+    a0 = 1.0f / (1.0f + al);
+    c[0] = b0 * a0, c[1] = b1 * a0, c[2] = b2 * a0, c[3] = -2.0f * cs * a0, c[4] = (1.0f - al) * a0;
+    return 1;
+}
+
+F_AI float str_bq(const float *c, float *z, float x)   /* transposed direct form II */
+{
+    float y = c[0] * x + z[0];
+    z[0] = c[1] * x - c[3] * y + z[1];
+    z[1] = c[2] * x - c[4] * y;
+    return y;
+}
+
+static int str_os(sfm_oscp_t q) { return (q.dt[O_P1] & SD_TWOX) ? 2 : 1; }   /* getOversampleLevel */
+
+/* configureLpAndHpFromTone: tone is the stiffness's lagged value */
+static void str_filters(sfm_oscp_t q, float pitch, float tone, str_blk_t *b)
+{
+    int os = str_os(q);
+    float lo = 100.0f, hi = -70.0f, om = 2.0f * (float)os, k = 2.0f * (float)os;   /* (the rate: 2x, 4x) */
+    if (q.dt[O_P6] & SD_FIXED) {
+        if (tone > 0.0f)
+            hi = tone * (60.0f + 70.0f) - 70.0f;
+        else
+            lo = -tone * (10.0f - 100.0f) + 100.0f;
+    } else {
+        if (tone > 0.0f)
+            hi = tone * (10.0f + 70.0f) - 70.0f + pitch - 60.0f;
+        else
+            lo = pitch + 40.0f * tone;
+    }
+    b->lp = str_coef(b->cl, lo - 24.0f, om, k, 0, 0.707f);   /* (calc_omega(note / 12 - 2)) */
+    b->hp = str_coef(b->ch, hi - 24.0f, om, k, 1, 0.707f);
+}
+
+static float str_tap(float pitch)       /* a period in samples at 44.1 kHz */
+{
+    float t = SFM_SR / (8.175798915f * f_exp2(f_min(148.0f, pitch) * (1.0f / 12.0f)));
+    return f_clamp(t, STR_MIN, STR_MAX);
+}
+
+static float str_tap2(sfm_oscp_t q, float pitch, float *freq)   /* string 2's, from its detune */
+{
+    float f;
+    if (q.fl[O_P4] & PF_ABS) {
+        f = 8.175798915f * f_exp2(f_min(148.0f, pitch) * (1.0f / 12.0f)) +
+            q.p[O_P4] * ((q.fl[O_P4] & PF_EXT) ? 12.0f * 16.0f : 16.0f);
+        f = f_max(10.0f, f);
+    } else {
+        f = 8.175798915f * f_exp2(f_min(148.0f, pitch + ext(q.p[O_P4], q.fl[O_P4] & PF_EXT, 12.0f)) * (1.0f / 12.0f));
+    }
+    *freq = f;
+    return f_clamp(SFM_SR / f, STR_MIN, STR_MAX);
+}
+
+static float str_decay(float v, int extended)   /* Decay as the feedback's gain */
+{
+    float a, sg = 1.0f;
+    v = f_clamp(v, 0.0f, 1.0f);
+    if (extended) {
+        v = 2.0f * v - 1.0f;
+        if (v < 0.0f)
+            sg = -1.0f, v = -v;
+    }
+    a = v < 0.2f ? 0.85f + 0.5f * v : 0.9375f + 0.0625f * v;
+    return sg * a;
+}
+
+/* fillDustBuffer: noise through a low pass at 1,760 Hz (Surge's calc_omega(0) at 2x), times 1.7 */
+static void str_dust(sfm_oscp_t q, sfm_str_t *s)
+{
+    float c[5];
+    int k, t;
+    str_coef(c, 0.0f, 2.0f, 2.0f * (float)((q.dt[O_P1] & SD_ONEX) ? 1 : 2), 2, 0.9f);
+    for (k = 0; k < BLK; k++)
+        for (t = 0; t < 2; t++)
+            s->dust[t][k] = str_bq(c, s->nlp[t], rand11()) * (1.7f * STR_NOISE);
+}
+
+static void str_fill(sfm_oscp_t q, sfm_str_t *s, int upto);
+__attribute__((noinline)) static void str_block(sfm_oscp_t q, sfm_str_t *s, float pitch, float dr, float fmdepth,
+                                                const float *fm, str_blk_t *b)
+{
+    int ext1 = (q.fl[O_P2] & PF_EXT) != 0, ext2 = (q.fl[O_P3] & PF_EXT) != 0, osp, t;
+    float adj = 0.0f, d0 = f_clamp(q.p[O_P1], 0.0f, 1.0f), f2, tv = f_clamp(q.p[O_P6], -1.0f, 1.0f);
+    b->mode = (int)q.p[O_P0];
+    b->interp = q.dt[O_P1] & (SD_ZOH | SD_LIN | SD_SINC);
+    osp = (q.dt[O_P1] & SD_ONEX) ? 1 : 2;
+    b->sinc = osp == 2 ? win_sinc : str_sinc;
+    if (q.dt[O_P6] & SD_COMPENSATE) {   /* pitchAdjustmentForStiffness: Surge's tuner readings */
+        static const float lo[5] = {-0.0591202f, -0.122405f, -0.225738f, -0.406056f, -0.7590243f};
+        static const float hi[5] = {0.02752047f, 0.09026062f, 0.31f, 0.615f, 0.87f};
+        const float *r = tv < 0.0f ? lo : hi;
+        float fi = f_clamp(4.0f * f_abs(tv), 0.0f, 4.0f);
+        int i = (int)fi;
+        i = i > 3 ? 3 : i;
+        adj = -(r[i] * (1.0f - (fi - (float)i)) + r[i + 1] * (fi - (float)i));
+    }
+    b->tapt[0] = str_tap(pitch + dr + adj);
+    b->tapt[1] = str_tap2(q, pitch + adj, &f2);   /* (Surge's second string takes no drift) */
+    b->dp[0] = f_min(0.5f, 8.175798915f * f_exp2(f_min(148.0f, pitch + dr + adj) * (1.0f / 12.0f)) * SFM_SR_INV);
+    b->dp[1] = f_min(0.5f, f2 * SFM_SR_INV);
+    if (b->mode >= SX_C_NOISE)
+        b->ext = d0 * d0 * d0 * d0;
+    else
+        b->ext = d0 < 0.1f ? d0 * 5.6234f : f_sqrt(f_sqrt(d0));
+    b->fbt[0] = str_decay(q.p[O_P2], ext1);
+    b->fbt[1] = str_decay(q.p[O_P3], ext2);
+    b->t2lt = 0.5f * f_clamp(q.p[O_P5], -1.0f, 1.0f) + 0.5f;
+    b->fmdt = fmdepth * (1.0f / 16.0f);
+    b->tonet = tv;
+    b->r = 1.0f - f_exp2((float)(2 * osp) * -0.00578249f);   /* (0.004 a sample at Surge's rate: 1 - 0.996^n) */
+    if (s->fresh) {                     /* (Surge's lags take their first value at once) */
+        for (t = 0; t < 2; t++)
+            s->fb[t][0] = b->fbt[t];
+        s->ex[0] = b->ext, s->fmd[0] = b->fmdt;
+        s->fresh = 0;
+    }
+    s->tone[1] = tv;
+    for (t = 0; t < 2; t++)
+        s->tap[t][1] = b->tapt[t], s->fb[t][1] = b->fbt[t];
+    s->t2l[1] = b->t2lt, s->ex[1] = b->ext, s->fmd[1] = b->fmdt;
+    {                                   /* the lines' lengths, a sample at a time: their lag, FM (the strings don't
+                                           change them) */
+        int k;
+        float lo = STR_MAX, hi = STR_MIN;
+        uint32_t a, top;
+        for (k = 0; k < BLK; k++) {
+            float m = fm ? f_exp2(f_clamp(s->fmd[0] * fm[k] * 3.0f, -6.0f, 4.0f) * 1.44269504f) : 1.0f;
+            for (t = 0; t < 2; t++) {
+                float v = f_clamp(s->tap[t][0] * m, STR_MIN, STR_MAX);
+                s->tapk[t][k] = v;
+                lo = f_min(lo, v), hi = f_max(hi, v);
+                s->tap[t][0] += (s->tap[t][1] - s->tap[t][0]) * b->r;
+            }
+            s->fmd[0] += (s->fmd[1] - s->fmd[0]) * b->r;
+        }
+        if (s->pre < s->pn) {           /* the burst's samples this block reads (a read at sample k is lo - k - 3
+                                           samples old at the block's start, or more) */
+            int need = (int)s->since + s->pn - (int)lo + BLK + 8;
+            str_fill(q, s, need > s->pn ? s->pn : need);
+        }
+        top = (uint32_t)hi + 5u;        /* (the oldest place read) */
+        top = top > STR_LINE ? STR_LINE : top;
+        for (a = s->clr + 1u; a <= top; a++)   /* places never written: silent */
+            s->line[0][(s->wp - a) & STR_MASK] = s->line[1][(s->wp - a) & STR_MASK] = 0;
+        if (top > s->clr)
+            s->clr = top;
+        s->since += BLK;
+        s->clr = s->clr + BLK > STR_LINE ? STR_LINE : s->clr + BLK;
+    }
+    str_filters(q, pitch, s->tone[0], b);
+    b->add = b->mode >= SX_C_NOISE && b->mode <= SX_C_SWEEP;
+    if (b->mode == SX_C_PINK) {
+        str_dust(q, s);
+    } else if (b->add) {                /* the constant exciters: the block's waves (the strings don't change them) */
+        int k;
+        for (t = 0; t < 2; t++)
+            for (k = 0; k < BLK; k++) {
+                float x = s->ph[t], e;
+                switch (b->mode) {
+                case SX_C_RAMP: e = 0.707f * (x * 2.0f - 1.0f); break;
+                case SX_C_TRI: e = 0.707f * (x < 0.5f ? x * 4.0f - 1.0f : (1.0f - x) * 4.0f - 1.0f); break;
+                case SX_C_SWEEP: e = 0.707f * (x != 0.0f ? f_sin_turn(1.0f / x) : 1.0f); break;
+                case SX_C_SINE: e = 0.707f * f_sin_turn(x); break;
+                case SX_C_SQUARE: e = 0.707f * (x > 0.5f ? 1.0f : -1.0f); break;
+                default: e = STR_NOISE * rand11(); break;
+                }
+                s->dust[t][k] = e;
+                if (b->mode != SX_C_NOISE) {
+                    x += b->dp[t];
+                    s->ph[t] = x > 1.0f ? x - 1.0f : x;
+                }
+            }
+    }
+}
+
+/* The exciter's burst before the note (Surge's init: ten periods of it through the loop's filter, into the lines).
+ * Filled as the strings reach it, not at once (all at once took more than a block on the FM-1, and the CPU shed
+ * voices at each note): prefill sample j goes to the lines' place pbase + j, and the loop reads sample j about
+ * pn - j - tap samples after the note starts, so str_block makes each block's in time (str_fill). Without FM, the
+ * last 1.19 periods and 48 samples are kept (a bend of 3 semitones down reads no further; older places are silent,
+ * cleared as a read nears them); with FM, all of it at once, as far as the lines reach. */
+static void str_fill(sfm_oscp_t q, sfm_str_t *s, int upto)
+{
+    str_blk_t b;
+    float cp[5];
+    int t, j;
+    str_filters(q, s->xpitch, s->xtone, &b);
+    if (s->xmode == SX_PINK || s->xmode == SX_C_PINK)
+        str_coef(cp, 0.0f, 2.0f, 2.0f * (float)((q.dt[O_P1] & SD_ONEX) ? 1 : 2), 2, 0.9f);
+    for (j = s->pre; j < upto; j++) {
+        uint32_t at = (s->pbase + (uint32_t)j) & STR_MASK;
+        for (t = 0; t < 2; t++) {
+            float p = s->xph[t], x, y;
+            switch (s->xmode) {
+            case SX_SINE: case SX_C_SINE: x = 0.707f * f_sin_turn(p); break;
+            case SX_TRI: case SX_C_TRI: x = 0.707f * (p < 0.5f ? p * 4.0f - 1.0f : (1.0f - p) * 4.0f - 1.0f); break;
+            case SX_SQUARE: case SX_C_SQUARE: x = 0.707f * (p > 0.5f ? 1.0f : -1.0f); break;
+            case SX_RAMP: case SX_C_RAMP: x = 0.707f * (p * 2.0f - 1.0f); break;
+            case SX_SWEEP: case SX_C_SWEEP: x = p == 0.0f ? 0.707f : 0.707f * f_sin_turn(1.0f / p); break;
+            case SX_C_AUDIOIN: case SX_C_SCENE_A: x = 0.0f; break;
+            case SX_PINK: case SX_C_PINK: x = str_bq(cp, s->nlp[t], rand11()) * (1.7f * STR_NOISE); break;
+            default: x = rand11() * STR_NOISE; break;
+            }
+            p += s->xr[t];
+            s->xph[t] = p > 1.0f ? p - 1.0f : p;
+            x *= s->xd0;
+            y = s->xtone < 0.0f ? (b.lp == 1 ? str_bq(b.cl, s->pz[t], x) : x)
+                                : (b.hp == 1 ? str_bq(b.ch, s->pz[t], x) : b.hp == 2 ? 0.0f : x);
+            s->line[t][at] = (int16_t)(int32_t)(f_clamp(y, -1.99f, 1.99f) * 16384.0f);
+        }
+    }
+    s->pre = upto;
+}
+
+__attribute__((noinline)) static void str_excite(sfm_oscp_t q, sfm_str_t *s, float pitch, int fm)
+{
+    int t, i, nall;
+    float tp[2], f2, d0 = f_clamp(q.p[O_P1], 0.0f, 1.0f), tv = f_clamp(q.p[O_P6], -1.0f, 1.0f), m;
+    tp[0] = str_tap(pitch);
+    tp[1] = str_tap2(q, pitch, &f2);
+    for (t = 0; t < 2; t++) {
+        s->tap[t][0] = s->tap[t][1] = tp[t];
+        s->xr[t] = 1.0f / tp[t];
+        s->lp[t][0] = s->lp[t][1] = s->hp[t][0] = s->hp[t][1] = s->nlp[t][0] = s->nlp[t][1] = 0.0f;
+        s->pz[t][0] = s->pz[t][1] = 0.0f;
+    }
+    s->t2l[0] = s->t2l[1] = 0.5f * f_clamp(q.p[O_P5], -1.0f, 1.0f) + 0.5f;
+    s->tone[0] = s->tone[1] = tv;
+    for (i = 0; i < 3; i++)
+        str_dust(q, s);
+    if (!(q.p[O_RETRIGGER] > 0.5f))
+        s->ph[0] = rand01(), s->ph[1] = rand01();
+    else
+        s->ph[0] = s->ph[1] = 0.0f;
+    s->xmode = (int)q.p[O_P0];
+    s->xd0 = s->xmode < SX_C_NOISE ? 1.0f : d0 * d0 * d0 * d0;   /* (a burst: at full level) */
+    s->xpitch = pitch, s->xtone = tv;
+    m = f_max(tp[0], tp[1]);
+    nall = (int)(10.0f * m);
+    s->pn = fm ? nall : (int)(1.19f * m) + 48;
+    s->pn = s->pn > nall ? nall : s->pn > STR_LINE ? STR_LINE : s->pn;
+    for (t = 0; t < 2; t++)             /* (the samples left out: their phases) */
+        s->xph[t] = f_frac(s->ph[t] + (float)(nall - s->pn) * s->xr[t]);
+    s->pbase = (s->wp - (uint32_t)s->pn) & STR_MASK;
+    s->pre = 0, s->since = 0, s->clr = (uint32_t)s->pn;
+    if (fm)
+        str_fill(q, s, s->pn);
+    s->fresh = 1;
+}
+
+SFM_HOT __attribute__((noinline)) static void run_string(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift,
+                                                        int stereo, const float *fm, float fmdepth, float *L, float *R)
+{
+    sfm_str_t *s = q.str;
+    str_blk_t b;
+    int k, t;
+    uint32_t wp;
+    float dr;
+    if (!s)
+        return;
+    uint32_t t0 = sfm_osc_clock ? sfm_osc_clock() : 0u, t1;
+    dr = drift * drift_next(&o->u[0]);
+    if (s->fresh == 2)                  /* (osc_start: the first block knows the pitch) */
+        SFM_FAR(str_excite)(q, s, pitch, fm != 0);
+    SFM_FAR(str_block)(q, s, pitch, dr, fmdepth, fm, &b);
+    t1 = sfm_osc_clock ? sfm_osc_clock() : 0u;
+    wp = s->wp;
+    for (k = 0; k < BLK; k++) {
+        float val[2], y, out, rr = b.r;
+        int hp = s->tone[0] > 0.0f, mode = hp ? b.hp : b.lp;
+        const float *c = hp ? b.ch : b.cl;
+        for (t = 0; t < 2; t++) {
+            const int16_t *ln = s->line[t];
+            float v = s->tapk[t][k], fr;
+            int id = (int)v;
+            fr = v - (float)id;
+            if (b.interp == SD_SINC) {
+                int row = (int)((1.0f - fr) * 256.0f);
+                val[t] = (float)dot8(b.sinc + row * 8, ln, (wp - (uint32_t)id - 4u) & STR_MASK, STR_MASK) *
+                         (1.0f / 268435456.0f);
+            } else if (b.interp == SD_LIN) {
+                uint32_t rp = (wp - (uint32_t)id) & STR_MASK;
+                val[t] = ((float)ln[rp] * (1.0f - fr) + (float)ln[(rp - 1u) & STR_MASK] * fr) * (1.0f / 16384.0f);
+            } else if (b.interp == SD_ZOH) {
+                val[t] = (float)ln[(wp - (uint32_t)id - 1u) & STR_MASK] * (1.0f / 16384.0f);
+            } else {
+                val[t] = 0.0f;
+            }
+            if (b.add)                  /* a constant exciter adds; a burst's level scales the string */
+                val[t] += s->ex[0] * s->dust[t][k];
+            else if (b.mode < SX_C_NOISE)
+                val[t] *= s->ex[0];
+            y = f_clamp(val[t], -1.0f, 1.0f);   /* (Surge's precautionary clip) */
+            if (mode == 1)
+                y = str_bq(c, hp ? s->hp[t] : s->lp[t], y);
+            else if (mode == 2)
+                y = 0.0f;
+            y = f_clamp(y * s->fb[t][0], -1.99f, 1.99f) * 16384.0f;
+            s->line[t][wp] = (int16_t)(int32_t)f_floor(y + rand01());   /* (rounded at random: truncation's
+                error follows the wave, harmonics at -40 dB on a pure tone; rounding's leaves a quiet string ringing) */
+        }
+        wp = (wp + 1u) & STR_MASK;
+        out = val[0] + s->t2l[0] * (val[1] - val[0]);
+        out = out * (1.5f - 0.5f * out * out);
+        for (t = 0; t < 2; t++)
+            s->fb[t][0] += (s->fb[t][1] - s->fb[t][0]) * rr;
+        s->t2l[0] += (s->t2l[1] - s->t2l[0]) * rr;
+        s->tone[0] += (s->tone[1] - s->tone[0]) * rr;
+        s->ex[0] += (s->ex[1] - s->ex[0]) * rr;
+        L[k] += out;
+        if (stereo)
+            R[k] += out;
+    }
+    s->wp = wp;
+    if (sfm_osc_clock) {                /* (24-bit ticks) */
+        uint32_t t2 = sfm_osc_clock(), d = (t1 - t0) & 0xFFFFFFu;
+        sfm_str_tk[0] += d, sfm_str_tk[1] += (t2 - t1) & 0xFFFFFFu, sfm_str_n++;
+        if (d > sfm_str_pk)
+            sfm_str_pk = d;
+    }
+}
+
 SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R)
 {
@@ -1178,6 +1560,9 @@ SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
         break;
     case OT_WINDOW:
         run_window(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
+        break;
+    case OT_STRING:
+        run_string(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
         break;
     default:
         break;                          /* silent */

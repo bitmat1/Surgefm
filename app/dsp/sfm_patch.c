@@ -502,6 +502,10 @@ void sfm_patch_migrate(sfm_patch_t *p)
                     ofl[O_P0] |= PF_EXT;
                 if (rev <= 25)
                     odt[O_P0] = 0;          /* XT_134_EARLIER: the morph steps between frames */
+            } else if (t == OT_STRING) {  /* StringOscillator.cpp handleStreamingMismatches */
+                if (rev <= 18)
+                    odt[O_P1] = 2u | 32u, odt[O_P6] = 64u, ofl[O_P2] &= (uint8_t)~PF_EXT,
+                    ofl[O_P3] &= (uint8_t)~PF_EXT;
             } else if (t == OT_WINDOW) {  /* WindowOscillator.cpp handleStreamingMismatches */
                 if (rev <= 12)
                     o[O_P3] = -60.0f, ofl[O_P3] |= PF_DEACT, o[O_P4] = 70.0f, ofl[O_P4] |= PF_DEACT;
@@ -618,8 +622,10 @@ void sfm_patch_limits(sfm_patch_t *p)
             if (SFM_OSC_TABLE(t) && p->wt[sc][i].crc && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;
             else if (t != OT_CLASSIC && t != OT_SINE && t != OT_FM2 && t != OT_FM3 && t != OT_MODERN &&
-                     t != OT_SHNOISE && t != OT_WAVETABLE && t != OT_ALIAS && t != OT_WINDOW)
+                     t != OT_SHNOISE && t != OT_WAVETABLE && t != OT_ALIAS && t != OT_WINDOW && t != OT_STRING)
                 lim |= LIM_OSC;
+            if (t == OT_STRING && (int)o[O_P0] == 15)
+                lim |= LIM_OSC;             /* (String excited by scene A: not played, the string stays silent) */
             if ((t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE || t == OT_ALIAS) && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;
         }
@@ -924,7 +930,8 @@ int sfm_needs_input(const sfm_patch_t *p)
             continue;
         for (o = 0; o < 3; o++)
             if (((int)v[S_OSC + o * O_N + O_TYPE] == OT_AUDIOIN ||   /* (Alias's wave 9 plays the audio input) */
-                 ((int)v[S_OSC + o * O_N + O_TYPE] == OT_ALIAS && (int)v[S_OSC + o * O_N + O_P0] == 9)) &&
+                 ((int)v[S_OSC + o * O_N + O_TYPE] == OT_ALIAS && (int)v[S_OSC + o * O_N + O_P0] == 9) ||
+                 ((int)v[S_OSC + o * O_N + O_TYPE] == OT_STRING && (int)v[S_OSC + o * O_N + O_P0] == 14)) &&
                 v[S_MIX + o * MX_N + MX_MUTE] < 0.5f && v[S_MIX + o * MX_N + MX_LEVEL] > 0.0f)
                 return 1;
     }

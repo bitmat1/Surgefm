@@ -98,6 +98,9 @@ static struct {
     uint32_t ms;                        /* its last message */
 } cb;
 #define CB_TABLES 96
+/* where the patches and their tables must end (an offset in the bank): the end's tables index (8 + 16 a table) still
+ * fits after them, so that a bank that fills up can still be closed (it could not: "the flash would not take it") */
+#define CB_ROOM (CB_SECTORS * 4096u - CB_HEAD - 8u - 16u * CB_TABLES - 4u)
 static struct {
     uint32_t crc, off;
     uint16_t size, frames, flags;
@@ -700,6 +703,12 @@ static void dbg_poll(void)
             dlog_put("voice osc %d mix %d fset %d", (int32_t)q[4], (int32_t)q[5], (int32_t)q[6], 0, 0);
             dlog_put("voice gain %d fblk %d", (int32_t)q[7], (int32_t)q[8], 0, 0, 0);
         }
+        if (sfm_str_n && sfm_active()) {   /* String's parts: its setup a block (flash), its loop; its longest setup
+                                              (a note's start); tenths of a % */
+            uint32_t n = sfm_str_n, u = sfm_str_tk[0] / n * 1000u / b, l = sfm_str_tk[1] / n * 1000u / b;
+            dlog_put("string set %d loop %d start %d", (int32_t)u, (int32_t)l, (int32_t)(sfm_str_pk * 1000u / b), 0, 0);
+        }
+        sfm_str_tk[0] = sfm_str_tk[1] = sfm_str_n = sfm_str_pk = 0;
         for (s = -2; s < OT_N; s++) {   /* an oscillator of each type played, and a voice without them (x10: tenths) */
             uint32_t t = sfm_osc_ticks(s);
             if (t && sfm_active())
@@ -1172,7 +1181,7 @@ static int cb_tables(sfm_patch_t *p)
                 ;
             if (k == ncbt) {
                 uint32_t at = (cb.at + 3u) & ~3u;
-                if (ncbt == CB_TABLES || cb_write(CB_HEAD + at, w->src, bytes))
+                if (ncbt == CB_TABLES || at + bytes > CB_ROOM || cb_write(CB_HEAD + at, w->src, bytes))
                     return -1;
                 cbt[k].crc = w->crc, cbt[k].off = at;
                 cbt[k].size = w->size, cbt[k].frames = w->frames, cbt[k].flags = w->flags;
@@ -1267,7 +1276,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
             uint8_t o[4];
             uint32_t off = 8u + 4u * cb.got;
             o[0] = (uint8_t)cb.at, o[1] = (uint8_t)(cb.at >> 8), o[2] = (uint8_t)(cb.at >> 16), o[3] = (uint8_t)(cb.at >> 24);
-            if (!n || cb_write(CB_HEAD + cb.at, pk, n) || cb_write(CB_HEAD + off, o, 4)) {
+            if (!n || cb.at + n > CB_ROOM || cb_write(CB_HEAD + cb.at, pk, n) || cb_write(CB_HEAD + off, o, 4)) {
                 sx_answer(3, 5, 0, 0);  /* 5: the bank is full, or not begun */
                 return 1;
             }

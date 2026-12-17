@@ -140,6 +140,26 @@ typedef struct {
 } sfm_wtr_t;
 const sfm_wtr_t *sfm_wt(int sc, int o);   /* scene sc's oscillator o's, as the render plays it (sfm.c) */
 
+/* String (StringOscillator.cpp): a voice's two strings, in the arena (sfm.c arena_layout), one for each oscillator
+ * that plays String. Its lines are int16 at 1/16384 (Surge: 16,384 floats at 2x), 2,048 samples at 1x: down to
+ * 21.6 Hz. Its lags are Surge's (a value and its target). */
+#define STR_LINE 2048
+typedef struct {
+    int16_t line[2][STR_LINE];
+    float tap[2][2], t2l[2], fb[2][2], tone[2], ex[2], fmd[2];   /* lags: [0] the value, [1] its target */
+    float lp[2][2], hp[2][2], nlp[2][2];   /* the loop's low and high pass, the pink noise's low pass: [string][z] */
+    float dust[2][BLK];                 /* the constant exciter's block (str_block) */
+    float tapk[2][BLK];                 /* the lines' lengths in the block, a sample each (str_block) */
+    float ph[2];                        /* the exciter's phases */
+    float xph[2], xr[2], xd0, xpitch, xtone, pz[2][2];   /* the burst before the note: its phases, their steps, its
+                                                          level, the pitch and stiffness it began with, its filter */
+    int xmode, pre, pn;                 /* the exciter; the burst's samples made, of all pn (str_fill) */
+    uint32_t pbase, since, clr;         /* the burst's first place; samples since the note; places this old or newer
+                                           hold the burst or the strings (older: cleared before a read reaches them) */
+    uint32_t wp;                        /* the lines' write place */
+    int fresh;                          /* not yet excited (the first block knows the pitch) */
+} sfm_str_t;
+
 /* what an oscillator reads: its 13 parameters (O_*) after modulation, their flags and deform types */
 typedef struct {
     const float *p;
@@ -148,13 +168,18 @@ typedef struct {
     const sfm_wtr_t *wt;                /* its wavetable */
     const uint8_t *atab;                /* Alias: its additive wave (256 samples, sfm.c alias_tab) */
     const uint8_t *mem[3];              /* Alias's "memory" waves: the scene's values, its step sequences, the patch */
+    sfm_str_t *str;                     /* String: its strings (0: none, Classic stands in) */
 } sfm_oscp_t;
 
+/* (debugging) String's time: its block's setup and its note's start (flash), its sample loop; sums and blocks */
+extern uint32_t (*sfm_osc_clock)(void);
+extern uint32_t sfm_str_tk[3], sfm_str_n, sfm_str_pk;
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch);
 /* BLK samples into L (and R when stereo). fm: the modulating signal (0 for none) at depth (Surge's linear depth) */
 void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R);
-int osc_played_type(int surge_type, int has_table);   /* the type SurgeFM plays for a Surge type */
+int osc_played_type(int surge_type, int has_table);   /* the type SurgeFM plays for a Surge type (has_table: its
+                                                         wavetable, or String's lines) */
 float osc_sine_shape(int mode, float s, float c);   /* the sine oscillator's shape mode from sin and cos */
 uint8_t osc_alias_sine(int i);          /* the Alias oscillator's 8-bit sine (its additive wave's partials) */
 

@@ -514,6 +514,16 @@ static void edit(int e, int32_t d)
     if (v != sfm_patch.v[id]) {
         if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
             fx_defaults(id, (int)v);    /* a new effect: Surge's defaults for it */
+        if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
+            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && (int)v == OT_STRING && (int)sfm_patch.v[id] != OT_STRING) {
+            static const float sd[7] = {0.0f, 1.0f, 0.95f, 0.95f, 0.1f, 0.0f, 0.0f};
+            int k;                      /* a new String: Surge's defaults (StringOscillator.cpp init_default_values;
+                                           its deform types choose the sinc and the fixed filters) */
+            for (k = 0; k < 7; k++)
+                sfm_patch.v[id - O_TYPE + O_P0 + k] = sd[k], sfm_patch.fl[id - O_TYPE + O_P0 + k] = 0,
+                sfm_patch.dt[id - O_TYPE + O_P0 + k] = 0;
+            sfm_patch.dt[id - O_TYPE + O_P1] = 2u | 32u, sfm_patch.dt[id - O_TYPE + O_P6] = 64u;
+        }
         sfm_patch.v[id] = v;            /* one float: the render reads it at its next block */
         sfm_edited();
         if (structural(id))
@@ -1085,6 +1095,11 @@ static void pic_osc(int o)
         ui.dirty_main = 1;
         return;
     }
+    if ((int)sfm_patch.v[at + O_TYPE] == OT_STRING) {   /* (its strings live in the arena, a voice's: none here) */
+        for (k = 0; k < 240; k++)
+            pic[k] = -1;
+        return;
+    }
     for (k = 0; k < O_N; k++)
         pf[k] = sfm_patch.fl[at + k], pd[k] = sfm_patch.dt[at + k];
     for (k = 0; k < O_N + 64; k++)
@@ -1096,7 +1111,7 @@ static void pic_osc(int o)
         ui.dirty_main = 1;
         return;
     }
-    q.p = pv, q.fl = pf, q.dt = pd, q.wt = &w, q.atab = at8;
+    q.p = pv, q.fl = pf, q.dt = pd, q.wt = &w, q.atab = at8, q.str = 0;
     q.mem[0] = (const uint8_t *)(sfm_patch.v + SFM_SC(ui.scene)), q.mem[1] = (const uint8_t *)sfm_patch.seq[ui.scene];
     q.mem[2] = (const uint8_t *)&sfm_patch;
     osc_start(&os, q, pitch);
@@ -1609,6 +1624,8 @@ static void draw_main(void)
             draw_trace(pic, S_ORANGE, oy);
             if (ui.page == PG_FILT && pic[0] < 0)
                 cv_text(70, HEAD_H + 60, &FONT_XS, "NO RESPONSE TO DRAW", S_LABEL);
+            if (ui.page == PG_OSC && pic[0] < 0)
+                cv_text(62, HEAD_H + 60, &FONT_XS, "A STRING: NO PICTURE", S_LABEL);
             if (ui.page == PG_OSC &&
                 SFM_OSC_TABLE((int)sfm_patch.v[SFM_SC(ui.scene) + S_OSC + ui.sub[PG_OSC] * O_N + O_TYPE])) {   /* its table: place, size, a patch with it */
                 sfm_wt_t w;

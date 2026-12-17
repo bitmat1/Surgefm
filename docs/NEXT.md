@@ -95,8 +95,12 @@ For each one:
    state. The owner's listening still to come.
 2. **Window:** done (2026-12-17): Surge's 8-tap sinc kept, its window table in flash; about 6 % of a block per unison
    voice on the FM-1. Its patches are in the rebuilt factory bank. Waiting for the owner's ears.
-3. **String:** int16 lines of 2,048 samples from the arena, 1× (2× only for high notes if the CPU allows), and a cap
-   on its voices.
+3. **String:** done on the host (2026-12-17): int16 lines of 2,048 samples from the arena at 1x, Surge's 12-tap sinc
+   at 2x resampled to 1x as its interpolator (PLAN.md S2's table). 8 test presets (`osc_string_*`) within Surge's own
+   spread; Harp, Clavichord, Koto close; host simulator test `11_string`. Its RAM code is 2.0 KB (31.9 of 32 KB
+   used). Not yet measured on the FM-1 (its guess in `sfm_voice_guess`: 3072, as one Window voice), not yet heard.
+   The factory bank is unchanged: Surge's factory patches have one String patch (07 The Prelude, LIMITED by its
+   LFOs); the 131 others are third-party (the librarian can send them).
 4. **Twist:** Plaits (MIT), from flash, with a small 48 to 44.1 kHz resampler in place of Surge's Lanczos. Its
    wavetable engine plays SurgeFM's wavetables, not Plaits' 100 KB tables; the speech engines are optional. Cap its
    voices at 2 to 4 after measuring.

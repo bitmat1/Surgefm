@@ -9,7 +9,7 @@ import surgepy
 INIT = "/Library/Application Support/Surge XT/patches_factory/Templates/Init Saw.fxp"
 
 # Surge's enums (SurgeStorage.h, FilterConfiguration.h, Effect.h), as SurgeFM's sfm_patch.h has them
-OSC = dict(classic=0, sine=1, wavetable=2, shnoise=3, fm3=5, fm2=6, window=7, modern=8, alias=11)
+OSC = dict(classic=0, sine=1, wavetable=2, shnoise=3, fm3=5, fm2=6, window=7, modern=8, string=9, alias=11)
 FT = dict(lp12=1, lp24=2, ladder=3, hp12=4, hp24=5, bp12=6, notch=7, comb=8, snh=9)
 WS = dict(soft=1, hard=2, asym=3, sine=4, digital=5)
 FBC = dict(serial1=0, serial2=1, serial3=2, dual1=3, dual2=4, stereo=5, ring=6, wide=7)
@@ -36,6 +36,15 @@ def variants():
     v += [("osc_window_formant_down", wi + [(o1 + ["p", 1], -12.8)])]
     v += [("osc_window_unison2", wi + [(o1 + ["p", 6], 2.0), (o1 + ["p", 5], 0.03)])]
     v += [("osc_window_unison3", wi + [(o1 + ["p", 6], 3.0), (o1 + ["p", 5], 0.2)])]
+    st = [(o1 + ["type"], float(OSC["string"]))]     # String: p0 exciter, p1 level, p2/p3 decays, p4 detune,
+    v += [("osc_string", st)]                         # p5 balance, p6 stiffness
+    v += [("osc_string_sine", st + [(o1 + ["p", 0], 2.0)])]
+    v += [("osc_string_stiff", st + [(o1 + ["p", 6], 0.5)])]
+    v += [("osc_string_soft", st + [(o1 + ["p", 6], -0.5)])]
+    v += [("osc_string_long", st + [(o1 + ["p", 2], 1.0), (o1 + ["p", 3], 0.98), (o1 + ["p", 5], 0.5)])]
+    v += [("osc_string_bowed", st + [(o1 + ["p", 0], 7.0), (o1 + ["p", 1], 0.6)])]
+    v += [("osc_string_pink", st + [(o1 + ["p", 0], 8.0), (o1 + ["p", 1], 0.7), (o1 + ["p", 6], -0.3)])]
+    v += [("osc_string_lowexc", st + [(o1 + ["p", 1], 0.3), (o1 + ["p", 4], 0.5)])]
     al = [(o1 + ["type"], float(OSC["alias"]))]      # Alias: p0 wave, p1 wrap, p2 mask, p3 threshold, p4 bits
     v += [("osc_alias_sine", al)]
     v += [("osc_alias_ramp_mask", al + [(o1 + ["p", 0], 1.0), (o1 + ["p", 2], 0.3), (o1 + ["p", 3], 0.6)])]

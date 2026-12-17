@@ -64,7 +64,7 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
   145 of the built-in bank's 256 patches have one. A patch saved to a user slot with a table no bank has keeps it in
   the user wavetable store (8 tables in flash); when that is full, a page lists them with the user patches that play
   each, and SAVE deletes the one chosen to keep the new one. The store is not in the USB backup.
-- **Window, String and Twist** oscillators play as Classic.
+- **Window and String** play (String's strings in 16-bit lines, 2,048 samples each); **Twist** plays as Classic.
 - **No audio input:** the FM-1 has none, so a patch that needs one (an Audio In oscillator that is heard, a vocoder, the
   ring modulator on the input) is refused when it is sent, left out of the factory bank, and Audio In is not offered.
 - **The arpeggiator** is SurgeFM's own (Surge has none): it is kept with the FM-1's settings, not in a patch.
@@ -90,7 +90,7 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
 - Surge's patch format: the `.fxp` and XML loader with its revision migrations, SysEx loading, a 256-patch factory bank.
 
 **Missing so far** (a patch that uses one of these is flagged LIMITED, and the nearest ported thing stands in)
-- Oscillators: Window, String and Twist, which play a Classic saw. Alias's "memory" waves read SurgeFM's own
+- Oscillators: Twist, which plays a Classic saw; String excited by scene A (played silent). Alias's "memory" waves read SurgeFM's own
   memory, so they sound different from Surge's. Sine's shapes 9 to 27 and its low and high
   cut; Modern's sub-octave. [docs/OSCILLATORS.md](docs/OSCILLATORS.md) plans them.
 - Filters: Surge XT's newer types (the ladders, OB-Xd, K35, Diode, Cutoff Warp, Resonance Warp, Tri-pole and the
@@ -109,7 +109,7 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
 - **Memory:** 96 KB of RAM and 336 KB of pool, against Surge's gigabytes. Wavetables are shrunk to 1,024 samples, and
   a patch's tables share 128 KB of RAM. Delay lines are 16-bit; the flanger's lines are 8,192 samples (Surge 32,768);
   reverb 2's pre-delay stops at 93 ms (Surge 2 s); the reverbs' decay stops at 8 s (Surge 64 s). String's lines
-  would need to be about 1/16 of Surge's.
+  are 16-bit and 2,048 samples (Surge: 16,384 floats), down to 21.6 Hz.
 - **Flash:** a 568 KB firmware slot holds the code and the 256-patch factory bank, not Surge's 600-plus patches and
   its full wavetable library. 60 user slots, 8 user wavetables, and one sent bank of up to 116 KB.
 - **The screen and controls:** a 240×240 display and 7 encoders, so there is no MSEG or Formula editor and no

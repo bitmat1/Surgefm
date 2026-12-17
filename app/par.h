@@ -34,6 +34,9 @@ static const char *const N_ALIAS[] = {"SINE", "RAMP", "PULSE", "NOISE", "ALIAS M
                                       "TX 7", "TX 8", "ADDITIVE"};   /* (AliasOscillator.cpp alias_wave_name) */
 static const char *const N_WIN[] = {"TRIANGLE", "COSINE", "BLEND 1", "BLEND 2", "BLEND 3", "SAWTOOTH", "SINE",
                                     "SQUARE", "RECTANGLE"};   /* (SurgeStorage.h window_names) */
+static const char *const N_STRX[] = {"BURST NOISE", "BURST PINK", "BURST SINE", "BURST TRI", "BURST RAMP",
+                                     "BURST SQUARE", "BURST SWEEP", "NOISE", "PINK NOISE", "SINE", "TRIANGLE", "RAMP",
+                                     "SQUARE", "SWEEP", "AUDIO IN", "SCENE A"};   /* (stringosc_excitation_name) */
 static const char *const N_POLY[] = {"POLY", "MONO", "MONO ST", "MONO FP", "MONO ST+FP", "LATCH"};
 static const char *const N_FM[] = {"OFF", "2 > 1", "3 > 2 > 1", "2 + 3 > 1"};
 static const char *const N_ROUTE[] = {"FILTER 1", "BOTH", "FILTER 2"};
@@ -108,11 +111,13 @@ static par_t par_scene(const float *sc, int i)
                                           "UNI VOICES"};
         static const char *const WI[7] = {"MORPH", "FORMANT", "WINDOW", "LOW CUT", "HIGH CUT", "UNI DETUNE",
                                           "UNI VOICES"};
+        static const char *const ST[7] = {"EXCITER", "EXC LEVEL", "DECAY 1", "DECAY 2", "DETUNE 2", "BALANCE",
+                                          "STIFFNESS"};
         static const char *const AL[7] = {"WAVE", "WRAP", "MASK", "THRESHOLD", "BITS", "UNI DETUNE", "UNI VOICES"};
         static const char *const OT[7] = {"PARAM 1", "PARAM 2", "PARAM 3", "PARAM 4", "PARAM 5", "PARAM 6", "PARAM 7"};
         const char *const *nm = t == OT_CLASSIC ? CL : t == OT_MODERN ? MO : t == OT_SINE ? SI : t == OT_FM2 ? F2
                               : t == OT_FM3 ? F3 : t == OT_SHNOISE ? SH : t == OT_WAVETABLE ? WT
-                              : t == OT_ALIAS ? AL : t == OT_WINDOW ? WI : OT;
+                              : t == OT_ALIAS ? AL : t == OT_WINDOW ? WI : t == OT_STRING ? ST : OT;
         switch (k) {
         case O_TYPE: p.name = "TYPE", p.lo = 0, p.hi = 11, p.fmt = FM_LIST, p.n = 12, p.names = N_OSC; break;
         case O_OCTAVE: p.name = "OCTAVE", p.lo = -3, p.hi = 3, p.fmt = FM_OCT; break;
@@ -123,7 +128,14 @@ static par_t par_scene(const float *sc, int i)
         default: {
             int j = k - O_P0;
             p.name = nm[j];
-            if (j == 5 && t != OT_FM2 && t != OT_FM3)
+            if (t == OT_STRING) {       /* (StringOscillator.cpp init_ctrltypes) */
+                if (j == 0)
+                    p.hi = 15, p.fmt = FM_LIST, p.n = 16, p.names = N_STRX;
+                else if (j == 4)
+                    p.lo = -1, p.fmt = FM_CENT;
+                else if (j >= 5)
+                    p.lo = -1, p.fmt = FM_BIP;
+            } else if (j == 5 && t != OT_FM2 && t != OT_FM3)
                 p.fmt = FM_CENT;
             else if (j == 6 && t != OT_FM2 && t != OT_FM3)
                 p.lo = 1, p.hi = 16, p.fmt = FM_INT;
