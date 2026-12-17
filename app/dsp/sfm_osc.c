@@ -109,12 +109,13 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
     (void)pitch;
     o->type = t;
     o->n = uni_count(t, q);
-    o->ph_rm1 = o->ph_rm2 = o->ph_am = 0.0f;
-    o->om_prev = -1.0f;
-    for (i = 0; i < 2; i++)
-        o->hpz[i][0] = o->hpz[i][1] = o->lpz[i][0] = o->lpz[i][1] = 0.0f;
-    o->pw = f_clamp(q.p[O_P1], 0.001f, 0.999f);
-    o->pw2 = 2.0f * f_clamp(q.p[O_P2], 0.001f, 0.999f);
+    if (t == OT_FM2 || t == OT_FM3) {   /* (the type's own state: a union) */
+        o->ph_rm1 = o->ph_rm2 = o->ph_am = 0.0f;
+        o->om_prev = -1.0f;
+    } else if (t == OT_CLASSIC) {
+        o->pw = f_clamp(q.p[O_P1], 0.001f, 0.999f);
+        o->pw2 = 2.0f * f_clamp(q.p[O_P2], 0.001f, 0.999f);
+    }
     for (i = 0; i < SFM_UNI; i++) {
         sfm_uni_t *u = &o->u[i];
         float r = retrig ? 0.0f : rand01();

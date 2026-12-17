@@ -950,17 +950,19 @@ typedef struct {
 } vwork_t;
 static vwork_t work[2] SFM_POOL;      /* (in the pool: RAM is short) */
 
+/* the voices' timing on the first core (the debug log's "osc type", sfm_osc_ticks): each block, each oscillator
+ * type's ticks and count, and the voices' whole; the longest block's share for each kept until read */
+static uint32_t (*tick_fn)(void);       /* the CPU readout's clock (plat_ticks24), 0: none */
+static uint32_t ot_tk[OT_N], ot_n[OT_N], ot_pk[OT_N], vt_pk, vt_sum, vt_blks;
+static uint32_t vp_sum[6], vp_n;        /* (a voice's parts: modulation, oscillators, mixer, filter set, gains, filter
+                                         * block; summed over the first core's voices since read) */
+#define VP_MARK(i) do { if (tm) { uint32_t t_ = tick_fn(); vp_sum[i] += t_ - tm; tm = t_; } } while (0)
+
 SFM_HOT static inline void ramp_init(float *cur, float to, int fresh, float *d)
 {
     if (fresh)
         *cur = to;
     *d = (to - *cur) * BLK_INV;
-}
-
-SFM_HOT static inline float ws_lp(voice_t *v, int t, float x, float drive)
-{
-    v->wslpf = 0.5f * (v->wslpf + x);
-    return ws_tick(t, v->wslpf, drive);
 }
 
 /* a voice's block, from RAM on either core: its sound into OL, OR (adding); nothing outside the voice changes (its note
@@ -982,6 +984,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     float dgain, ddrive, dfb, dm1, dm2, doL, doR, do2L, do2R;
     int i, k, fmmode, fbc, wide, serial, stereo_out, anysolo = 0, A, B, WS, wst, ch, nch;
     int audible[6];
+    uint32_t tm = tick_fn && w == &work[0] ? tick_fn() : 0u;
 
     /* the scene's values, then this voice's own modulation */
     for (i = 0; i < S_N; i++)
@@ -1017,6 +1020,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     serial = fbc <= FB_SERIAL3;
     stereo_out = fbc == FB_WIDE || fbc == FB_STEREO;
     nch = wide ? 2 : 1;
+    VP_MARK(0);
 
     /* the mixer's sources: mute and solo (a solo mutes every source not soloed) */
     for (i = 0; i < 6; i++)
@@ -1057,9 +1061,16 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
                 fmsum[k] = bufs[1][0][k] + bufs[2][0][k];
             fm = fmsum;
         }
-        osc_run(&v->osc[i], q, op, lc[S_DRIFT], wide, fm, fmdepth, bufs[i][0], bufs[i][1]);
+        if (tick_fn && w == &work[0]) {   /* (timed on the first core: sfm_osc_ticks) */
+            uint32_t t0 = tick_fn();
+            osc_run(&v->osc[i], q, op, lc[S_DRIFT], wide, fm, fmdepth, bufs[i][0], bufs[i][1]);
+            ot_tk[v->osc[i].type] += tick_fn() - t0, ot_n[v->osc[i].type]++;
+        } else {
+            osc_run(&v->osc[i], q, op, lc[S_DRIFT], wide, fm, fmdepth, bufs[i][0], bufs[i][1]);
+        }
     }
 
+    VP_MARK(1);
     /* the mixer: levels (ramped across the block), routes, ring modulation, noise, then the pre-filter gain */
     for (ch = 0; ch < 2; ch++)
         for (k = 0; k < BLK; k++)
@@ -1109,6 +1120,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         v->lev[6] = g;
     }
 
+    VP_MARK(2);
     /* the filters' coefficients (SurgeVoice::SetQFB) */
     {
         const float *f1 = lc + S_FILT, *f2 = lc + S_FILT + F_N;
@@ -1139,6 +1151,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     }
     wst = (int)base[S_WS_TYPE];
     WS = wst != WS_NONE;
+    VP_MARK(3);
 
     /* gains, mixes and pans, ramped across the block */
     tdrive = SFM_FAR(db_far)(ext(lc[S_WS_DRIVE], fl[S_WS_DRIVE] & PF_EXT, 2.0f));
@@ -1184,133 +1197,192 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     ramp_init(&v->out2L, to2L, v->fresh, &do2L);
     ramp_init(&v->out2R, to2R, v->fresh, &do2R);
     v->fresh = 0;
+    VP_MARK(4);
 
-    /* the filter block (QuadFilterChain.cpp ProcessFBQuad), one sample at a time */
+    /* the filter block (QuadFilterChain.cpp ProcessFBQuad), one sample at a time: a loop for each configuration,
+     * ramping only what it uses (each value is set to its target after); the feedback lines and the waveshaper's low
+     * pass in registers; no feedback while its amount stays 0 (softclip(0) is 0) */
     {
         float g = v->gain, drv = v->drive, fbv = v->fb, m1 = v->mix1, m2 = v->mix2;
         float oL = v->outL, oR = v->outR, o2L = v->out2L, o2R = v->out2R;
-        float *OL = outl, *OR = outr;
+        float fb0 = v->fbline[0], fb1 = v->fbline[1], wl = v->wslpf;
+        float *restrict OL = outl, *restrict OR = outr;
+        const float *restrict I0 = dl[0], *restrict I1 = dl[1], *restrict Y0 = dr[0];
         sfm_filt_t *F1 = &v->f[0], *F2 = &v->f[1];
-        for (k = 0; k < BLK; k++) {
-            float in = dl[0][k], x, y = dr[0][k], out;
-            g += dgain, drv += ddrive, fbv += dfb, m1 += dm1, m2 += dm2;
-            oL += doL, oR += doR, o2L += do2L, o2R += do2R;
-            switch (fbc) {
-            case FB_SERIAL1:
-            case FB_SERIAL2:
-                if (fbc == FB_SERIAL2)
-                    in += softclip(fbv * v->fbline[0]);
+        const int fbz = fbv == 0.0f && dfb == 0.0f, AW = A || WS;
+#define WSLP(x) (wl = 0.5f * (wl + (x)), ws_tick(wst, wl, drv))
+        switch (fbc) {
+        case FB_SERIAL1:
+        case FB_SERIAL2: {
+            const int fbk = fbc == FB_SERIAL2 && !fbz;
+            for (k = 0; k < BLK; k++) {
+                float in = I0[k], x, y = Y0[k], out;
+                g += dgain, oL += doL, oR += doR, m2 += dm2;
+                if (fbk) {
+                    fbv += dfb;
+                    in += softclip(fbv * fb0);
+                }
                 x = in;
                 if (A)
                     x = filt_tick(F1, x);
-                if (WS)
-                    x = ws_lp(v, wst, x, drv);
-                if (A || WS)
+                if (WS) {
+                    drv += ddrive;
+                    x = WSLP(x);
+                }
+                if (AW) {
+                    m1 += dm1;
                     x = in * (1.0f - m1) + x * m1;
+                }
                 y = x + y;
                 if (B)
                     y = filt_tick(F2, y);
                 x = x * (1.0f - m2) + y * m2;
                 out = x * g;
-                v->fbline[0] = out;
+                fb0 = out;
                 OL[k] += out * oL;
                 OR[k] += out * oR;
-                break;
-            case FB_SERIAL3:
-                in += softclip(fbv * v->fbline[0]);
+            }
+            break;
+        }
+        case FB_SERIAL3:
+            for (k = 0; k < BLK; k++) {
+                float in = I0[k], x, y = Y0[k];
+                g += dgain, oL += doL, oR += doR;
+                if (!fbz) {
+                    fbv += dfb;
+                    in += softclip(fbv * fb0);
+                }
                 x = in;
                 if (A)
                     x = filt_tick(F1, x);
-                if (WS)
-                    x = ws_lp(v, wst, x, drv);
-                if (A || WS)
+                if (WS) {
+                    drv += ddrive;
+                    x = WSLP(x);
+                }
+                if (AW) {
+                    m1 += dm1;
                     x = in * (1.0f - m1) + x * m1;
+                }
                 x = x * g;
                 OL[k] += x * oL;
                 OR[k] += x * oR;
                 y = x + y;
                 if (B)
                     y = filt_tick(F2, y);
-                v->fbline[0] = y;
-                break;
-            case FB_DUAL1:
-            case FB_DUAL2:
-            case FB_RING: {
-                float fb = softclip(fbv * v->fbline[0]);
-                x = in + fb;
-                y = y + fb;
+                fb0 = y;
+            }
+            break;
+        case FB_DUAL1:
+        case FB_DUAL2:
+        case FB_RING: {
+            const int ring = fbc == FB_RING, wsin = WS && fbc == FB_DUAL2, wsout = WS && fbc != FB_DUAL2;
+            for (k = 0; k < BLK; k++) {
+                float x = I0[k], y = Y0[k], out;
+                g += dgain, oL += doL, oR += doR, m1 += dm1, m2 += dm2;
+                if (!fbz) {
+                    float fb;
+                    fbv += dfb;
+                    fb = softclip(fbv * fb0);
+                    x += fb;
+                    y += fb;
+                }
                 if (A)
                     x = filt_tick(F1, x);
-                if (WS && fbc == FB_DUAL2)
-                    x = ws_lp(v, wst, x, drv);
+                if (wsin) {
+                    drv += ddrive;
+                    x = WSLP(x);
+                }
                 if (B)
                     y = filt_tick(F2, y);
-                if (fbc == FB_RING)
+                if (ring)
                     x = ((1.0f - m1) * y + x * m1) * ((1.0f - m2) * x + y * m2);
                 else
                     x = x * m1 + y * m2;
-                if (WS && fbc != FB_DUAL2)
-                    x = ws_lp(v, wst, x, drv);
+                if (wsout) {
+                    drv += ddrive;
+                    x = WSLP(x);
+                }
                 out = x * g;
-                v->fbline[0] = out;
+                fb0 = out;
                 OL[k] += out * oL;
                 OR[k] += out * oR;
-                break;
             }
-            case FB_STEREO: {
-                float fb = softclip(fbv * v->fbline[0]);
-                x = in + fb;
-                y = y + fb;
+            break;
+        }
+        case FB_STEREO:
+            for (k = 0; k < BLK; k++) {
+                float x = I0[k], y = Y0[k];
+                g += dgain, m1 += dm1, m2 += dm2, oL += doL, oR += doR, o2L += do2L, o2R += do2R;
+                if (!fbz) {
+                    float fb;
+                    fbv += dfb;
+                    fb = softclip(fbv * fb0);
+                    x += fb;
+                    y += fb;
+                }
                 if (A)
                     x = filt_tick(F1, x);
                 if (B)
                     y = filt_tick(F2, y);
                 if (WS) {
+                    drv += ddrive;
                     x = ws_tick(wst, x, drv);
                     y = ws_tick(wst, y, drv);
                 }
                 x = x * m1 * g;
                 y = y * m2 * g;
-                v->fbline[0] = x + y;
+                fb0 = x + y;
                 OL[k] += x * oL + y * o2L;
                 OR[k] += x * oR + y * o2R;
-                break;
             }
-            default: {                  /* wide: two serial chains, left and right */
-                float xin = in + softclip(fbv * v->fbline[0]);
-                float yin = dl[1][k] + softclip(fbv * v->fbline[1]);
-                (void)y;
+            break;
+        default:                        /* wide: two serial chains, left and right */
+            for (k = 0; k < BLK; k++) {
+                float xin = I0[k], yin = I1[k], x, y;
+                g += dgain, oL += doL, oR += doR, o2L += do2L, o2R += do2R;
+                if (!fbz) {
+                    fbv += dfb;
+                    xin += softclip(fbv * fb0);
+                    yin += softclip(fbv * fb1);
+                }
                 x = xin, y = yin;
                 if (A) {
                     x = filt_tick(&v->f[0], x);
                     y = filt_tick(&v->f[2], y);
                 }
                 if (WS) {
+                    drv += ddrive;
                     x = ws_tick(wst, x, drv);
                     y = ws_tick(wst, y, drv);
                 }
-                if (A || WS) {
+                if (AW) {
+                    m1 += dm1;
                     x = xin * (1.0f - m1) + x * m1;
                     y = yin * (1.0f - m1) + y * m1;
                 }
                 if (B) {
-                    float z = filt_tick(&v->f[1], x), w = filt_tick(&v->f[3], y);
+                    float z = filt_tick(&v->f[1], x), w2 = filt_tick(&v->f[3], y);
+                    m2 += dm2;
                     x = x * (1.0f - m2) + z * m2;
-                    y = y * (1.0f - m2) + w * m2;
+                    y = y * (1.0f - m2) + w2 * m2;
                 }
                 x *= g;
                 y *= g;
-                v->fbline[0] = x;
-                v->fbline[1] = y;
+                fb0 = x;
+                fb1 = y;
                 OL[k] += x * oL + y * o2L;
                 OR[k] += x * oR + y * o2R;
-                break;
             }
-            }
+            break;
         }
+#undef WSLP
+        v->fbline[0] = fb0, v->fbline[1] = fb1, v->wslpf = wl;
         v->gain = tgain, v->drive = tdrive, v->fb = tfb, v->mix1 = tm1, v->mix2 = tm2;
         v->outL = toL, v->outR = toR, v->out2L = to2L, v->out2R = to2R;
     }
+    VP_MARK(5);
+    if (tm)
+        vp_n++;
 
     if (v->xf > 0 && !--v->xf) {        /* silent: the new filters, from rest */
         int i;
@@ -1355,9 +1427,33 @@ void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void))
     cpu2_wait = wait;
 }
 
-static uint32_t (*tick_fn)(void);       /* the CPU readout's clock (plat_ticks24), 0: none */
 static volatile uint32_t c2_ticks;      /* the second core's time in its jobs since sfm_cpu2_ticks last read it */
 void sfm_set_clock(uint32_t (*ticks)(void)) { tick_fn = ticks; fx_set_clock(ticks); }
+/* an oscillator of type t: its longest block since last read (ticks; 0: none played); t = -1: a voice's time without
+ * its oscillators */
+/* a voice's part i (0..5: modulation, oscillators, mixer, filter set, gains, filter block): its average ticks a
+ * block since read (i = 5 resets) */
+uint32_t sfm_voice_part(int i)
+{
+    uint32_t r = vp_n ? vp_sum[i] / vp_n : 0u;
+    if (i == 5) {
+        for (i = 0; i < 6; i++)
+            vp_sum[i] = 0;
+        vp_n = 0;
+    }
+    return r;
+}
+uint32_t sfm_osc_ticks(int t)
+{
+    uint32_t r;
+    if (t == -2)                        /* -2: the average since last read */
+        r = vt_blks ? vt_sum / vt_blks : 0u, vt_sum = vt_blks = 0;
+    else if (t < 0)
+        r = vt_pk, vt_pk = 0;
+    else
+        r = ot_pk[t], ot_pk[t] = 0;
+    return r;
+}
 uint32_t sfm_cpu2_ticks(void)
 {
     uint32_t t = c2_ticks;
@@ -1397,7 +1493,7 @@ static void voices_job_timed(uint32_t arg)
 static void voices_block(void)
 {
     voice_t *mine[SFM_VOICES];
-    uint32_t i, k, n = 0, nj = 0;
+    uint32_t i, k, n = 0, nj = 0, t0;
     int two;
     for (i = 0; i < SFM_VOICES; i++)
         if (vo[i].on) {
@@ -1408,8 +1504,23 @@ static void voices_block(void)
         }
     job_n = nj;
     two = nj && cpu2_run(voices_job_timed, 0);
+    t0 = tick_fn ? tick_fn() : 0u;
     for (i = 0; i < n; i++)
         SFM_FAR(voice_dsp)(mine[i], &work[0], scn[mine[i]->sc].out[0], scn[mine[i]->sc].out[1]);
+    if (tick_fn && n) {                 /* a voice's time, and each oscillator type's, this block */
+        uint32_t all = tick_fn() - t0, osc = 0, c;
+        for (k = 0; k < OT_N; k++) {
+            if (ot_n[k]) {
+                c = ot_tk[k] / ot_n[k];
+                ot_pk[k] = c > ot_pk[k] ? c : ot_pk[k];
+                osc += ot_tk[k];
+            }
+            ot_tk[k] = ot_n[k] = 0;
+        }
+        c = all > osc ? (all - osc) / n : 0u;
+        vt_pk = c > vt_pk ? c : vt_pk;
+        vt_sum += c, vt_blks++;
+    }
     if (nj) {
         if (!two || cpu2_wait())
             SFM_FAR(voices_job)(0);    /* it did not take the job, or dropped it: here */
@@ -1630,6 +1741,40 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         }
         at += m;
     }
+}
+
+/* A first guess at a voice's cost, before the app has measured it (app.c vc_reset): % x 256 of a block, one core's
+ * (with two, a pair's). From what the voice plays, weights measured on the FM-1 (PLAN.md S2): 3 % the voice itself,
+ * 8 % an oscillator (Wavetable 10 %, another type 6 %) and 3.5 % each further unison voice, 2 % a filter (the ladder
+ * 6 %). Muted oscillators are left out. The scenes a note plays: both in Dual, else the costlier. */
+uint32_t sfm_voice_guess(void)
+{
+    int sc, i, sm = (int)sfm_patch.v[G_SCENEMODE];
+    uint32_t c, sum = 0, worst = 0;
+    for (sc = 0; sc < 2; sc++) {
+        const float *b = sfm_patch.v + SFM_SC(sc);
+        int anysolo = 0;
+        for (i = 0; i < 6; i++)
+            anysolo |= b[S_MIX + i * MX_N + MX_SOLO] > 0.5f;
+        c = 3u * 256u;
+        for (i = 0; i < 3; i++) {
+            const float *m = b + S_MIX + i * MX_N, *o = b + S_OSC + i * O_N;
+            int t = (int)o[O_TYPE], u = 1;
+            if (anysolo ? m[MX_SOLO] < 0.5f : m[MX_MUTE] > 0.5f)
+                continue;
+            if (t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE || t == OT_WAVETABLE)
+                u = (int)o[O_P6];
+            u = u < 1 ? 1 : u > (int)SFM_UNI ? (int)SFM_UNI : u;
+            c += (t == OT_WAVETABLE ? 2560u : t == OT_CLASSIC || t == OT_MODERN ? 2048u : 1536u) + 896u * (uint32_t)(u - 1);
+        }
+        for (i = 0; i < 2; i++) {
+            int f = (int)b[S_FILT + i * F_N + F_TYPE];
+            c += f == FT_NONE ? 0u : f == FT_LPMOOG ? 1536u : 512u;
+        }
+        sum += c;
+        worst = c > worst ? c : worst;
+    }
+    return sm == SM_DUAL ? sum / 2u : worst;
 }
 
 int sfm_active(void)

@@ -86,15 +86,24 @@ typedef struct {
 
 typedef struct {
     int type, n;                        /* OT_*, unison voices */
-    float ph_rm1, ph_rm2, ph_am;        /* FM2/FM3 operators (radians) */
-    float om_prev;                      /* the carrier's last omega (ramped across a block as Surge does) */
-    float hpz[2][2], lpz[2][2];         /* the Sine oscillator's low and high cut (biquad states, L/R) */
-    float pw, pw2;                      /* Classic: the widths latched at a cycle's start */
-    /* Wavetable: the lagged morph, skews and saturation; the frame position (last block's, this one's); the skew and
-     * formant a cycle started with; the integrator's leak. Each unison voice: ph the cycles to its next step, seg
-     * the table's sample, last its level, sync_ph its frame, tf a sample's plays left, prevR its mipmap level */
-    float w_shape, w_vskew, w_hskew, w_clip, w_ipol, w_lipol, w_skew, w_form, w_hpf;
-    int w_first;
+    /* Each type's own state, one at a time (osc_start sets the type's; a type changed under a voice restarts its
+     * oscillator, sfm.c). The new oscillators' state goes here too (PLAN.md S2): small state in the union, lines
+     * and tables in the arena. */
+    union {
+        struct {                        /* Classic: the widths latched at a cycle's start */
+            float pw, pw2;
+        };
+        struct {                        /* FM2, FM3: the operators (radians); the carrier's last omega (ramped */
+            float ph_rm1, ph_rm2, ph_am, om_prev;   /* across a block as Surge does) */
+        };
+        /* Wavetable: the lagged morph, skews and saturation; the frame position (last block's, this one's); the skew
+         * and formant a cycle started with; the integrator's leak. Each unison voice: ph the cycles to its next step,
+         * seg the table's sample, last its level, sync_ph its frame, tf a sample's plays left, prevR its mipmap level */
+        struct {
+            float w_shape, w_vskew, w_hskew, w_clip, w_ipol, w_lipol, w_skew, w_form, w_hpf;
+            int w_first;
+        };
+    };
     sfm_uni_t u[SFM_UNI];
 } sfm_osc_t;
 

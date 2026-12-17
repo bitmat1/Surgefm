@@ -109,6 +109,22 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   remaining filters, MSEG.
 - **S4: effects**: done but for XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai,
   floaty delay, airwindows, neuron, resonator, chow, exciter, convolution); then a web editor.
+  **Where a voice's time goes (2026-12-17, the FM-1, the debug log's "voice mod/osc/mix", "voice fset/gain/fblk",
+  "osc type"; % of a block, one voice, averages):** an oscillator 2.6 to 3.6 % (Classic, Wavetable; Sine with 4
+  unison 5.7 %), and the rest of the voice 9 to 16 %: modulation 1.6 to 3.7, mixer 1.0 to 2.3, filter coefficients
+  0.3 to 2.4, gains 0.2, the per-sample filter block 3.4 to 6.9 (with no filter at all: 3.4). The FPU takes about 5.5
+  cycles an operation and memory is not the limit (the voices' scratch in main RAM: no change). So the voice around the
+  oscillators, not the oscillators, sets how many voices play: the next CPU work (NEXT.md phase 2, step 7).
+  The filter block now runs a loop per configuration, ramping only what it uses, and each filter type ramps only the
+  coefficients it reads (13 to 17 % off the filter block; renders bit for bit the same).
+  **The voice limit's first guess** comes from the patch (`sfm_voice_guess`: 3 % the voice, 8 % an oscillator,
+  Wavetable 10, Classic and Modern 8, others 6, 3.5 % each further unison voice, 2 % a filter, the ladder 6), so a
+  chord just after a load no longer runs dry before the cost is measured (Pad 1: 2 voices at 72 %; House Organ, two
+  scenes of three oscillators, 2 voices: one note).
+  **Free space after phase 2 (2026-12-17):** RAM 5.0 KB (93,288 of 98,304; the oscillators' own state is now a union,
+  1.3 KB saved; moving the 9 KB default patch to the pool would cost the reverbs as much, the pool keeping 8 KB free:
+  left). Pool 104 B above its 8 KB margin (arena 256,000). RAM code 22.8 of 32 KB. Flash: the image 477,852 B, about
+  140 KB below the data area (0x97000).
 
 - **Plans (not built):** [docs/OSCILLATORS.md](docs/OSCILLATORS.md): Window, String, Twist and Alias, how each works,
   its cost on the FM-1, and what could be given up to make room. [docs/TESTING.md](docs/TESTING.md): comparing the

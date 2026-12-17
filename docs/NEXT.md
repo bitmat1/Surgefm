@@ -70,11 +70,17 @@ step can be undone.
    **Also done (PLAN.md S2):** reverb 1 at half the rate (32 to 19 % of a block, its rooms at full size), both
    reverbs to 64 s, the voices the CPU allows (`vc_learn`: no more underruns on chords), one voice per key. The debug
    log names each effect's cost, the voice limit and any underrun.
-4. **RAM:** move UI-only buffers to the pool. Plan a union in `sfm_osc_t` for the new oscillators' state.
-5. **Arena:** give it out per patch, the oscillators' needs first (tables, String lines, Twist buffers), then the
-   effects.
+4. **Done (PLAN.md S2):** **RAM:** ~~move UI-only buffers to the pool~~ (the pool has no room to spare: each byte there
+   comes out of the reverbs' arena). The oscillators' own state is a union in `sfm_osc_t` (1.3 KB): the new
+   oscillators' small state goes there, their lines and buffers in the arena.
+5. **Done, already so:** **Arena:** the tables at its start (`sfm_poll`), then the voices' lines (`fx_layout`'s first
+   take, the comb filters' today), then the effects. String's lines and Twist's buffers join the comb filters' take.
 6. **Done when:** the free space is written down, the CPU is no higher than before, and the owner says the sound is
    still good.
+7. **Next: the voice around its oscillators** (PLAN.md S2, "Where a voice's time goes"): 9 to 16 % of a block a
+   voice, against 3 % an oscillator. Measure each part with the debug log's "voice ..." lines; candidates: the
+   modulation (each voice copies the scene's whole parameter set every block), the mixer's per-sample level ramps, the
+   filter block's gain and pan ramps. Each change bit for bit the same, or heard by the owner.
 
 ## Phase 3: the missing oscillators, one at a time
 

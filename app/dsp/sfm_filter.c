@@ -291,17 +291,20 @@ SFM_HOT static inline float svf_stage(float *C, float *R0, float *R1, float R2, 
 SFM_HOT float filt_tick(sfm_filt_t *f, float in)
 {
     float *C = f->C, *R = f->R, y;
-    int i;
-    for (i = 0; i < 8; i++)
-        C[i] += f->dC[i];
+    const float *dC = f->dC;
+    /* each type ramps only the coefficients it reads (the others keep theirs: a type changed under a voice fades
+     * out and in, its filter set again from rest, sfm.c) */
+#define FT_RAMP(n) do { int i_; for (i_ = 0; i_ < (n); i_++) C[i_] += dC[i_]; } while (0)
     switch (f->unit) {
     case FU_SVF_LP12: case FU_SVF_HP12: case FU_SVF_BP12: {
+        FT_RAMP(4);
         float L, H, B = svf_stage(C, &R[0], &R[1], R[2], in, &L, &H);
         R[2] = f_max(0.1f, 1.0f - C[2] * B * B);   /* Surge uses the first iteration's B; close enough */
         y = f->unit == FU_SVF_LP12 ? L : f->unit == FU_SVF_HP12 ? H : B;
         return y * C[3];
     }
     case FU_SVF_LP24: case FU_SVF_HP24: case FU_SVF_BP24: {
+        FT_RAMP(4);
         float L, H, B = svf_stage(C, &R[0], &R[1], R[2], in, &L, &H), x;
         x = f->unit == FU_SVF_LP24 ? L : f->unit == FU_SVF_HP24 ? H : B;
         B = svf_stage(C, &R[3], &R[4], R[2], x, &L, &H);
@@ -310,6 +313,7 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
         return y * C[3];
     }
     case FU_CFC12: case FU_CFC24: {
+        FT_RAMP(8);
         float s1, s2;
         y = C[4] * R[0] + C[6] * in + C[5] * R[1];
         s1 = in * C[2] + C[0] * R[0] - C[1] * R[1];
@@ -328,6 +332,7 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
         return y;
     }
     case FU_B12: case FU_B24: {
+        FT_RAMP(8);
         float clip = f->unit == FU_B12 ? R[2] : R[4];
         float f2 = C[3] * in - C[1] * R[1], g2 = C[1] * in + C[3] * R[1];
         float f1 = C[2] * f2 - C[0] * R[0], g1 = C[0] * f2 + C[2] * R[0];
@@ -347,6 +352,7 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
         return y;
     }
     case FU_MOOG:
+        FT_RAMP(3);
         R[0] = softclip8(R[0] + C[1] * (in * C[0] - C[2] * (R[3] + R[4]) - R[0]));
         R[1] += C[1] * (R[0] - R[1]);
         R[2] += C[1] * (R[1] - R[2]);
@@ -354,6 +360,7 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
         R[3] += C[1] * (R[2] - R[3]);
         return R[f->sub];
     case FU_COMB: {
+        FT_RAMP(4);
         float rp = (float)f->wp - C[0], fr, a, b, rd, d;
         int i0, i1;
         if (rp < 0.0f)
@@ -370,6 +377,7 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
         return C[3] * rd + C[2] * in;
     }
     case FU_SNH:
+        FT_RAMP(2);
         R[0] += C[0];
         if (R[0] > 0.0f) {
             R[1] = softclip(in - C[1] * R[1]);

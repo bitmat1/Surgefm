@@ -583,17 +583,17 @@ static struct {                        /* app_overload's: the load's average (% 
  * dry, a click): the patch's load with no voice (base) and a voice's (per), both measured as it plays, % x 256.
  * With the second core, the first renders half the voices (rounded up) and waits for the other half: per is then a
  * pair's, and the voices come in pairs. New notes get as many voices as fit in VC_BUDGET %, the oldest given up (faded) past that. A voice's cost is
- * learnt faster upward than downward; a new patch starts from VC_GUESS %. */
+ * learnt faster upward than downward; a new patch starts from a guess (sfm_voice_guess). */
 #define VC_BUDGET 85u
-#define VC_GUESS 14u                    /* (a pair of voices, %: EP 2's is some 16) */
 static struct {
     uint32_t base, per, idle;           /* idle: blocks with no voice since the patch loaded */
     int cap, logged;
-} vc = {0, VC_GUESS * 256u, 0, SFM_VOICES, -1};
+} vc = {0, 8u * 256u, 0, SFM_VOICES, -1};
 
-static void vc_reset(void)              /* a new patch: its costs to learn again */
+static void vc_reset(void)              /* a new patch: its costs to learn again, a voice's guessed from what it plays */
 {
-    vc.base = 0, vc.per = VC_GUESS * 256u, vc.idle = 0;
+    uint32_t g = sfm_voice_guess();
+    vc.base = 0, vc.per = g < 256u ? 256u : g, vc.idle = 0;
 }
 
 static void vc_learn(uint32_t pct, int v, int two)
@@ -691,6 +691,20 @@ static void dbg_poll(void)
             uint32_t t = sfm_fx_ticks(s, &ty);
             if (ty && sfm_active())
                 dlog_put("fx slot %d type %d %d%%", s, ty, (int32_t)(t * 100u / b), 0, 0);
+        }
+        if (sfm_active()) {             /* a voice's parts (tenths of a %): modulation, oscillators, mixer; filter set, gains, filter block */
+            uint32_t q[6];
+            for (s = 0; s < 6; s++)
+                q[s] = sfm_voice_part(s) * 1000u / b;
+            dlog_put("voice mod %d osc %d mix %d", (int32_t)q[0], (int32_t)q[1], (int32_t)q[2], 0, 0);
+            dlog_put("voice fset %d gain %d fblk %d", (int32_t)q[3], (int32_t)q[4], (int32_t)q[5], 0, 0);
+        }
+        for (s = -2; s < OT_N; s++) {   /* an oscillator of each type played, and a voice without them (x10: tenths) */
+            uint32_t t = sfm_osc_ticks(s);
+            if (t && sfm_active())
+                dlog_put(s == -2 ? "voice rest avg %d.%d%%" : s < 0 ? "voice rest %d.%d%%" : "osc type %d %d.%d%%", s < 0 ? (int32_t)(t * 100u / b) : s,
+                         s < 0 ? (int32_t)(t * 1000u / b % 10u) : (int32_t)(t * 100u / b),
+                         (int32_t)(t * 1000u / b % 10u), 0, 0);
         }
     }
     if (dbg.load_wait) {
