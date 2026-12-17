@@ -736,8 +736,8 @@ static void cond_run(int s, cond_t *c, float *L, float *R)
     float am = 1.0f + 0.9f * p[CO_ATT], rm = 1.0f + 0.9f * p[CO_REL], att = 0.001f * am * am, rel = 0.0001f * rm * rm;
     float pre = db_to_linear(-p[CO_THRESH]), gL, gR, w = f_clamp(p[CO_WIDTH], -1.0f, 1.0f), post;
     int k;
-    gL = pre * 0.5f * f_clamp(1.0f - p[CO_BAL], -1.0f, 1.0f) * 2.0f;
-    gR = pre * 0.5f * f_clamp(1.0f + p[CO_BAL], -1.0f, 1.0f) * 2.0f;
+    gL = pre * 0.5f * f_clamp(1.0f - p[CO_BAL], -1.0f, 1.0f);   /* (ConditionerEffect.cpp: half, as Surge's) */
+    gR = pre * 0.5f * f_clamp(1.0f + p[CO_BAL], -1.0f, 1.0f);
     post = db_to_linear(p[CO_GAIN]);
     if (!deact(s, CO_BASS)) {
         bq_peak(&c->b1, omega(-2.5f), 2.0f, p[CO_BASS]);
@@ -1214,7 +1214,8 @@ static void ringmod_run(int s, ringmod_t *m, float *L, float *R)
         dph[u] = note_to_pitch(p[RM_FREQ] + ext(p[RM_DETUNE], fext(s, RM_DETUNE), 12.0f) * m->det[u]) *
                  8.17579891564371f * SFM_SR_INV;
     for (k = 0; k < BLK; k++) {
-        float rl = 0.0f, rr = 0.0f, in[2] = {L[k], R[k]};
+        /* (Surge's 2x upsampler halves the input, RingModulatorEffect.cpp never restores it: the diodes see half) */
+        float rl = 0.0f, rr = 0.0f, in[2] = {0.5f * L[k], 0.5f * R[k]};
         for (u = 0; u < uni; u++) {
             float t = m->ph[u] - 0.5f, vc = osc_sine_shape(shape, f_sin_turn(t), f_cos_turn(t));
             int c;
@@ -1466,6 +1467,9 @@ static void wshape_run(int s, wshape_t *w, float *L, float *R)
             wL[k] = ws(shape, 3.0f * wL[k] + bias, drive) * (1.0f / 3.0f);
             wR[k] = ws(shape, 3.0f * wR[k] + bias, drive) * (1.0f / 3.0f);
         }
+    else                                /* no shape: Surge's 2x upsampler's halving stays (its x2 is in the shaper) */
+        for (k = 0; k < BLK; k++)
+            wL[k] *= 0.5f, wR[k] *= 0.5f;
     if (!deact(s, WV_POSTHC))
         bq_block(&w->posthc, wL, wR);
     if (!deact(s, WV_POSTLC))

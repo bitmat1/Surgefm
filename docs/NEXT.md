@@ -101,3 +101,24 @@ For each one:
 
 **Done when** each oscillator has passed its comparisons and the owner has heard it. Its row in PLAN.md and in the
 README's "missing" list then moves to "ported".
+
+## Phase 4: an easier interface, learned from other FM-1 firmwares
+
+**Goal:** make SurgeFM easier to operate and to read on the FM-1's screen, keys and knobs, using what other FM-1
+firmwares already do well.
+
+1. **Research:** find the 20 most used FM-1 firmwares (GitHub, the M-VAVE community, fm1-base's and felucca-bsp's
+   forks and links) and read each one's README and manual on its GitHub page. For each, note how it:
+   - lays out a page: what is shown at once, text size, contrast and colour, meters and graphs;
+   - moves between pages and parameters: buttons, shift layers, held keys, menus, the knobs' acceleration;
+   - edits a value: fine and coarse steps, defaults, undo, showing the value while it changes;
+   - picks and saves presets: browsing, favourites, categories, naming;
+   - uses the LEDs and keys as feedback (what lights up, what blinks).
+2. **Write it down** in `docs/UI_RESEARCH.md`: a table of the firmwares and what each does, then the methods worth
+   taking, ranked by how much they would help SurgeFM and what they cost (flash, RAM, CPU, screen time).
+3. **Propose** the changes to the owner before building any: each with a sketch of the screen (the host
+   simulator's screenshots) and what it replaces.
+4. **Build** the ones the owner picks, one build each, checked in the host simulator (`host/tests/*.txt`) and then
+   on the FM-1 by the owner.
+
+**Done when** the owner has the research, has picked the changes, and finds the new interface easier on the FM-1.

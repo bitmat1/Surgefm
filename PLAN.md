@@ -121,6 +121,27 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   Wavetable 10, Classic and Modern 8, others 6, 3.5 % each further unison voice, 2 % a filter, the ladder 6), so a
   chord just after a load no longer runs dry before the cost is measured (Pad 1: 2 voices at 72 %; House Organ, two
   scenes of three oscillators, 2 voices: one note).
+  **The voice's CPU, step 7 (2026-12-17):** a voice copies the scene's values only after an edit or a load
+  (`sfm_edited`, `par_gen`; 1.2 % to 0-0.2 % a voice), the mixer runs a loop for each oscillator's route (1.1-2.4 %
+  to 0.6-1.5 %), and serial routing without feedback runs each stage over the block, the filters through
+  `filt_block` (the filter block 4.5 to 2.7 %, Attacky; 6.9 to 3.3-4.2 %, Pad 1). Renders bit for bit the same.
+  8-note chords on the FM-1: Attacky 52 to 33 %, EP 2 89 to 81 %, Pad 1 72 to 63 %. What is left is mostly the
+  oscillators (EP 2's Wavetable costs more than the rest of its voice).
+  **Test presets (2026-12-17, `host/compare/test_presets.sh`):** Surge's Init Saw with one feature changed each
+  (50 presets, made by Surge itself: `make_test_presets.py`), SurgeFM's engine against Surge's. Within about 1 dB and
+  1 dB of log-mel distance: the envelopes, every filter type, the routings, noise, ring modulation, Classic, Modern,
+  unison, and the delay, EQs, phaser, reverb 2, frequency shifter. Fixed: the Conditioner played 6 dB loud (an extra
+  x2), the Waveshaper effect with no shape and the Ring modulator effect 6 dB loud (Surge's 2x upsampler halves their
+  input; only the shaper's own path restores it). Still apart:
+  - Distortion +4 to 5 dB: Surge's feedback loop runs four times a sample (4x, the input held) and feeds back after
+    the post high cut; SurgeFM's once, before it.
+  - Flanger +5.5 dB (its gain heuristics are Surge's: not found yet).
+  - Chorus: soft and fast notes 10 to 18 dB of log-mel apart, much more below 400 Hz. Reverb 1: soft notes +3 dB.
+    Rotary +1.5 dB.
+  - S&H noise oscillator +3 to 5 dB; Sine with feedback +4 dB (the feedback amount read differently?).
+  - Sine, FM2, FM3: everything but the fundamental 60 dB above Surge's (fmath's sine is less exact than Surge's).
+  - Wavetable and Classic: aliasing (no 2x oversampling, polyBLEP: the known trade); the Sine waveshaper and the Ring
+    modulator's soft high notes too.
   **Free space after phase 2 (2026-12-17):** RAM 5.0 KB (93,288 of 98,304; the oscillators' own state is now a union,
   1.3 KB saved; moving the 9 KB default patch to the pool would cost the reverbs as much, the pool keeping 8 KB free:
   left). Pool 104 B above its 8 KB margin (arena 256,000). RAM code 22.8 of 32 KB. Flash: the image 477,852 B, about

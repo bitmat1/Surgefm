@@ -326,7 +326,7 @@ static void fx_defaults(int type_id, int t)
     if (t < 0 || t >= FXT_N)
         return;
     for (k = 0; k < 12; k++) {
-        sfm_patch.v[type_id + FX_P0 + k] = D[t][k];
+        sfm_patch.v[type_id + FX_P0 + k] = D[t][k], sfm_edited();
         sfm_patch.fl[type_id + FX_P0 + k] = (DX[t] >> k & 1u) ? PF_DEACT : 0;
         sfm_patch.dt[type_id + FX_P0 + k] = (t == FXT_DELAY && k == 2) ? 1u : 0u;   /* the delay's soft clip */
     }
@@ -513,6 +513,7 @@ static void edit(int e, int32_t d)
         if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
             fx_defaults(id, (int)v);    /* a new effect: Surge's defaults for it */
         sfm_patch.v[id] = v;            /* one float: the render reads it at its next block */
+        sfm_edited();
         if (structural(id))
             sfm_touch();
         if (id == G_SCENE_ACTIVE)

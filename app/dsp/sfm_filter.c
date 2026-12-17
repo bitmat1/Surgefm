@@ -288,28 +288,29 @@ SFM_HOT static inline float svf_stage(float *C, float *R0, float *R1, float R2, 
     return b2;
 }
 
-SFM_HOT float filt_tick(sfm_filt_t *f, float in)
+/* one sample of a filter of type unit (filt_tick, filt_block): C, dC, R the filter's, or the block's copies. fam: any
+ * type of unit's family (the case it runs: a constant in filt_block's loops, which then hold no switch) */
+F_AI float ft_one(sfm_filt_t *f, int fam, int unit, float *C, const float *dC, float *R, float in)
 {
-    float *C = f->C, *R = f->R, y;
-    const float *dC = f->dC;
+    float y;
     /* each type ramps only the coefficients it reads (the others keep theirs: a type changed under a voice fades
      * out and in, its filter set again from rest, sfm.c) */
 #define FT_RAMP(n) do { int i_; for (i_ = 0; i_ < (n); i_++) C[i_] += dC[i_]; } while (0)
-    switch (f->unit) {
+    switch (fam) {
     case FU_SVF_LP12: case FU_SVF_HP12: case FU_SVF_BP12: {
         FT_RAMP(4);
         float L, H, B = svf_stage(C, &R[0], &R[1], R[2], in, &L, &H);
         R[2] = f_max(0.1f, 1.0f - C[2] * B * B);   /* Surge uses the first iteration's B; close enough */
-        y = f->unit == FU_SVF_LP12 ? L : f->unit == FU_SVF_HP12 ? H : B;
+        y = unit == FU_SVF_LP12 ? L : unit == FU_SVF_HP12 ? H : B;
         return y * C[3];
     }
     case FU_SVF_LP24: case FU_SVF_HP24: case FU_SVF_BP24: {
         FT_RAMP(4);
         float L, H, B = svf_stage(C, &R[0], &R[1], R[2], in, &L, &H), x;
-        x = f->unit == FU_SVF_LP24 ? L : f->unit == FU_SVF_HP24 ? H : B;
+        x = unit == FU_SVF_LP24 ? L : unit == FU_SVF_HP24 ? H : B;
         B = svf_stage(C, &R[3], &R[4], R[2], x, &L, &H);
         R[2] = f_max(0.1f, 1.0f - C[2] * B * B);
-        y = f->unit == FU_SVF_LP24 ? L : f->unit == FU_SVF_HP24 ? H : B;
+        y = unit == FU_SVF_LP24 ? L : unit == FU_SVF_HP24 ? H : B;
         return y * C[3];
     }
     case FU_CFC12: case FU_CFC24: {
@@ -320,7 +321,7 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
         s2 = C[1] * R[0] + C[0] * R[1];
         R[0] = s1 * R[2];
         R[1] = s2 * R[2];
-        if (f->unit == FU_CFC24) {
+        if (unit == FU_CFC24) {
             float y2 = C[4] * R[3] + C[6] * y + C[5] * R[4];
             s1 = y * C[2] + C[0] * R[3] - C[1] * R[4];
             s2 = C[1] * R[3] + C[0] * R[4];
@@ -333,13 +334,13 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
     }
     case FU_B12: case FU_B24: {
         FT_RAMP(8);
-        float clip = f->unit == FU_B12 ? R[2] : R[4];
+        float clip = unit == FU_B12 ? R[2] : R[4];
         float f2 = C[3] * in - C[1] * R[1], g2 = C[1] * in + C[3] * R[1];
         float f1 = C[2] * f2 - C[0] * R[0], g1 = C[0] * f2 + C[2] * R[0];
         y = C[6] * g2 + C[5] * g1 + C[4] * f1;
         R[0] = f1 * clip;
         R[1] = g1 * clip;
-        if (f->unit == FU_B24) {
+        if (unit == FU_B24) {
             f2 = C[3] * y - C[1] * R[3], g2 = C[1] * y + C[3] * R[3];
             f1 = C[2] * f2 - C[0] * R[2], g1 = C[0] * f2 + C[2] * R[2];
             R[2] = f1 * clip;
@@ -387,6 +388,42 @@ SFM_HOT float filt_tick(sfm_filt_t *f, float in)
     default:
         return in;
     }
+}
+
+
+SFM_HOT float filt_tick(sfm_filt_t *f, float in)
+{
+    return ft_one(f, f->unit, f->unit, f->C, f->dC, f->R, in);
+}
+
+/* the filter over a block, in place: as filt_tick on each sample, its type chosen once and its coefficients and state
+ * in locals (no call, no switch a sample) */
+SFM_HOT void filt_block(sfm_filt_t *f, float *x)
+{
+    float C[8], dC[8], R[5];
+    int k;
+    for (k = 0; k < 8; k++)
+        C[k] = f->C[k], dC[k] = f->dC[k];
+    for (k = 0; k < 5; k++)
+        R[k] = f->R[k];
+    const int u = f->unit;
+#define FT_BLK(fam) for (k = 0; k < BLK; k++) x[k] = ft_one(f, fam, u, C, dC, R, x[k]); break;
+    switch (u) {                        /* a loop for each family (its members differ by a test a sample) */
+    case FU_SVF_LP12: case FU_SVF_HP12: case FU_SVF_BP12: FT_BLK(FU_SVF_LP12)
+    case FU_SVF_LP24: case FU_SVF_HP24: case FU_SVF_BP24: FT_BLK(FU_SVF_LP24)
+    case FU_CFC12: case FU_CFC24: FT_BLK(FU_CFC12)
+    case FU_B12: case FU_B24: FT_BLK(FU_B12)
+    case FU_MOOG: FT_BLK(FU_MOOG)
+    case FU_COMB: FT_BLK(FU_COMB)
+    case FU_SNH: FT_BLK(FU_SNH)
+#undef FT_BLK
+    default:
+        return;                         /* (none: the input as it is) */
+    }
+    for (k = 0; k < 8; k++)
+        f->C[k] = C[k];
+    for (k = 0; k < 5; k++)
+        f->R[k] = R[k];
 }
 
 /* ---------------------------------------------------------------- waveshapers */

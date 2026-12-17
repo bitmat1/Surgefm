@@ -47,6 +47,11 @@ void sfm_macro(int i, float v)
 void sfm_load(const sfm_patch_t *p) { load_req = p; }
 int sfm_loaded(void) { return load_req == 0; }
 void sfm_touch(void) { touched = 1; }
+/* Edits and loads count here (sfm_edited, prepare): a voice copies the scene's values whole only when it changed, else
+ * only the modulated ones (voice_dsp). The value is written first, then counted; the scene reads the count before it
+ * copies its values, so a voice never keeps a value older than the count it saw. */
+static volatile uint32_t par_gen = 1u;
+void sfm_edited(void) { par_gen++; }
 
 /* ================================================================ state */
 typedef struct {
@@ -68,6 +73,7 @@ typedef struct {
     route_t vr[SFM_NMOD], sr[SFM_NMOD]; /* voice-level and scene-level routings into this scene */
     int nvr, nsr;
     uint8_t vlfo_used, slfo_used;
+    uint32_t gen;                       /* par_gen when this block's lc was copied (the voices copy theirs again on a change) */
 } scene_t;
 
 typedef struct {
@@ -75,6 +81,7 @@ typedef struct {
     uint32_t age;
     float vel, relvel, pkey, porta_from, porta_ph, keytrack;
     float rnd_bi, rnd_uni, alt_bi, alt_uni;
+    uint32_t lgen;                      /* the scene's gen when lc was copied whole */
     float lc[S_N];
     sfm_env_t env[2];
     sfm_lfo_t lfo[6];
@@ -118,6 +125,7 @@ static void prepare(void)
 {
     const sfm_patch_t *p = &sfm_patch;
     int i, sc;
+    par_gen++;                          /* (new routes: every voice copies its values again) */
     for (sc = 0; sc < 2; sc++) {
         scn[sc].nvr = scn[sc].nsr = 0;
         scn[sc].vlfo_used = scn[sc].slfo_used = 0;
@@ -366,6 +374,7 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
     v->alt_uni = s->alt ? 1.0f : 0.0f;
     for (i = 0; i < S_N; i++)
         v->lc[i] = s->lc[i];
+    v->lgen = s->gen;
     v->keytrack = ((float)key - sv(sc)[S_KTRKROOT]) * (1.0f / 12.0f);
     env_attack(&v->env[0], v->lc + S_ENV);
     env_attack(&v->env[1], v->lc + S_ENV + E_N);
@@ -954,7 +963,7 @@ static vwork_t work[2] SFM_POOL;      /* (in the pool: RAM is short) */
  * type's ticks and count, and the voices' whole; the longest block's share for each kept until read */
 static uint32_t (*tick_fn)(void);       /* the CPU readout's clock (plat_ticks24), 0: none */
 static uint32_t ot_tk[OT_N], ot_n[OT_N], ot_pk[OT_N], vt_pk, vt_sum, vt_blks;
-static uint32_t vp_sum[6], vp_n;        /* (a voice's parts: modulation, oscillators, mixer, filter set, gains, filter
+static uint32_t vp_sum[9], vp_n;        /* (a voice's parts: modulation, oscillators, mixer, filter set, gains, filter
                                          * block; summed over the first core's voices since read) */
 #define VP_MARK(i) do { if (tm) { uint32_t t_ = tick_fn(); vp_sum[i] += t_ - tm; tm = t_; } } while (0)
 
@@ -986,12 +995,22 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     int audible[6];
     uint32_t tm = tick_fn && w == &work[0] ? tick_fn() : 0u;
 
-    /* the scene's values, then this voice's own modulation */
-    for (i = 0; i < S_N; i++)
-        lc[i] = s->lc[i];
+    /* the scene's values, then this voice's own modulation: all of them after an edit or a load, else those that
+     * modulation changes (the scene's routes' targets and the voice's: the rest are as last block) */
+    if (v->lgen != s->gen) {
+        for (i = 0; i < S_N; i++)
+            lc[i] = s->lc[i];
+        v->lgen = s->gen;
+    } else {
+        for (i = 0; i < s->nsr; i++)
+            lc[s->sr[i].local] = s->lc[s->sr[i].local];
+        for (i = 0; i < s->nvr; i++)
+            lc[s->vr[i].local] = s->lc[s->vr[i].local];
+    }
     for (i = 0; i < s->nvr; i++)
         lc[s->vr[i].local] += s->vr[i].depth * voice_src(v, s->vr[i].src, s->vr[i].idx);
 
+    VP_MARK(0);
     /* pitch (SurgeVoice::calc_ctrldata) */
     pb = g_pb * (g_pb > 0.0f ? base[S_PBRANGE_UP] : base[S_PBRANGE_DN]);
     scenepb = pb + ext(lc[S_PITCH], fl[S_PITCH] & PF_EXT, 12.0f) + 12.0f * (float)(int)lc[S_OCTAVE];
@@ -1007,9 +1026,11 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     ktroot = base[S_KTRKROOT];
     v->keytrack = (pitch - ktroot) * (1.0f / 12.0f);
 
+    VP_MARK(1);
     /* envelopes and voice LFOs */
     SFM_FAR(env_run)(&v->env[0], lc + S_ENV, fl + S_ENV, dt + S_ENV);
     SFM_FAR(env_run)(&v->env[1], lc + S_ENV + E_N, fl + S_ENV + E_N, dt + S_ENV + E_N);
+    VP_MARK(2);
     for (i = 0; i < 6; i++)
         if (s->vlfo_used >> i & 1)
             SFM_FAR(lfo_run)(&v->lfo[i], lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
@@ -1020,7 +1041,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     serial = fbc <= FB_SERIAL3;
     stereo_out = fbc == FB_WIDE || fbc == FB_STEREO;
     nch = wide ? 2 : 1;
-    VP_MARK(0);
+    VP_MARK(3);
 
     /* the mixer's sources: mute and solo (a solo mutes every source not soloed) */
     for (i = 0; i < 6; i++)
@@ -1070,9 +1091,9 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         }
     }
 
-    VP_MARK(1);
+    VP_MARK(4);
     /* the mixer: levels (ramped across the block), routes, ring modulation, noise, then the pre-filter gain */
-    for (ch = 0; ch < 2; ch++)
+    for (ch = 0; ch < nch; ch++)        /* (the filter block reads dl[1] only when wide) */
         for (k = 0; k < BLK; k++)
             dl[ch][k] = dr[ch][k] = 0.0f;
     for (i = 0; i < 6; i++) {
@@ -1085,6 +1106,33 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
             continue;
         for (ch = 0; ch < nch; ch++) {
             float g = v->lev[i];
+            float *restrict DL = dl[ch], *restrict DR = dr[ch];
+            if (i < 3) {                /* an oscillator: a loop for its route (chosen once a block) */
+                const float *restrict src = bufs[i][ch];
+                if (route == 0)
+                    for (k = 0; k < BLK; k++) {
+                        float x;
+                        g += d;
+                        x = src[k] * g;         /* (two statements: no fused multiply-add, as before) */
+                        DL[k] += x;
+                    }
+                else if (route == 2)
+                    for (k = 0; k < BLK; k++) {
+                        float x;
+                        g += d;
+                        x = src[k] * g;
+                        DR[k] += x;
+                    }
+                else
+                    for (k = 0; k < BLK; k++) {
+                        float x;
+                        g += d;
+                        x = src[k] * g;
+                        DL[k] += x;
+                        DR[k] += x;
+                    }
+                continue;
+            }
             for (k = 0; k < BLK; k++) {
                 float x;
                 g += d;
@@ -1120,7 +1168,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         v->lev[6] = g;
     }
 
-    VP_MARK(2);
+    VP_MARK(5);
     /* the filters' coefficients (SurgeVoice::SetQFB) */
     {
         const float *f1 = lc + S_FILT, *f2 = lc + S_FILT + F_N;
@@ -1151,7 +1199,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     }
     wst = (int)base[S_WS_TYPE];
     WS = wst != WS_NONE;
-    VP_MARK(3);
+    VP_MARK(6);
 
     /* gains, mixes and pans, ramped across the block */
     tdrive = SFM_FAR(db_far)(ext(lc[S_WS_DRIVE], fl[S_WS_DRIVE] & PF_EXT, 2.0f));
@@ -1197,7 +1245,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     ramp_init(&v->out2L, to2L, v->fresh, &do2L);
     ramp_init(&v->out2R, to2R, v->fresh, &do2R);
     v->fresh = 0;
-    VP_MARK(4);
+    VP_MARK(7);
 
     /* the filter block (QuadFilterChain.cpp ProcessFBQuad), one sample at a time: a loop for each configuration,
      * ramping only what it uses (each value is set to its target after); the feedback lines and the waveshaper's low
@@ -1215,6 +1263,37 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         case FB_SERIAL1:
         case FB_SERIAL2: {
             const int fbk = fbc == FB_SERIAL2 && !fbz;
+            if (!fbk) {                 /* no feedback (most patches): each stage over the block, the same sums */
+                float X[BLK], *restrict Yb = dr[0];
+                for (k = 0; k < BLK; k++)
+                    X[k] = I0[k];
+                if (A)
+                    filt_block(F1, X);
+                if (WS)
+                    for (k = 0; k < BLK; k++) {
+                        drv += ddrive;
+                        X[k] = WSLP(X[k]);
+                    }
+                if (AW)
+                    for (k = 0; k < BLK; k++) {
+                        m1 += dm1;
+                        X[k] = I0[k] * (1.0f - m1) + X[k] * m1;
+                    }
+                for (k = 0; k < BLK; k++)
+                    Yb[k] = X[k] + Yb[k];
+                if (B)
+                    filt_block(F2, Yb);
+                for (k = 0; k < BLK; k++) {
+                    float x, out;
+                    g += dgain, oL += doL, oR += doR, m2 += dm2;
+                    x = X[k] * (1.0f - m2) + Yb[k] * m2;
+                    out = x * g;
+                    fb0 = out;
+                    OL[k] += out * oL;
+                    OR[k] += out * oR;
+                }
+                break;
+            }
             for (k = 0; k < BLK; k++) {
                 float in = I0[k], x, y = Y0[k], out;
                 g += dgain, oL += doL, oR += doR, m2 += dm2;
@@ -1380,7 +1459,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         v->gain = tgain, v->drive = tdrive, v->fb = tfb, v->mix1 = tm1, v->mix2 = tm2;
         v->outL = toL, v->outR = toR, v->out2L = to2L, v->out2R = to2R;
     }
-    VP_MARK(5);
+    VP_MARK(8);
     if (tm)
         vp_n++;
 
@@ -1431,13 +1510,13 @@ static volatile uint32_t c2_ticks;      /* the second core's time in its jobs si
 void sfm_set_clock(uint32_t (*ticks)(void)) { tick_fn = ticks; fx_set_clock(ticks); }
 /* an oscillator of type t: its longest block since last read (ticks; 0: none played); t = -1: a voice's time without
  * its oscillators */
-/* a voice's part i (0..5: modulation, oscillators, mixer, filter set, gains, filter block): its average ticks a
- * block since read (i = 5 resets) */
+/* a voice's part i (0..8: the copy and routes, pitch, envelopes, LFOs, oscillators, mixer, filter set, gains,
+ * filter block): its average ticks a block since read (i = 8 resets) */
 uint32_t sfm_voice_part(int i)
 {
     uint32_t r = vp_n ? vp_sum[i] / vp_n : 0u;
-    if (i == 5) {
-        for (i = 0; i < 6; i++)
+    if (i == 8) {
+        for (i = 0; i < 9; i++)
             vp_sum[i] = 0;
         vp_n = 0;
     }
@@ -1544,6 +1623,7 @@ static void scene_block(int sc)
     const uint16_t *dt = sfm_patch.dt + SFM_SC(sc);
     const float *base = sv(sc);
     int i;
+    s->gen = par_gen;                   /* (before the copy: see par_gen) */
     for (i = 0; i < S_N; i++)
         s->lc[i] = base[i];
     for (i = 0; i < s->nsr; i++)

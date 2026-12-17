@@ -692,12 +692,13 @@ static void dbg_poll(void)
             if (ty && sfm_active())
                 dlog_put("fx slot %d type %d %d%%", s, ty, (int32_t)(t * 100u / b), 0, 0);
         }
-        if (sfm_active()) {             /* a voice's parts (tenths of a %): modulation, oscillators, mixer; filter set, gains, filter block */
-            uint32_t q[6];
-            for (s = 0; s < 6; s++)
+        if (sfm_active()) {             /* a voice's parts (tenths of a %) */
+            uint32_t q[9];
+            for (s = 0; s < 9; s++)
                 q[s] = sfm_voice_part(s) * 1000u / b;
-            dlog_put("voice mod %d osc %d mix %d", (int32_t)q[0], (int32_t)q[1], (int32_t)q[2], 0, 0);
-            dlog_put("voice fset %d gain %d fblk %d", (int32_t)q[3], (int32_t)q[4], (int32_t)q[5], 0, 0);
+            dlog_put("voice copy %d pitch %d env %d lfo %d", (int32_t)q[0], (int32_t)q[1], (int32_t)q[2], (int32_t)q[3], 0);
+            dlog_put("voice osc %d mix %d fset %d", (int32_t)q[4], (int32_t)q[5], (int32_t)q[6], 0, 0);
+            dlog_put("voice gain %d fblk %d", (int32_t)q[7], (int32_t)q[8], 0, 0, 0);
         }
         for (s = -2; s < OT_N; s++) {   /* an oscillator of each type played, and a voice without them (x10: tenths) */
             uint32_t t = sfm_osc_ticks(s);

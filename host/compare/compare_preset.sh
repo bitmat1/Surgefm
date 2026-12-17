@@ -31,7 +31,7 @@ name=$(basename "$fxp" .fxp | tr ' ' '_')
 out=build/compare/$name
 mkdir -p "$out"
 echo "preset: $fxp"
-[ build/engine_test -nt host/engine_test.c ] && [ build/engine_test -nt app/dsp/sfm.c ] ||
+[ -f build/engine_test ] && [ -z "$(find host/engine_test.c app/dsp -newer build/engine_test 2>/dev/null)" ] ||
     cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine_test
 "$PY" host/compare/render_surge.py "$fxp" "$out/surge.wav" --twice
 build/engine_test --wav "$out/host.wav" --phrase "$fxp" | tee "$out/host.txt"

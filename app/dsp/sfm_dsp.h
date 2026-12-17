@@ -147,6 +147,7 @@ enum { FU_NONE, FU_SVF_LP12, FU_SVF_LP24, FU_SVF_HP12, FU_SVF_HP24, FU_SVF_BP12,
 void filt_set(sfm_filt_t *f, int type, int sub, float cutoff, float reso);
 void filt_reset(sfm_filt_t *f);
 float filt_tick(sfm_filt_t *f, float in);
+void filt_block(sfm_filt_t *f, float *x);  /* filt_tick over a block (BLK samples), in place */
 int filt_played_type(int surge_type);  /* the type SurgeFM plays for a Surge type */
 
 /* the waveshaper: Surge's five classic shapes */

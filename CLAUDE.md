@@ -90,6 +90,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
 | `web/debug.html` | The live log, CPU and voices, the screen as text, crashes named from `symbols.json`, controls, "Compare preset with original" |
 | `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |
+| `host/compare/make_test_presets.py`, `test_presets.sh`, `test_table.py` | Test presets (Surge's Init Saw with one feature changed each, made by surgepy) and a table of how SurgeFM's engine differs from Surge on each (`build/compare/test_presets.txt`) |
 | `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
 | `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `fx_test.c`, `arp_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events and patch changes; the newer effects (sound, NaN, level under random settings); the arpeggiator; the bank builder; `.fxp` to SysEx |
 
