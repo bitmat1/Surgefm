@@ -760,6 +760,8 @@ static void note(int on, int k)
     }
 }
 
+static int midi_bank_msb, midi_bank_lsb;   /* bank select (CC 0, CC 32): 128 patches a bank */
+
 static void key_input(void)
 {
     uint32_t k = plat_keys(), ch = k ^ ui.keys, i, pkt;
@@ -780,9 +782,24 @@ static void key_input(void)
         case 0x80u:
             sfm_note_off((int)c, (int)d1, (int)d2);
             break;
-        case 0xB0u:
-            sfm_cc((int)c, (int)d1, (int)d2);
+        case 0xB0u:                     /* bank select kept for the next program change: CC 0 or CC 32 (the bank is
+                                         * their sum, so a controller sending either one alone works) */
+            if (d1 == 0u)
+                midi_bank_msb = (int)d2;
+            else if (d1 == 32u)
+                midi_bank_lsb = (int)d2;
+            else
+                sfm_cc((int)c, (int)d1, (int)d2);
             break;
+        case 0xC0u: {                   /* program change: patch bank * 128 + program of the whole list (the factory
+                                         * bank's first, then the user slots); one past the end: nothing */
+            int i = (midi_bank_msb + midi_bank_lsb) * 128 + (int)d1;
+            if (i < npatches()) {
+                choose(i);
+                view_sync();
+            }
+            break;
+        }
         case 0xD0u:
             sfm_aftertouch((int)c, (int)d1);
             break;
@@ -843,9 +860,9 @@ static void input(void)
     key_input();
     ui.btn = b;
     if (press & 1u << B_OCTDN && ui.oct > -3)
-        ui.oct--, ui.dirty_top = 1, settings_touch();
+        ui.oct--, ui.dirty_top = 1, pj_touch();
     if (press & 1u << B_OCTUP && ui.oct < 3)
-        ui.oct++, ui.dirty_top = 1, settings_touch();
+        ui.oct++, ui.dirty_top = 1, pj_touch();
     if (press & 1u << B_PLAY)
         set_scene(!ui.scene);
     if (press & 1u << B_REC) {          /* modulation: on, with the source on screen armed; off */
@@ -1739,7 +1756,12 @@ void app_frame(void)
             ui.dirty_top = 1;
         }
     }
-    if (ui.set_dirty_at && (int32_t)(plat_ms() - ui.set_dirty_at) >= 0 && !ui.hold && !ui.keys)
+    if (ui.pj_at && (int32_t)(plat_ms() - ui.pj_at) >= 0 && !ui.hold)
+        pj_save();                      /* the patch and octave: a record in the patch journal (app.c), no erase */
+    /* the settings (the arpeggiator's) saved 3 s after the last change, once nothing sounds: a save erases a flash
+     * sector (sliced, app.h FM1B_ERASE_SLICED, but it still stops the LEDs' scan for ~10 ms); a minute at most */
+    if (ui.set_dirty_at && (int32_t)(plat_ms() - ui.set_dirty_at) >= 0 && !ui.hold && !ui.keys &&
+        ((sfm_active() == 0 && sfm_arp_playing() < 0) || (int32_t)(plat_ms() - ui.set_dirty_at) >= 60000))
         settings_save();
     if (msg_was && plat_ms() >= msg_was) {
         msg_was = 0;

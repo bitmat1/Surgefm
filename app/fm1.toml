@@ -3,7 +3,8 @@ name = "SURGEFM"               # the build's files: surgefm.fwsc, surgefm-X.Y.fw
 title = "SurgeFM"
 id_prefix = "FM-1_831"         # package identity: dev FM-1_83100 (FractalScope is FM-1_830)
 usb_manufacturer = "surgefm-fm1"
-usb_product = "SURGEFM FM-1"
+usb_product = "SurgeFM1"           # the USB MIDI port's and audio device's name
+usb_serial = true              # a serial from the chip: macOS names the device afresh (it kept "h1" by its port)
 o2 = ["dsp/*.c"]               # the DSP at -O2, apart from the unity build
 o2_cflags = ["-DSFM_DEVICE=1", "-DF_ALL_INLINE=1"]   # the render's hot code in RAM (sfm_dsp.h SFM_HOT), its helpers inline
 cpu2 = true                    # the second core renders half the voices (base docs/SECOND-CORE.md)

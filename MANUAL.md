@@ -6,6 +6,11 @@ slots for your own.
 ## Playing
 
 - Play the FM-1's keys, or plug in a MIDI keyboard (any channel).
+- Over MIDI it takes the mod wheel (CC 1), breath (CC 2), expression (CC 11), sustain (CC 64), pitch bend, channel
+  pressure and all notes off (CC 120, 123). **Program change** picks a patch: program 0..127 in bank 0 (bank select
+  CC 0 or CC 32) are factory patches 1..128, bank 1 the next 128, and the user slots follow the factory bank (bank 2,
+  program 0 is user slot 1 with the 256-patch built-in bank).
+- Over USB it shows as **SurgeFM1**, for MIDI and audio.
 - **OCT−** and **OCT+** move the keys down or up an octave.
 - **MASTER** sets the volume.
 - The top bar shows the patch name, its category, how many voices are sounding and the CPU load. **2C** means both of

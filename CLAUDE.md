@@ -62,7 +62,15 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `debug_stats` (`app_stats`: CPU % on each core, voices, shed, patch, LIMITED). `app.c` "debugging": a log ring
   (`dlog_put`: loads, overloads, the second core, SysEx, the user wavetable store) read by `APP_LOG` and SysEx `0A`;
   `0B` live CPU and voices; `0C "CRASH"` a test crash. `web/debug.html` shows them. "compare PRESET": the
-  `compare-preset` skill, `host/compare/compare_preset.sh`.
+  `compare-preset` skill, `host/compare/compare_preset.sh`. `host/compare/fm1_debug.py` reads the log, the live CPU
+  and the screen from the command line, and presses buttons. **Tried on the FM-1:** the install, the log, the stats.
+- **Flash saves:** `FM1B_ERASE_SLICED` (app.h): one 8-17 ms erase window (the settings saved 3 s after a preset change)
+  stopped the LEDs and clicked; a sliced one still stops the LED scan (20 us gaps, fm1-base's FLS_GAP, which the
+  checks keep in the BSP). So the patch, octave and scene go to a journal at 0xDE000 (`pj_*`: 8-byte records, erased
+  once in 512 changes, when quiet), not the settings; the settings (the arpeggiator) save when nothing sounds. A
+  load's long block sheds no voice.
+- **MIDI:** program change with bank select (CC 0 or 32, their sum) picks patch bank * 128 + program (ui.c). USB name
+  "SurgeFM1" with a serial (`usb_serial`); macOS's MIDI setup keeps a name it knows by serial (it showed "h1 FM-1").
 
 ## Layout
 

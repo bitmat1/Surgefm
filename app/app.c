@@ -448,6 +448,7 @@ static struct {
     uint32_t msg_until;
     int voices, cpu, arp_shown;
     uint32_t set_dirty_at;              /* the settings to save at this time (0: saved) */
+    uint32_t pj_at;                     /* the patch journal's record to write at this time (0: written) */
     int hold;                           /* a backup streams: no saving */
 } ui;
 
@@ -494,6 +495,7 @@ static struct {
     volatile uint32_t over, shed;       /* overloads, voices shed (app_overload) */
     uint32_t over_seen, over_ms, st_n;
     volatile uint8_t over_pk;           /* the worst block among the overloads not yet logged */
+    volatile uint8_t loaded_blk;        /* the last block loaded a patch or parked (app_overload sheds nothing) */
     int load_i, load_wait, load_park, cpu2_was, gave_was;
     uint32_t load_ms, cpu2_stk;
 } dbg;
@@ -672,6 +674,7 @@ typedef struct {
 #define SET_SIZE1 12
 
 static void settings_touch(void) { ui.set_dirty_at = plat_ms() + 3000u; }
+static void pj_save(void);
 
 static void settings_save(void)
 {
@@ -683,8 +686,79 @@ static void settings_save(void)
     s.pad = 0;
     for (int i = 0; i < ARP_N; i++)
         s.arp[i] = (int16_t)(arp_v[i] * (i == ARP_GATE ? 100.0f : 1.0f) + 0.5f);
-    (void)plat_store_save(OBJ_SETTINGS, &s, sizeof s);
+    {
+        uint32_t t0 = plat_ms(), h0 = plat_flash_held();
+        int r = plat_store_save(OBJ_SETTINGS, &s, sizeof s);
+        dlog_put("settings saved %dms r%d held %d", (int32_t)(plat_ms() - t0), r, (int32_t)(plat_flash_held() - h0), 0, 0);
+    }
     ui.set_dirty_at = 0;
+    pj_save();                          /* (the journal's newest record wins at boot: the same patch there) */
+}
+
+/* The patch journal: the patch chosen, the octave and the scene, appended as 8-byte records to the data area's free
+ * sector 0xDE000 (above the panel's pair at 0xDC000, below PLAT_DATA_HI). A record is a page program of 8 bytes, a
+ * window of microseconds; a store save erases a sector (felucca-bsp's sliced erase still stops the key and LED scan
+ * for ~10 ms: the LEDs blinked 3 s after each preset change). The sector is erased only when it is full (512 changes)
+ * or holds something else, and then only when nothing sounds. At boot the newest record wins over the settings'
+ * patch and octave. A record: 'S', patch (16 bits), octave + 3 | scene << 3, three zeros, a check */
+#define PJ_BASE 0xDE000u
+#define PJ_N 512
+static int pj_next = -1;                /* the next free record; -1 not scanned yet; PJ_N: full or foreign, erase first */
+
+static uint8_t pj_check(const uint8_t *r) { return (uint8_t)(r[0] + r[1] + r[2] + r[3] + r[4] + r[5] + r[6]) ^ 0xA5u; }
+
+/* the newest record (1, its fields in *patch, *oct, *scene), or 0 none; pj_next set */
+static int pj_scan(int *patch, int *oct, int *scene)
+{
+    const uint8_t *p = plat_data(PJ_BASE);
+    int k, got = 0;
+    pj_next = PJ_N;
+    if (!p)
+        return 0;
+    for (k = 0; k < PJ_N; k++) {
+        const uint8_t *r = p + 8 * k;
+        uint32_t j, ff = 1;
+        for (j = 0; j < 8u; j++)
+            ff &= r[j] == 0xFFu;
+        if (ff) {
+            pj_next = k;
+            break;
+        }
+        if (r[0] != 'S' || r[7] != pj_check(r))
+            return pj_next = PJ_N, 0;    /* (another firmware's bytes: erased before the first record) */
+        *patch = r[1] | r[2] << 8, *oct = (r[3] & 7) - 3, *scene = r[3] >> 3 & 1;
+        got = 1;
+    }
+    return got;
+}
+
+static void pj_touch(void) { ui.pj_at = plat_ms() + 1500u; }
+
+static void pj_save(void)
+{
+    uint8_t r[8];
+    int a, b, c;
+    if (pj_next < 0)
+        (void)pj_scan(&a, &b, &c);
+    if (pj_next >= PJ_N) {              /* full: erased once nothing sounds */
+        uint32_t t0 = plat_ms();
+        if (sfm_active() || sfm_arp_playing() >= 0)
+            return;
+        if (plat_data_erase(PJ_BASE)) {
+            ui.pj_at = 0;
+            return;
+        }
+        pj_next = 0;
+        dlog_put("patch journal erased %dms", (int32_t)(plat_ms() - t0), 0, 0, 0, 0);
+    }
+    r[0] = 'S', r[1] = (uint8_t)ui.patch, r[2] = (uint8_t)((uint32_t)ui.patch >> 8);
+    r[3] = (uint8_t)((ui.oct + 3) | (ui.scene & 1) << 3), r[4] = r[5] = r[6] = 0;
+    r[7] = pj_check(r);
+    if (plat_data_write(PJ_BASE + 8u * (uint32_t)pj_next, r, 8))
+        pj_next = PJ_N;                 /* (a bad record: erased and written again next time) */
+    else
+        pj_next++;
+    ui.pj_at = 0;
 }
 
 /* ================================================================ loading */
@@ -720,7 +794,7 @@ static void choose(int i)
     ui.patch = ((i % n) + n) % n;
     ui.want = ui.patch;
     ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
-    settings_touch();
+    pj_touch();                         /* (the journal, not the settings: no erase) */
 }
 
 /* the browser's list for ui.bank and ui.cat */
@@ -1334,8 +1408,9 @@ static void banks_changed(void)
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t t0 = plat_ticks24();
+    uint32_t t0 = plat_ticks24(), g = sfm_gen();
     sfm_render(lr, n, (float)master_q12 * (1.0f / 4096.0f) * 8300000.0f);
+    dbg.loaded_blk = sfm_gen() != g;
     dbg_cpu(plat_ticks24() - t0, sfm_cpu2_ticks(), n);
 }
 
@@ -1350,9 +1425,11 @@ void app_panic(void) { sfm_all_off(); }
 void app_overload(void)
 {
     dbg.over++;
-    dbg.shed++;
     if (dbg.c0 > dbg.over_pk)
         dbg.over_pk = dbg.c0;
+    if (dbg.loaded_blk)                 /* a patch loaded in this block (silent, faded out): no voice to blame */
+        return;
+    dbg.shed++;
     sfm_shed();
 }
 
@@ -1376,6 +1453,11 @@ void app_ui_init(void)
             }
     }
     arp_apply();
+    {                                   /* the patch journal's newest record wins over the settings' */
+        int pt, oc, sc;
+        if (pj_scan(&pt, &oc, &sc))
+            ui.patch = pt, ui.oct = oc < -3 ? -3 : oc > 3 ? 3 : oc;
+    }
     if (ui.patch < 0 || ui.patch >= npatches())
         ui.patch = 0;
     ui.want = ui.patch;
@@ -1389,6 +1471,8 @@ void app_ui_init(void)
 int app_backup_playing(void) { return 0; }
 void app_backup_flush(void)
 {
+    if (ui.pj_at)
+        pj_save();
     if (ui.set_dirty_at)
         settings_save();
 }

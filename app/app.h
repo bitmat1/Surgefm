@@ -17,6 +17,7 @@
  *   0xB7000 .. 0xD3FFF  a bank sent from the web librarian, in place of the built-in factory bank (29 sectors, raw:
  *                       plat_data_*; app.c "the sent bank"; 37 before the user wavetables)
  *   0xD4000 .. 0xDBFFF  the user wavetables: 8 sectors, a table each (raw; app.c "user wavetables")
+ *   0xDE000             the patch journal: the patch, octave and scene chosen, 8 bytes a change (raw; app.c pj_*)
  * The factory bank is in the image (app/tools/bank2h.py). Object numbers are stored: never renumber them, only add. */
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_USER0, OBJ_NOBJ = OBJ_USER0 + 30 };
 #define SFM_USER_OBJS 30
@@ -57,6 +58,10 @@ void app_log(void (*line)(const char *t));
 #define APP_STATS
 #define APP_STATS_LAYOUT "cpu0 1 cpu1 1 voices 1 shed 1 patch 2 lim 1"
 #define APP_STATS_QUIET
+
+/* a store or data-area erase (the settings' saves, the user wavetables, a sent bank) in ~1 ms windows, the interrupts
+ * and the sound on between them: one 8-17 ms window stopped the LEDs' scan and clicked (fm1-base plat.h) */
+#define FM1B_ERASE_SLICED 1
 
 #define APP_LOOP                         /* app_loop: the wavetables built for the render (sfm_poll) */
 #define APP_OVERLOAD                     /* the render ran late: a voice let go */
