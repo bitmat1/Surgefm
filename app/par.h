@@ -29,6 +29,9 @@ typedef struct {
 
 static const char *const N_OSC[] = {"CLASSIC", "SINE", "WAVETABLE", "S&H NOISE", "-", "FM3", "FM2", "WINDOW",
                                     "MODERN", "STRING", "TWIST", "ALIAS"};
+static const char *const N_ALIAS[] = {"SINE", "RAMP", "PULSE", "NOISE", "ALIAS MEM", "OSC MEM", "SCENE MEM",
+                                      "PATCH MEM", "STEP SEQ MEM", "AUDIO IN", "TX 2", "TX 3", "TX 4", "TX 5", "TX 6",
+                                      "TX 7", "TX 8", "ADDITIVE"};   /* (AliasOscillator.cpp alias_wave_name) */
 static const char *const N_POLY[] = {"POLY", "MONO", "MONO ST", "MONO FP", "MONO ST+FP", "LATCH"};
 static const char *const N_FM[] = {"OFF", "2 > 1", "3 > 2 > 1", "2 + 3 > 1"};
 static const char *const N_ROUTE[] = {"FILTER 1", "BOTH", "FILTER 2"};
@@ -101,9 +104,11 @@ static par_t par_scene(const float *sc, int i)
         static const char *const SH[7] = {"CORRELATION", "WIDTH", "-", "-", "SYNC", "UNI DETUNE", "UNI VOICES"};
         static const char *const WT[7] = {"MORPH", "SKEW V", "SATURATE", "FORMANT", "SKEW H", "UNI DETUNE",
                                           "UNI VOICES"};
+        static const char *const AL[7] = {"WAVE", "WRAP", "MASK", "THRESHOLD", "BITS", "UNI DETUNE", "UNI VOICES"};
         static const char *const OT[7] = {"PARAM 1", "PARAM 2", "PARAM 3", "PARAM 4", "PARAM 5", "PARAM 6", "PARAM 7"};
         const char *const *nm = t == OT_CLASSIC ? CL : t == OT_MODERN ? MO : t == OT_SINE ? SI : t == OT_FM2 ? F2
-                              : t == OT_FM3 ? F3 : t == OT_SHNOISE ? SH : t == OT_WAVETABLE ? WT : OT;
+                              : t == OT_FM3 ? F3 : t == OT_SHNOISE ? SH : t == OT_WAVETABLE ? WT
+                              : t == OT_ALIAS ? AL : OT;
         switch (k) {
         case O_TYPE: p.name = "TYPE", p.lo = 0, p.hi = 11, p.fmt = FM_LIST, p.n = 12, p.names = N_OSC; break;
         case O_OCTAVE: p.name = "OCTAVE", p.lo = -3, p.hi = 3, p.fmt = FM_OCT; break;
@@ -148,6 +153,10 @@ static par_t par_scene(const float *sc, int i)
                 p.lo = -1, p.fmt = FM_BIP;
             else if (t == OT_WAVETABLE && j == 3)
                 p.hi = 60, p.fmt = FM_SEMI;
+            else if (t == OT_ALIAS && j == 0)
+                p.hi = 17, p.fmt = FM_LIST, p.n = 18, p.names = N_ALIAS;
+            else if (t == OT_ALIAS && j == 4)
+                p.lo = 1, p.hi = 8, p.fmt = FM_INT;
             break;
         }
         }

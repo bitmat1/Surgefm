@@ -17,7 +17,7 @@ extern sfm_patch_t sfm_patch;           /* the patch playing: the main loop may 
 
 /* comb filters' delay lines: 4 a voice (2 filters x 2 channels), COMB_N + 16 floats each; the app gives the pool */
 #define SFM_COMB_FLOATS (SFM_VOICES * 4u * (1024u + 16u))
-#define SFM_ARENA_BYTES 256000u        /* what sfm_init wants: the comb filters' lines (when a patch has one) and the effects' */
+#define SFM_ARENA_BYTES 254000u        /* what sfm_init wants: the comb filters' lines (when a patch has one) and the effects' */
 void sfm_init(void *arena, uint32_t bytes);   /* arena: the pool's, 0 for no comb filters and no effects */
 
 /* load a whole patch: copied by the render at its next block (all notes stop). Keep p unchanged until sfm_loaded()
@@ -78,7 +78,8 @@ void sfm_piano(int on);                 /* 1 (the default): a key played again r
 uint32_t sfm_voice_guess(void);         /* a voice's cost guessed from the patch, % x 256 of a block (app.c vc_reset) */
 uint32_t sfm_osc_ticks(int t);          /* an oscillator of type t's longest block (ticks), -1 a voice without them; read resets */
 uint32_t sfm_voice_part(int i);         /* (debugging) a voice's part i's average ticks a block; i = 8 resets */
-void sfm_edited(void);                  /* a parameter's value was written (sfm_patch.v): after the write */
+void sfm_edited(void);
+const uint8_t *sfm_alias_tab(int sc, int o);   /* the Alias oscillator's additive wave (256 samples): its picture */                  /* a parameter's value was written (sfm_patch.v): after the write */
 void sfm_voice_cap(int n);              /* the voices a new note may have at most (the CPU's: app.c), 1..SFM_VOICES */
 int sfm_active(void);                   /* voices sounding */
 float sfm_peak(void);                   /* the output's peak since the last call, 0..1+ */

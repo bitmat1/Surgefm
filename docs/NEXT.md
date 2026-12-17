@@ -90,7 +90,9 @@ For each one:
 - measure the CPU on the FM-1;
 - remove its LIMITED flag and add it to the factory bank's choice.
 
-1. **Alias:** cheap. Its "memory" waves read SurgeFM's own state.
+1. **Alias:** done on the host and the FM-1 (2.3-3.3 % a voice): 8 test presets (`osc_alias_*`) within 0.5 dB of
+   Surge, the waves within about 2 dB of log-mel but Sine's aliasing (1x). Its "memory" waves read SurgeFM's own
+   state. The owner's listening still to come.
 2. **Window:** the window table built in the arena like a wavetable, and a 4-tap interpolator, or 12-tap if the CPU
    allows. Unison capped if needed.
 3. **String:** int16 lines of 2,048 samples from the arena, 1× (2× only for high notes if the CPU allows), and a cap
@@ -122,3 +124,17 @@ firmwares already do well.
    on the FM-1 by the owner.
 
 **Done when** the owner has the research, has picked the changes, and finds the new interface easier on the FM-1.
+
+## Phase 5: room for the effects not yet played
+
+Surge's effects SurgeFM doesn't play yet (`sfm_fx_played` lists those it does): find what each would cost before
+porting any.
+1. List them with how many factory and third-party patches use each (and whether the patch is LIMITED by it alone).
+2. For each, from Surge's source: its state and buffers (RAM, pool or the arena, at 44.1 kHz and 16-bit lines where
+   Surge's are float), its RAM code, and its work per sample (an estimate from its loops, checked on the FM-1 for the
+   closest effect already played, e.g. the delay for a new delay-based one).
+3. Against what is free (`PLAN.md`: RAM, pool, RAM code, the arena after reverbs, the CPU left with 8 voices on a
+   typical patch), say which fit as they are, which fit cut down (fewer stages, half rate, 16-bit lines), and which
+   don't.
+4. Write the table into `PLAN.md` and propose an order to the owner; port only the ones the owner picks, each a
+   separate build measured on the FM-1 as in phase 3.

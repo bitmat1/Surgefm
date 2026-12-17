@@ -467,6 +467,8 @@ static int hidden(int id, float v)
     int i = id >= SC_A && id < SFM_NP ? (id - SC_A) % S_N : -1;
     if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
         return (int)v != FXT_OFF && !sfm_fx_played((int)v);
+    if (i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_P0 && (int)*pv(id - O_P0 + O_TYPE) == OT_ALIAS)
+        return (int)v == 9;             /* Alias's AUDIO IN wave */
     return i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_TYPE && (int)v == OT_AUDIOIN;
 }
 
@@ -1068,8 +1070,8 @@ static int16_t ylin(float v, float lo, float hi)
 static void pic_osc(int o)
 {
     static sfm_osc_t os;
-    static float L[BLK], R[BLK], s[256], pv[O_N];
-    static uint8_t pf[O_N];
+    static float L[BLK], R[BLK], s[256], pv[O_N + 64];   /* (Alias's OSC MEM wave reads 64 values on) */
+    static uint8_t pf[O_N], at8[256];
     static uint16_t pd[O_N];
     static sfm_wtr_t w;
     sfm_oscp_t q;
@@ -1084,13 +1086,19 @@ static void pic_osc(int o)
         return;
     }
     for (k = 0; k < O_N; k++)
-        pv[k] = sfm_patch.v[at + k], pf[k] = sfm_patch.fl[at + k], pd[k] = sfm_patch.dt[at + k];
+        pf[k] = sfm_patch.fl[at + k], pd[k] = sfm_patch.dt[at + k];
+    for (k = 0; k < O_N + 64; k++)
+        pv[k] = at + k < SFM_NP ? sfm_patch.v[at + k] : 0.0f;
+    for (k = 0; k < 256; k++)
+        at8[k] = sfm_alias_tab(ui.scene, o)[k];
     w = *sfm_wt(ui.scene, o);
     if (g != sfm_gen() || !sfm_loaded()) {
         ui.dirty_main = 1;
         return;
     }
-    q.p = pv, q.fl = pf, q.dt = pd, q.wt = &w;
+    q.p = pv, q.fl = pf, q.dt = pd, q.wt = &w, q.atab = at8;
+    q.mem[0] = (const uint8_t *)(sfm_patch.v + SFM_SC(ui.scene)), q.mem[1] = (const uint8_t *)sfm_patch.seq[ui.scene];
+    q.mem[2] = (const uint8_t *)&sfm_patch;
     osc_start(&os, q, pitch);
     for (b = 0; b < 24; b++) {          /* past the start, then kept */
         for (k = 0; k < BLK; k++)

@@ -261,6 +261,18 @@ static void element(sfm_fxp_t *s)
             if ((a = attr(s, "label")))
                 copy_str(p->macro_label[i], a, sizeof p->macro_label[i]);
         }
+    } else if (attr(s, "extra_n") && attr(s, "scene") && attr(s, "osc")) {   /* <extraoscdata>: Alias's partials */
+        int sc = parse_int(attr(s, "scene")), o = parse_int(attr(s, "osc")), n = parse_int(attr(s, "extra_n")), h;
+        float d[16];
+        char an[16] = "extra_data_";
+        if (sc >= 0 && sc < 2 && o >= 0 && o < 3 && n > 0) {   /* (none: Surge keeps the defaults) */
+            n = n > 16 ? 16 : n;
+            for (h = 0; h < n; h++) {
+                an[11] = (char)(h < 10 ? '0' + h : '1'), an[12] = (char)(h < 10 ? 0 : '0' + h - 10), an[13] = 0;
+                d[h] = (a = attr(s, an)) ? parse_float(a) : 0.0f;
+            }
+            sfm_alias_amps(d, n, p->alias_amp[sc][o]);
+        }
     } else if (name_is(s, "monoVoicePrority_0") || name_is(s, "monoVoicePrority_1")) {
         p->mono_prio[s->name[17] - '0'] = (uint8_t)((a = attr(s, "v")) ? parse_int(a) : 1);
     } else if (name_is(s, "monoVoiceEnvelope_0") || name_is(s, "monoVoiceEnvelope_1")) {

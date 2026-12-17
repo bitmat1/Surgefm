@@ -8,6 +8,7 @@
  *  Sine     SineOscillator.cpp: shapes 0..8 (the quadrant shapes), feedback, FM.
  *  FM2/FM3  FM2Oscillator.cpp, FM3Oscillator.cpp: their sine operators, depths and ratios.
  *  S&H      SampleAndHoldOscillator.cpp: a correlated noise held for a period (simplified).
+ *  Alias    AliasOscillator.cpp: its 8-bit phase, mask, threshold and waves, bit crushing, FM; at 1x (Surge: 2x).
  *
  * Unison follows sst-basic-blocks' UnisonSetup (detune spread, pan law, 1/sqrt(n)), at most SFM_UNI voices; drift is
  * its DriftLFO. Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes Johanson, Vember Audio). */
@@ -18,7 +19,7 @@
 int osc_played_type(int t, int has_table)
 {
     switch (t) {
-    case OT_CLASSIC: case OT_SINE: case OT_FM2: case OT_FM3: case OT_MODERN: case OT_SHNOISE:
+    case OT_CLASSIC: case OT_SINE: case OT_FM2: case OT_FM3: case OT_MODERN: case OT_SHNOISE: case OT_ALIAS:
         return t;
     case OT_WAVETABLE:
         return has_table ? t : OT_CLASSIC;
@@ -47,7 +48,7 @@ static int uni_count(int type, sfm_oscp_t q)
     int n;
     if (type == OT_WAVETABLE && (q.wt->flags & WTF_SAMPLE) && q.dt[O_P6] == 1)
         return 1;                       /* SAMPLE_PLAY_COUNT: the voices are plays */
-    if (type != OT_CLASSIC && type != OT_MODERN && type != OT_SINE && type != OT_WAVETABLE)
+    if (type != OT_CLASSIC && type != OT_MODERN && type != OT_SINE && type != OT_WAVETABLE && type != OT_ALIAS)
         return 1;
     n = (int)q.p[O_P6];
     return n < 1 ? 1 : n > SFM_UNI ? SFM_UNI : n;
@@ -132,6 +133,10 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
         }
         if (t == OT_FM2 || t == OT_FM3 || t == OT_SINE)
             u->ph = retrig ? 0.0f : r;
+        if (t == OT_ALIAS) {            /* (the union's other half: after last, last2 and seg) */
+            u->aph = retrig ? 0u : sfm_rand();
+            u->rx = 21, u->ry = 229, u->rz = 181, u->ra = (uint8_t)sfm_rand(), u->rc = 0;
+        }
     }
     if (t == OT_WAVETABLE)
         wt_start(o, q, retrig);
@@ -764,6 +769,132 @@ SFM_HOT static void run_shnoise(sfm_osc_t *o, sfm_oscp_t q, float pitch, float d
     }
 }
 
+/* ================================================================ Alias (AliasOscillator.cpp) */
+#include "sfm_alias.h"
+enum { AW_SINE, AW_RAMP, AW_PULSE, AW_NOISE, AW_MEM_ALIAS, AW_MEM_OSC, AW_MEM_SCENE, AW_MEM_DAW, AW_MEM_SEQ,
+       AW_AUDIO, AW_TX2, AW_TX8 = AW_TX2 + 6, AW_ADDITIVE };
+
+/* a unison voice's phase step, in 2^32 a turn (pitch_to_dphase_with_absolute_offset: an offset in Hz) */
+__attribute__((noinline)) static uint32_t alias_dp_far(float pitch, float off)
+{
+    float hz = 440.0f * f_exp2((pitch - 69.0f) * (1.0f / 12.0f)) + off, dp;
+    dp = (hz < 1.0f ? 1.0f : hz) * SFM_SR_INV;
+    return (uint32_t)((dp > 0.49f ? 0.49f : dp) * 4294967296.0f);
+}
+
+/* UInt8RNG::step, stepTo: the noise steps once every `every` of the phase's top byte */
+uint8_t osc_alias_sine(int i) { return alias_sine[i & 0xFF]; }
+
+SFM_HOT static inline uint8_t rng8_step(sfm_uni_t *u)
+{
+    uint8_t t = (uint8_t)(u->rx ^ (u->rx << 3));
+    u->rx = u->ry, u->ry = u->rz, u->rz = u->ra;
+    u->ra = (uint8_t)(u->ra ^ (u->ra >> 5) ^ (t ^ (t >> 2)));
+    return u->ra;
+}
+
+SFM_HOT static inline uint8_t rng8_to(sfm_uni_t *u, uint8_t sc, uint8_t every)
+{
+    uint8_t r = u->ra;
+    while (u->rc != sc) {
+        u->rc++;
+        if (u->rc % every == 0)
+            r = rng8_step(u);
+    }
+    return r;
+}
+
+SFM_HOT static inline uint32_t turns_u32(float x)   /* a fraction of a turn, as Surge's wrapping 32-bit phase */
+{
+    x -= f_floor(x);
+    return (uint32_t)(x * 4294967040.0f);
+}
+
+SFM_HOT static void run_alias(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+                              float fmdepth, float *L, float *R)
+{
+    int wave = (int)q.p[O_P0], v, k, wtm = 1, ramp_un = q.dt[O_P2] != 0, crush;
+    float ud = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f), absoff = 0.0f, att = SFM_FAR(uni_att)(o->n);
+    float wrap = 1.0f + f_clamp(q.p[O_P1], 0.0f, 1.0f) * 15.0f, bits = f_clamp(q.p[O_P4], 1.0f, 8.0f), quant, dequant;
+    float fv = 16.0f * fmdepth * fmdepth * fmdepth;
+    uint32_t mask = (uint32_t)(255.0f * f_clamp(q.p[O_P2], 0.0f, 1.0f));
+    uint8_t thr = (uint8_t)(255.0f * f_clamp(q.p[O_P3], 0.0f, 1.0f)), every = (uint8_t)(thr | 8u);
+    const uint8_t *tab = alias_sine;
+    uint32_t mlen = 256u;
+    if (q.fl[O_P5] & PF_ABS)
+        absoff = ud * 16.0f, ud = 0.0f;
+    crush = bits < 8.0f;
+    quant = crush ? SFM_FAR(exp2_far)(bits) : 0.0f;
+    dequant = crush ? 1.0f / quant : 0.0f;
+    if (wave >= AW_TX2 && wave <= AW_TX8)
+        tab = alias_tx[wave - AW_TX2];
+    else
+        switch (wave) {
+        case AW_RAMP: case AW_PULSE: case AW_NOISE: wtm = 0; break;
+        case AW_MEM_ALIAS: tab = (const uint8_t *)o, mlen = (uint32_t)sizeof *o; break;
+        case AW_MEM_OSC: tab = (const uint8_t *)q.p; break;   /* (its values and the next oscillators') */
+        case AW_MEM_SCENE: tab = q.mem[0]; break;
+        case AW_MEM_SEQ: tab = q.mem[1]; break;
+        case AW_MEM_DAW: tab = q.mem[2]; break;
+        case AW_ADDITIVE: tab = q.atab; break;
+        case AW_AUDIO: return;          /* no audio input (sfm_needs_input refuses such a patch) */
+        default: break;
+        }
+    for (v = 0; v < o->n; v++) {
+        sfm_uni_t *u = &o->u[v];
+        float det, pl, pr;
+        uint32_t dph;
+        uni_setup(o->n, v, &det, &pl, &pr);
+        pl *= att, pr *= att;
+        if (!stereo)
+            pl = 0.5f * (pl + pr);      /* (Surge's mono: the two sides' average) */
+        dph = SFM_FAR(alias_dp_far)(pitch + drift * drift_next(u) + ud * det, absoff * det);
+        for (k = 0; k < BLK; k++) {
+            uint32_t ph = u->aph;
+            uint8_t upper, masked, res;
+            float out;
+            if (wave == AW_PULSE) {     /* (uint32_t)((float)phase * wrap): past 2^32 C leaves it undefined; Surge
+                                           on ARM (the owner's Mac) holds it at the top, on x86 it wraps */
+                float x = (float)ph * wrap;
+                ph = x >= 4294967040.0f ? 0xFFFFFFFFu : (uint32_t)x;
+            }
+            upper = (uint8_t)(ph >> 24);
+            masked = (uint8_t)(upper ^ mask);
+            res = masked;
+            if (wave == AW_RAMP) {
+                if (upper > thr)
+                    res = (uint8_t)(255u - (ramp_un ? upper : masked));
+            } else if (wave == AW_PULSE) {
+                res = masked > thr ? 255u : 0u;
+            } else if (wave == AW_NOISE) {
+                int sh = (int)((float)((int)rng8_to(u, upper, every) - 0x7F) * wrap);
+                res = (uint8_t)((sh < -0x7F ? -0x7F : sh > 0x7E ? 0x7E : sh) + 0x7F);
+            }
+            if (wave != AW_NOISE && wave != AW_PULSE)
+                res = (uint8_t)(int)((float)res * wrap);
+            out = ((float)res - 127.0f) * (1.0f / 255.0f);
+            if (wtm) {
+                uint32_t at;
+                if (res > thr)
+                    res = (uint8_t)(res + 0x7F - thr);
+                at = 0xFFu - res;
+                out = ((float)tab[mlen < 256u ? at % mlen : at] - 127.0f) * (1.0f / 255.0f);
+            }
+            if (crush)
+                out = dequant * (float)(int)(out * quant);
+            if (stereo) {
+                L[k] += out * pl;
+                R[k] += out * pr;
+            } else {
+                L[k] += out * pl;
+            }
+            if (fm)
+                u->aph += turns_u32(fv * fm[k]);
+            u->aph += dph;
+        }
+    }
+}
+
 SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R)
 {
@@ -786,6 +917,9 @@ SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
         break;
     case OT_WAVETABLE:
         run_wavetable(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
+        break;
+    case OT_ALIAS:
+        run_alias(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
         break;
     default:
         break;                          /* silent */

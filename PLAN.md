@@ -49,7 +49,8 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 | Unison | `UnisonSetup` | **S1**: up to 4 voices an oscillator (Surge: 16), flagged above that |
 | Wavetable | `WavetableOscillator.cpp`, `Wavetable.cpp` | `sfm_osc.c` `run_wavetable`, `sfm_wt.c`: a step per table sample, morphed, skewed and saturated as Surge's, with polyBLEP steps at 1x (Surge: windowed sinc at 2x: about -27 dB of aliasing at the top octave), the mipmap from pitch and formant, a step a sample at most. Tables int16, shrunk to 1024 samples (`sfm_wt_fit`), mipmaps built in the arena while the render waits (`sfm_poll`). The morph's lag takes its modulation too |
 | Window | `WindowOscillator.cpp` | Not yet: plays as Classic (flagged) |
-| String, Twist, Alias | | Not yet: Classic stands in (flagged) |
+| Alias | `AliasOscillator.cpp` | `sfm_osc.c` `run_alias`: its 32-bit phase, mask, threshold, wrap, bit crush, FM and every wave; the TX waves' tables from `app/tools/alias_tables.py` (`sfm_alias.h`); the additive wave's partials stored in the patch (`alias_amp`, record 11) and built at load (`sfm.c` `alias_build`, the pool). At 1x (Surge: 2x, then a half-band filter): the aliasing folds elsewhere (sine 4-6 dB of log-mel apart); 2x would cost about 4 % a voice. Memory waves read SurgeFM's memory. The pulse's wrap past 2^32 is held at the top, as Surge on ARM. 2.3-3.3 % a voice on the FM-1 |
+| String, Twist | | Not yet: Classic stands in (flagged) |
 | Effects | sst-effects | `sfm_fx.c`: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool, in a 256,000-byte pool arena (int16 delay lines; the reverbs share what the rest leave). Vocoder and Audio In need an input the FM-1 lacks (refused, `sfm_needs_input`); the rest of XT's kept, not played. Not oversampled; ring modulator unison 4 (Surge 16); reverb 2's pre-delay 93 ms (Surge 2 s); both reverbs' decay 64 s at most, as Surge's (their lines round toward zero in their last two steps, `q16z`: a limit cycle otherwise); reverb 1 runs at half the rate (a 31-tap half-band filter each way: half the CPU and the memory, the tail's top octave lost) and a block at a time, tap by tap; its lines written all the way round and read behind (a size change fades each tap across, a shape change fades out, clears and fades in: Surge's lines jump); flanger lines 8192 samples (Surge 32768) |
 | The GUI | JUCE | Our own pages in Surge's colours (`app/ui.c`) |
 
@@ -141,6 +142,7 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   The FM-1 itself (recorded at full level, SysEx 0D) matches the host render within 0.3 dB on the seven tried.
   - S&H noise oscillator +3 to 5 dB; Sine with feedback +4 dB (the feedback amount read differently?).
   - Sine, FM2, FM3: everything but the fundamental 60 dB above Surge's (fmath's sine is less exact than Surge's).
+  - The scene low cut was skipped below 9 Hz: it now runs (it takes away DC, as Surge's: Alias's waves carry DC).
   - Wavetable and Classic: aliasing (no 2x oversampling, polyBLEP: the known trade); the Sine waveshaper and the Ring
     modulator's soft high notes too.
   **Free space after phase 2 (2026-12-17):** RAM 5.0 KB (93,288 of 98,304; the oscillators' own state is now a union,

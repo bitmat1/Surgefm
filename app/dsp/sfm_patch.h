@@ -157,6 +157,8 @@ typedef struct {
     uint8_t pad;
     char macro_label[8][12];
     sfm_wt_t wt[2][3];                  /* each oscillator's wavetable, [scene][oscillator] */
+    int8_t alias_amp[2][3][16];         /* the Alias oscillator's additive partials, as it plays them (Surge's
+                                           extraConfig data normalised to 127: AliasOscillator.cpp's amps) */
 } sfm_patch_t;
 
 /* a parameter's name as Surge saves it ("a_filter1_cutoff"); 0 when unknown */
@@ -165,6 +167,9 @@ void sfm_param_name(int id, char *out, int n);
 int sfm_param_is_int(int id);
 /* Surge's defaults (SurgePatch's constructor, as its Init Saw patch holds them) */
 void sfm_patch_init(sfm_patch_t *p);
+/* the Alias oscillator's partials as it plays them, from Surge's extraConfig data (n of them; past n, or no data:
+ * Surge's defaults, 1 / (h + 1)) */
+void sfm_alias_amps(const float *data, int n, int8_t amp[16]);
 /* Surge's patch-version fixes (SurgePatch::load_xml's "revision" cases) and SurgeFM's LIM_ flags */
 void sfm_patch_migrate(sfm_patch_t *p);
 void sfm_patch_limits(sfm_patch_t *p);

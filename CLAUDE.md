@@ -22,6 +22,10 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `click_test` checks that (ftype). New notes get only the voices the CPU allows (`app.c` `vc_learn`, `sfm_voice_cap`: the patch's load with no voice and a pair's cost, measured as it plays; 85 % of a block), the oldest taken over with a fade past that. On overload the render still sheds voices, never the last one held (`app_overload`: a block at 100 %, the average over 95 % or 8 slow blocks running, 8 blocks apart). A key played again reuses its voice (`sfm_piano`, Surge's "one voice per key", on by default; Surge's default is a new voice each time); the FM-1's keys hold a release 25 ms (`KEY_HOLD`, a bounce plays on). The debug log shows "xrun" when the audio ran dry. Reverb 1 runs at half the rate, a block at a time (`rev_run`, `hb_down`/`hb_up`); both reverbs decay up to 64 s, their lines rounded with `q16z`. Biquads are designed only when their settings change (`bq_same`). The debug log names each effect's longest block every 3 s while notes sound ("fx slot S type T N%", `sfm_fx_ticks`), each oscillator type's ("osc type", `sfm_osc_ticks`) and a voice's parts, averaged ("voice mod/osc/mix", "voice fset/gain/fblk", `sfm_voice_part`, tenths of a %); `host/compare/fm1_trace.py` plays a chord and prints the load every 50 ms. The voice limit's first guess for a patch: `sfm_voice_guess`. A patch change while
   something sounds fades the output out over 3 blocks before the load and back in (`ld_out`, `ld_in`); notes wait
   for the new patch; `click_test` checks it (load).
+- **The Alias oscillator** (phase 3's first, `run_alias` in `sfm_osc.c`): measured on the FM-1, compared with Surge
+  (`osc_alias_*` test presets), not yet heard by the owner. Its TX tables are generated (`app/tools/alias_tables.py` →
+  `sfm_alias.h`); its additive partials are in the patch (`alias_amp`, stored record 11) and their waves built at load
+  in the pool (`alias_build`). The scene low cut now always runs (it takes DC away, as Surge's).
 - **Since the two cores, not yet tried on the FM-1:** eight more effects (rotary, frequency shifter, reverb 2,
   flanger, ring modulator, graphic EQ, waveshaper, MS tool: `sfm_fx.c`, checked on the host only by `host/fx_test.c`), the arpeggiator (`sfm.c` `arp_block`, run at each block's start; its settings `arp_v` in `par.h`, kept in
   the settings object, not the patch; MIDI clock through `sfm_clock`; `host/arp_test.c`) on the ARP button (ARP again: the effects),
@@ -45,10 +49,10 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
   renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
   (`voice_end`) on the first core. The hot path (`voice_dsp`, `osc_run` and its helpers, `filt_tick`, `ws_tick`) is
-  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (22.8 of 32 KB; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
+  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (27.0 of 32 KB; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
   `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
   `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
-  bar shows `2C` while the second core runs. RAM is short (5.0 KB left; the pool 104 B above its 8 KB margin).
+  bar shows `2C` while the second core runs. RAM is short (4.2 KB left; the pool 472 B above its 8 KB margin; the arena 254,000 B).
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the

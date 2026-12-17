@@ -121,11 +121,14 @@ static int voice_source(int s)
            s == MS_RANDOM_UNI || s == MS_ALT_BI || s == MS_ALT_UNI;
 }
 
+static void alias_build(void);
+
 static void prepare(void)
 {
     const sfm_patch_t *p = &sfm_patch;
     int i, sc;
     par_gen++;                          /* (new routes: every voice copies its values again) */
+    alias_build();
     for (sc = 0; sc < 2; sc++) {
         scn[sc].nvr = scn[sc].nsr = 0;
         scn[sc].vlfo_used = scn[sc].slfo_used = 0;
@@ -211,6 +214,27 @@ static int comb_on;                     /* the arena holds the comb filters' lin
  * receive a patch's tables into the arena. */
 static sfm_wtr_t wtr[2][3];             /* what the render plays */
 static sfm_wtr_t wtb[2][3] SFM_POOL;    /* what sfm_poll built, for the load */
+static uint8_t alias_tab[2][3][256] SFM_POOL;   /* each Alias oscillator's additive wave (alias_build) */
+
+/* the Alias oscillator's additive wave from its partials (AliasOscillator.cpp aow_additive; Surge rebuilds it every
+ * 20 blocks, but its partials change only with the patch) */
+const uint8_t *sfm_alias_tab(int sc, int o) { return alias_tab[sc & 1][o % 3]; }
+
+static void alias_build(void)
+{
+    int sc, o, s, h;
+    for (sc = 0; sc < 2; sc++)
+        for (o = 0; o < 3; o++) {
+            const int8_t *a = sfm_patch.alias_amp[sc][o];
+            for (s = 0; s < 256; s++) {
+                int sample = 0;
+                for (h = 0; h < 16; h++)
+                    sample += (int16_t)(((int16_t)osc_alias_sine(s * (h + 1) & 0xFF) - 0x7F) * a[h]) >> 8;
+                sample = sample > 0x7F ? 0x7F : sample < -0x7F ? -0x7F : sample;
+                alias_tab[sc][o][s] = (uint8_t)(sample + 0x7F);
+            }
+        }
+}
 static uint8_t *ar_mem;
 static uint32_t ar_bytes, wt_bytes;
 static volatile int park_req, parked, wt_ready;
@@ -387,6 +411,9 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
         q.fl = fl + S_OSC + i * O_N;
         q.dt = dt + S_OSC + i * O_N;
         q.wt = &wtr[sc][i];
+        q.atab = alias_tab[sc][i];
+        q.mem[0] = (const uint8_t *)v->lc, q.mem[1] = (const uint8_t *)sfm_patch.seq[sc];
+        q.mem[2] = (const uint8_t *)&sfm_patch;
         osc_start(&v->osc[i], q, (float)key);
     }
     for (i = 0; i < 4; i++)
@@ -1069,6 +1096,9 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         q.fl = fl + S_OSC + i * O_N;
         q.dt = dt + S_OSC + i * O_N;
         q.wt = &wtr[v->sc][i];
+        q.atab = alias_tab[v->sc][i];
+        q.mem[0] = (const uint8_t *)lc, q.mem[1] = (const uint8_t *)sfm_patch.seq[v->sc];
+        q.mem[2] = (const uint8_t *)&sfm_patch;
         if (v->osc[i].type != SFM_FAR(osc_played_type)((int)base[S_OSC + i * O_N + O_TYPE], wtr[v->sc][i].t != 0))
             SFM_FAR(osc_start)(&v->osc[i], q, pitch);
         op = (o[O_KEYTRACK] > 0.5f ? pitch : ktroot + scenepb) + 12.0f * (float)(int)o[O_OCTAVE] +
@@ -1646,9 +1676,7 @@ static void scene_lowcut(int sc)
     if (sfm_patch.fl[SFM_SC(sc) + S_LOWCUT] & PF_DEACT)
         return;
     stages = 1 + (sfm_patch.dt[SFM_SC(sc) + S_LOWCUT] & 3);
-    w = 440.0f * note_to_pitch(s->lc[S_LOWCUT]) * SFM_SR_INV;
-    if (w < 0.0002f)
-        return;                         /* below 9 Hz: inaudible, save the work */
+    w = 440.0f * note_to_pitch(s->lc[S_LOWCUT]) * SFM_SR_INV;   /* (even far down: it takes DC away, as Surge's) */
     w = f_min(w, 0.45f);
     sn = f_sin_turn(w);
     cs = cos_turn_lo(w);

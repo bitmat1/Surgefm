@@ -64,7 +64,7 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
   145 of the built-in bank's 256 patches have one. A patch saved to a user slot with a table no bank has keeps it in
   the user wavetable store (8 tables in flash); when that is full, a page lists them with the user patches that play
   each, and SAVE deletes the one chosen to keep the new one. The store is not in the USB backup.
-- **Window, String, Twist and Alias** oscillators play as Classic.
+- **Window, String and Twist** oscillators play as Classic.
 - **No audio input:** the FM-1 has none, so a patch that needs one (an Audio In oscillator that is heard, a vocoder, the
   ring modulator on the input) is refused when it is sent, left out of the factory bank, and Audio In is not offered.
 - **The arpeggiator** is SurgeFM's own (Surge has none): it is kept with the FM-1's settings, not in a patch.
@@ -90,7 +90,8 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
 - Surge's patch format: the `.fxp` and XML loader with its revision migrations, SysEx loading, a 256-patch factory bank.
 
 **Missing so far** (a patch that uses one of these is flagged LIMITED, and the nearest ported thing stands in)
-- Oscillators: Window, String, Twist and Alias, which play a Classic saw. Sine's shapes 9 to 27 and its low and high
+- Oscillators: Window, String and Twist, which play a Classic saw. Alias's "memory" waves read SurgeFM's own
+  memory, so they sound different from Surge's. Sine's shapes 9 to 27 and its low and high
   cut; Modern's sub-octave. [docs/OSCILLATORS.md](docs/OSCILLATORS.md) plans them.
 - Filters: Surge XT's newer types (the ladders, OB-Xd, K35, Diode, Cutoff Warp, Resonance Warp, Tri-pole and the
   others) play as the nearest classic filter. The newer waveshapers play as soft.

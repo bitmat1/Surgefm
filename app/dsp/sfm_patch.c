@@ -314,6 +314,8 @@ void sfm_patch_init(sfm_patch_t *p)
     p->v[G_CHARACTER] = 1.0f;
     scene_init(p, 0);
     scene_init(p, 1);
+    for (i = 0; i < 6; i++)
+        sfm_alias_amps(0, 16, p->alias_amp[i / 3][i % 3]);   /* (Surge's init_extra_config: 1 / (h + 1)) */
     p->revision = 31;
     for (i = 0; i < 8; i++)
         p->macro_label[i][0] = '-';
@@ -338,6 +340,19 @@ static float f_sqrt_s(float x)          /* Newton: only at load, so no fmath dep
     return r;
 }
 static float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
+
+void sfm_alias_amps(const float *data, int n, int8_t amp[16])
+{
+    float d[16], norm = 0.0f;
+    int h;
+    for (h = 0; h < 16; h++) {
+        d[h] = data && h < n ? data[h] : 1.0f / (float)(h + 1);   /* past n: the defaults stay (Surge) */
+        norm += d[h] * d[h];
+    }
+    norm = norm > 0.0f ? 127.0f / f_sqrt_s(norm) : 0.0f;
+    for (h = 0; h < 16; h++)
+        amp[h] = (int8_t)(int)clampf(d[h] * norm, -127.0f, 127.0f);   /* (Surge's int8 conversion truncates) */
+}
 
 /* Surge's fu_type_sv14: filter numbers before revision 15 */
 enum { F14_NONE, F14_LP12, F14_LP24, F14_LPMOOG, F14_HP12, F14_HP24, F14_BP12, F14_NOTCH12, F14_COMB, F14_SNH,
@@ -598,9 +613,9 @@ void sfm_patch_limits(sfm_patch_t *p)
             if (t == OT_WAVETABLE && p->wt[sc][i].crc && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;
             else if (t != OT_CLASSIC && t != OT_SINE && t != OT_FM2 && t != OT_FM3 && t != OT_MODERN &&
-                     t != OT_SHNOISE && t != OT_WAVETABLE)
+                     t != OT_SHNOISE && t != OT_WAVETABLE && t != OT_ALIAS)
                 lim |= LIM_OSC;
-            if ((t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE) && o[O_P6] > 4.0f)
+            if ((t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE || t == OT_ALIAS) && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;
         }
         for (i = 0; i < 2; i++) {
@@ -637,6 +652,8 @@ void sfm_patch_limits(sfm_patch_t *p)
  *   0x06 limited(u16) mono_prio[2] mono_env[2]
  *   0x07 key(u16) value(i8)            a value that is a small whole number
  *   0x08 step(u8) value(i8), 0x09 step(u8) value(f32)   the same, the key as a step up from the last value record's
+ *   0x0A scene*3+osc(u8) crc(u32) size frames flags(u16 each) off(u32)   an oscillator's wavetable
+ *   0x0B scene*3+osc(u8) 16 x amp(i8)  the Alias oscillator's partials that differ from the default
  *   0x00 end */
 static void w8(uint8_t **o, uint32_t v) { *(*o)++ = (uint8_t)v; }
 static void w16(uint8_t **o, uint32_t v) { w8(o, v & 0xFF); w8(o, v >> 8); }
@@ -741,6 +758,17 @@ uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n)
             w8(&o, 10), w8(&o, (uint32_t)(sc * 3 + i)), w32(&o, w->crc), w16(&o, w->size), w16(&o, w->frames),
                 w16(&o, w->flags), w32(&o, w->off);
         }
+    for (i = 0; i < 6; i++) {           /* the Alias oscillator's partials */
+        const int8_t *a = p->alias_amp[i / 3][i % 3], *da = d->alias_amp[i / 3][i % 3];
+        for (k = 0; k < 16 && a[k] == da[k]; k++)
+            ;
+        if (k == 16)
+            continue;
+        ROOM(18);
+        w8(&o, 11), w8(&o, (uint32_t)i);
+        for (k = 0; k < 16; k++)
+            w8(&o, (uint8_t)a[k]);
+    }
     for (i = 0; i < 8; i++) {
         if (p->macro[i] == 0.0f && !(p->macro_bip >> i & 1) && (p->macro_label[i][0] == '-' || !p->macro_label[i][0]))
             continue;
@@ -858,6 +886,16 @@ int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n)
             }
             b += 16;
             break;
+        case 11:
+            if (b + 18 > end)
+                return -1;
+            if (b[1] < 6) {
+                int8_t *a = p->alias_amp[b[1] / 3][b[1] % 3];
+                for (k = 0; k < 16; k++)
+                    a[k] = (int8_t)b[2 + k];
+            }
+            b += 18;
+            break;
         case 6:
             if (b + 7 > end)
                 return -1;
@@ -880,8 +918,9 @@ int sfm_needs_input(const sfm_patch_t *p)
         if ((int)p->v[G_SCENEMODE] == SM_SINGLE && sc != (int)p->v[G_SCENE_ACTIVE])
             continue;
         for (o = 0; o < 3; o++)
-            if ((int)v[S_OSC + o * O_N + O_TYPE] == OT_AUDIOIN && v[S_MIX + o * MX_N + MX_MUTE] < 0.5f &&
-                v[S_MIX + o * MX_N + MX_LEVEL] > 0.0f)
+            if (((int)v[S_OSC + o * O_N + O_TYPE] == OT_AUDIOIN ||   /* (Alias's wave 9 plays the audio input) */
+                 ((int)v[S_OSC + o * O_N + O_TYPE] == OT_ALIAS && (int)v[S_OSC + o * O_N + O_P0] == 9)) &&
+                v[S_MIX + o * MX_N + MX_MUTE] < 0.5f && v[S_MIX + o * MX_N + MX_LEVEL] > 0.0f)
                 return 1;
     }
     for (s = 0; s < 16; s++) {
@@ -926,6 +965,7 @@ int sfm_patch_wt_crcs(const uint8_t *in, uint32_t n, uint32_t crc[6])
         case 5: len = 19; break;
         case 6: len = 7; break;
         case 10: len = 16; break;
+        case 11: len = 18; break;
         default: return k;
         }
         if (b + len > end)

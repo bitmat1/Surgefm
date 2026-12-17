@@ -9,7 +9,7 @@ import surgepy
 INIT = "/Library/Application Support/Surge XT/patches_factory/Templates/Init Saw.fxp"
 
 # Surge's enums (SurgeStorage.h, FilterConfiguration.h, Effect.h), as SurgeFM's sfm_patch.h has them
-OSC = dict(classic=0, sine=1, wavetable=2, shnoise=3, fm3=5, fm2=6, modern=8)
+OSC = dict(classic=0, sine=1, wavetable=2, shnoise=3, fm3=5, fm2=6, modern=8, alias=11)
 FT = dict(lp12=1, lp24=2, ladder=3, hp12=4, hp24=5, bp12=6, notch=7, comb=8, snh=9)
 WS = dict(soft=1, hard=2, asym=3, sine=4, digital=5)
 FBC = dict(serial1=0, serial2=1, serial3=2, dual1=3, dual2=4, stereo=5, ring=6, wide=7)
@@ -28,6 +28,15 @@ def variants():
         v += [("osc_" + t, [(o1 + ["type"], float(OSC[t]))])]
     v += [("osc_sine_feedback", [(o1 + ["type"], float(OSC["sine"])), (o1 + ["p", 1], 0.5)])]
     v += [("osc_sine_unison3", [(o1 + ["type"], float(OSC["sine"])), (o1 + ["p", 6], 3.0)])]
+    al = [(o1 + ["type"], float(OSC["alias"]))]      # Alias: p0 wave, p1 wrap, p2 mask, p3 threshold, p4 bits
+    v += [("osc_alias_sine", al)]
+    v += [("osc_alias_ramp_mask", al + [(o1 + ["p", 0], 1.0), (o1 + ["p", 2], 0.3), (o1 + ["p", 3], 0.6)])]
+    v += [("osc_alias_pulse", al + [(o1 + ["p", 0], 2.0), (o1 + ["p", 1], 0.3), (o1 + ["p", 3], 0.5)])]
+    v += [("osc_alias_noise", al + [(o1 + ["p", 0], 3.0), (o1 + ["p", 3], 0.2)])]
+    v += [("osc_alias_tx4", al + [(o1 + ["p", 0], 12.0)])]
+    v += [("osc_alias_additive", al + [(o1 + ["p", 0], 17.0)])]
+    v += [("osc_alias_crush", al + [(o1 + ["p", 4], 4.0)])]
+    v += [("osc_alias_unison3", al + [(o1 + ["p", 6], 3.0), (o1 + ["p", 5], 0.2)])]
     for t in ("lp12", "lp24", "ladder", "hp12", "hp24", "bp12", "notch", "comb", "snh"):
         v += [("filt_" + t, [(f1 + ["type"], float(FT[t])), (f1 + ["cutoff"], -12.0), (f1 + ["resonance"], 0.6)])]
     v += [("filt_lp24_envmod", [(f1 + ["type"], float(FT["lp24"])), (f1 + ["cutoff"], -30.0),

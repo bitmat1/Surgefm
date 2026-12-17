@@ -79,9 +79,19 @@ typedef struct {
     float ph, sync_ph;                  /* the waveform's phase, the sync leader's (in periods) */
     float prevL, prevR;                 /* the last sample, for the polyBLEP's correction of it */
     float drift;                        /* DriftLFO's filtered noise */
-    float last, last2;                  /* feedback / correlation memory */
+    union {
+        struct {
+            float last, last2;          /* feedback / correlation memory */
+        };
+        struct {                        /* Alias: its noise's 8-bit xorshift (AliasOscillator.h UInt8RNG) */
+            uint8_t rx, ry, rz, ra, rc;
+        };
+    };
     float tf;                           /* Modern: the sync turnover's crossfade */
-    int seg;
+    union {
+        int seg;
+        uint32_t aph;                   /* Alias: its phase, a whole turn in 2^32 */
+    };
 } sfm_uni_t;
 
 typedef struct {
@@ -120,6 +130,8 @@ typedef struct {
     const uint8_t *fl;
     const uint16_t *dt;
     const sfm_wtr_t *wt;                /* its wavetable */
+    const uint8_t *atab;                /* Alias: its additive wave (256 samples, sfm.c alias_tab) */
+    const uint8_t *mem[3];              /* Alias's "memory" waves: the scene's values, its step sequences, the patch */
 } sfm_oscp_t;
 
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch);
@@ -128,6 +140,7 @@ void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, c
              float *L, float *R);
 int osc_played_type(int surge_type, int has_table);   /* the type SurgeFM plays for a Surge type */
 float osc_sine_shape(int mode, float s, float c);   /* the sine oscillator's shape mode from sin and cos */
+uint8_t osc_alias_sine(int i);          /* the Alias oscillator's 8-bit sine (its additive wave's partials) */
 
 /* ---------------------------------------------------------------- filters (sfm_filter.c) */
 #define COMB_N 1024                     /* Surge's MAX_FB_COMB at 2x oversampling is 2048: the same time at 1x */
