@@ -748,16 +748,40 @@ static void mods_input(int j, int32_t d)
 }
 
 /* ================================================================ input */
+/* A key let go plays its note off KEY_HOLD ms later: back down meanwhile (a hard press's contact bouncing), the note
+ * plays on, where it would have started another voice beside the one releasing. */
+#define KEY_HOLD 25u
 static void note(int on, int k)
 {
     if (on) {
         int n = 53 + k + 12 * ui.oct;
         n = n < 0 ? 0 : n > 127 ? 127 : n;
+        if (ui.key_up[k] && ui.key_note[k] == (uint8_t)n) {
+            dlog_put("key %d bounced %dms", k, (int32_t)(plat_ms() - (ui.key_up[k] - KEY_HOLD)), 0, 0, 0);
+            ui.key_up[k] = 0;           /* (its note still sounds) */
+            return;
+        }
+        if (ui.key_up[k])
+            sfm_note_off(0, ui.key_note[k], 64);
+        ui.key_up[k] = 0;
         ui.key_note[k] = (uint8_t)n;
         sfm_note_on(0, n, 100);
     } else {
-        sfm_note_off(0, ui.key_note[k], 64);
+        ui.key_up[k] = plat_ms() + KEY_HOLD;
+        if (!ui.key_up[k])
+            ui.key_up[k] = 1;
     }
+}
+
+static void key_offs(void)              /* the notes off that have waited long enough */
+{
+    uint32_t now = plat_ms();
+    int k;
+    for (k = 0; k < NKEYS; k++)
+        if (ui.key_up[k] && (int32_t)(now - ui.key_up[k]) >= 0) {
+            ui.key_up[k] = 0;
+            sfm_note_off(0, ui.key_note[k], 64);
+        }
 }
 
 static int midi_bank_msb, midi_bank_lsb;   /* bank select (CC 0, CC 32): 128 patches a bank */
@@ -770,6 +794,7 @@ static void key_input(void)
         if (ch >> i & 1u)
             note((int)(k >> i & 1u), (int)i);
     ui.keys = k;
+    key_offs();
     while (plat_midi_in(&pkt, &port)) { /* USB-MIDI packets: CIN, status, data 1, data 2 */
         uint32_t st = pkt >> 8 & 0xF0u, c = pkt >> 8 & 0x0Fu, d1 = pkt >> 16 & 0x7Fu, d2 = pkt >> 24 & 0x7Fu;
         switch (st) {

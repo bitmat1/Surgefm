@@ -147,6 +147,7 @@ float ws_tick(int type, float x, float drive);
 void fx_arena(void *base, uint32_t bytes);
 int fx_layout(int force, uint32_t comb_bytes, void **comb);
 int fx_any(void);
+void fx_set_clock(uint32_t (*ticks)(void));
 void fx_block(float sc[2][2][BLK], const float *send_a, const float *send_b, float *L, float *R);
 void ws_init(void);
 
@@ -166,6 +167,7 @@ typedef struct {
 
 /* lc: the envelope's 8 parameters (E_*) after modulation; fl their flags */
 void env_attack(sfm_env_t *e, const float *lc);
+void env_attack_from(sfm_env_t *e, const float *lc, float start);
 void env_release(sfm_env_t *e);
 void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *dt);
 F_AI int env_idle(const sfm_env_t *e) { return e->state == 0 && e->idle > 0; }

@@ -447,6 +447,7 @@ static struct {
     int wt_sel;                         /* the user wavetable chosen on the full store's page */
     uint32_t keys, btn;
     uint8_t key_note[NKEYS];
+    uint32_t key_up[NKEYS];             /* a key let go: its note's off waits KEY_HOLD ms (0: none waits) */
     uint8_t dirty_top, dirty_main, dirty_foot;
     char msg[2][24];
     uint32_t msg_until;
@@ -572,6 +573,53 @@ void app_log(void (*line)(const char *t))
 #endif
 
 /* the block's CPU, from app_render (audio interrupt): render ticks and the second core's, n frames */
+#define BLKTICKS (32u * (PLAT_TICKS_PER_US * 1000000u / 44100u))   /* a 32-sample block, in clock ticks */
+
+static struct {                        /* app_overload's: the load's average (% x 256), slow blocks running, blocks since a voice was let go */
+    uint32_t avg, run, gap;
+} ov;
+
+/* The voices the CPU allows (sfm_voice_cap), so that a chord never runs the render late (a block late: the audio runs
+ * dry, a click): the patch's load with no voice (base) and a voice's (per), both measured as it plays, % x 256.
+ * With the second core, the first renders half the voices (rounded up) and waits for the other half: per is then a
+ * pair's, and the voices come in pairs. New notes get as many voices as fit in VC_BUDGET %, the oldest given up (faded) past that. A voice's cost is
+ * learnt faster upward than downward; a new patch starts from VC_GUESS %. */
+#define VC_BUDGET 85u
+#define VC_GUESS 14u                    /* (a pair of voices, %: EP 2's is some 16) */
+static struct {
+    uint32_t base, per, idle;           /* idle: blocks with no voice since the patch loaded */
+    int cap, logged;
+} vc = {0, VC_GUESS * 256u, 0, SFM_VOICES, -1};
+
+static void vc_reset(void)              /* a new patch: its costs to learn again */
+{
+    vc.base = 0, vc.per = VC_GUESS * 256u, vc.idle = 0;
+}
+
+static void vc_learn(uint32_t pct, int v, int two)
+{
+    uint32_t p = (pct > 200u ? 200u : pct) * 256u;
+    int cap;
+    if (v == 0) {
+        vc.base = vc.idle ? vc.base - (vc.base >> 2) + (p >> 2) : p;
+        vc.idle += vc.idle < 1000u;
+    } else if (vc.idle) {
+        uint32_t c = p > vc.base ? (p - vc.base) / (uint32_t)(two ? (v + 1) / 2 : v) : 0u;
+        if (c > vc.per)                 /* (up over some 16 blocks, 90 ms: a note's first block, which costs more, */
+            vc.per += (c - vc.per) >> 4;    /* does not count for much; down over some 64) */
+        else
+            vc.per -= (vc.per - c) >> 6;
+        if (vc.per < 256u)
+            vc.per = 256u;          /* (1 %: a voice costs something) */
+    }
+    cap = vc.base >= VC_BUDGET * 256u ? 1 : (int)((VC_BUDGET * 256u - vc.base) / vc.per) * (two ? 2 : 1);
+    cap = cap < 1 ? 1 : cap > (int)SFM_VOICES ? (int)SFM_VOICES : cap;
+    if (cap != vc.cap) {
+        vc.cap = cap;
+        sfm_voice_cap(cap);
+    }
+}
+
 static void dbg_cpu(uint32_t t0, uint32_t t1, uint32_t n)
 {
     uint32_t b = n * (PLAT_TICKS_PER_US * 1000000u / 44100u), p0, p1;
@@ -579,6 +627,14 @@ static void dbg_cpu(uint32_t t0, uint32_t t1, uint32_t n)
     if (!b)
         return;
     p0 = t0 * 100u / b, p1 = t1 * 100u / b;
+    if (dbg.loaded_blk)
+        vc_reset();
+    else
+        vc_learn(p0, v, plat_cpu2_on());
+    ov.avg = ov.avg - (ov.avg >> 3) + (p0 > 255u ? 255u : p0) * 32u;   /* (% x 256, over about 8 blocks) */
+    if (p0 < 90u)
+        ov.run = 0;
+    ov.gap += ov.gap < 1000u;
     p0 = p0 > 255u ? 255u : p0, p1 = p1 > 255u ? 255u : p1;
     dbg.c0 = (uint8_t)p0;
     if (p0 > dbg.c0_pk) dbg.c0_pk = (uint8_t)p0;
@@ -618,6 +674,25 @@ static void dbg_load(int i)
 static void dbg_poll(void)
 {
     uint32_t now = plat_ms();
+    static uint32_t fx_at, xr_seen;
+    if (vc.cap != vc.logged) {          /* the voices the CPU allows */
+        vc.logged = vc.cap;
+        dlog_put(plat_cpu2_on() ? "voices %d: base %d%%, a pair %d%%" : "voices %d: base %d%%, a voice %d%%", vc.cap, (int32_t)(vc.base >> 8), (int32_t)(vc.per >> 8), 0, 0);
+    }
+    if (plat_xruns() != xr_seen) {      /* the audio ran dry: a block came too late (a click) */
+        dlog_put("xrun x%d cpu pk %d%% v%d", (int32_t)(plat_xruns() - xr_seen), dbg.c0_pk, sfm_active(), 0, 0);
+        xr_seen = plat_xruns();
+    }
+    if (now - fx_at >= 3000u) {         /* each effect's longest block in the last 3 s, % of a block (while it sounds) */
+        uint32_t b = BLKTICKS;
+        int s, ty;
+        fx_at = now;
+        for (s = 0; s < 16; s++) {
+            uint32_t t = sfm_fx_ticks(s, &ty);
+            if (ty && sfm_active())
+                dlog_put("fx slot %d type %d %d%%", s, ty, (int32_t)(t * 100u / b), 0, 0);
+        }
+    }
     if (dbg.load_wait) {
         if (sfm_parked())
             dbg.load_park = 1;
@@ -1435,8 +1510,16 @@ void app_overload(void)
         dbg.over_pk = dbg.c0;
     if (dbg.loaded_blk)                 /* a patch loaded in this block (silent, faded out): no voice to blame */
         return;
-    dbg.shed++;
-    sfm_shed();
+    /* a voice let go (a click) only when the load stays high, as FractalScope does (its contract.c): the average over
+     * 95 %, or 8 slow blocks running, or one block at 100 % or more (the audio ran dry); 8 blocks at least between two.
+     * A block between 90 and 100 % still plays in time. sfm_voice_cap keeps most chords from getting here. */
+    if (++ov.run >= 8u || ov.avg > 95u * 256u || dbg.c0 >= 100u) {   /* (100 %: the audio runs dry: at once) */
+        if (ov.gap < 8u)
+            return;
+        ov.run = 0, ov.gap = 0;
+        dbg.shed++;
+        sfm_shed();
+    }
 }
 
 void app_ui_init(void)

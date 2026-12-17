@@ -402,6 +402,32 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
     }
 }
 
+/* Surge's ONE_VOICE_PER_KEY (reclaimVoiceFor): a key played again takes its own voice, still sounding or releasing,
+ * back: its envelopes attack again from where they are, its key-triggered LFOs restart, its velocity is the new one.
+ * SurgeFM's default (sfm_piano), where Surge's is a new voice each time: the FM-1 has few voices to spare. */
+static volatile int piano = 1;
+void sfm_piano(int on) { piano = on != 0; }
+
+static void voice_reclaim(voice_t *v, int vel)
+{
+    const uint8_t *fl = sfm_patch.fl + SFM_SC(v->sc);
+    const uint16_t *dt = sfm_patch.dt + SFM_SC(v->sc);
+    int i;
+    if (!v->gate)
+        scn[v->sc].voices++;
+    v->gate = 1;
+    v->sustained = 0;
+    v->age = age_now++;
+    v->vel = (float)vel * (1.0f / 127.0f);
+    v->relvel = 0.0f;
+    env_attack_from(&v->env[0], v->lc + S_ENV, v->env[0].output);
+    env_attack_from(&v->env[1], v->lc + S_ENV + E_N, v->env[1].output);
+    for (i = 0; i < 6; i++)
+        if ((int)v->lc[S_LFO + i * L_N + L_TRIG] == LM_KEYTRIGGER)
+            lfo_attack(&v->lfo[i], v->lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
+                       &sfm_patch.seq[v->sc][i]);
+}
+
 /* a note into v: at once if v is silent, else after v fades */
 static void voice_start(voice_t *v, int sc, int key, int ch, int vel, float from_key)
 {
@@ -430,9 +456,14 @@ static void voice_release(voice_t *v)
             lfo_release(&scn[v->sc].lfo[i], scn[v->sc].lc + S_LFO + (6 + i) * L_N, fl + S_LFO + (6 + i) * L_N);
 }
 
+static volatile int voice_cap = SFM_VOICES;   /* sfm_voice_cap: the voices the CPU allows (the app measures it) */
+void sfm_voice_cap(int n) { voice_cap = n < 1 ? 1 : n > (int)SFM_VOICES ? (int)SFM_VOICES : n; }
+
 static int poly_limit(void)
 {
     int n = (int)sfm_patch.v[G_POLYLIMIT];
+    if (n > voice_cap)
+        n = voice_cap;
     return n < 1 ? 1 : n > (int)SFM_VOICES ? (int)SFM_VOICES : n;
 }
 
@@ -481,6 +512,12 @@ static void scene_note_on(int sc, int key, int ch, int vel)
     int mode = (int)sv(sc)[S_POLYMODE];
     uint32_t i;
     if (mode == PM_POLY || mode == PM_LATCH) {
+        for (i = 0; piano && i < SFM_VOICES; i++)
+            if (vo[i].on && !vo[i].steal && vo[i].sc == sc && vo[i].key == key && vo[i].ch == ch) {
+                voice_reclaim(&vo[i], vel);
+                s->last_key = key;
+                return;
+            }
         voice_start(voice_find(), sc, key, ch, vel, porta_start(sc, key));
     } else {
         voice_t *v = 0;
@@ -1320,7 +1357,7 @@ void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void))
 
 static uint32_t (*tick_fn)(void);       /* the CPU readout's clock (plat_ticks24), 0: none */
 static volatile uint32_t c2_ticks;      /* the second core's time in its jobs since sfm_cpu2_ticks last read it */
-void sfm_set_clock(uint32_t (*ticks)(void)) { tick_fn = ticks; }
+void sfm_set_clock(uint32_t (*ticks)(void)) { tick_fn = ticks; fx_set_clock(ticks); }
 uint32_t sfm_cpu2_ticks(void)
 {
     uint32_t t = c2_ticks;

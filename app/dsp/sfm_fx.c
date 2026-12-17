@@ -15,7 +15,8 @@
  * windowed sinc); no oversampling in the distortion, ring modulator and waveshaper; coefficients are set each block
  * without Surge's smoothing; the delay's tape and BBD line modes play as its clean one; the phaser's LFO plays sine,
  * triangle, saw and square (noise and S&H play as sine); the ring modulator plays four unison voices at most (Surge:
- * 16); the rotary's and waveshaper's newer shapes play as soft; reverb 2's pre-delay stops at 93 ms. The lines live in
+ * 16); the rotary's and waveshaper's newer shapes play as soft; reverb 2's pre-delay stops at 93 ms; reverb 1 runs at half
+ * the rate. The lines live in
  * an arena shared with the comb filters (sfm_init): each effect gets what its settings need when the patch loads; the
  * reverbs share what is left, and a room larger than that plays smaller. */
 #include "sfm_dsp.h"
@@ -25,6 +26,8 @@
 #define DB60 0.001f                     /* -60 dB */
 #define Q16 4096.0f                     /* 16-bit lines: +-8 full scale */
 #define Q16_INV (1.0f / 4096.0f)
+static uint32_t (*fx_clock)(void);    /* (fx_run's timing: sfm_fx_ticks) */
+static volatile uint32_t fx_pk[16];
 
 static inline int16_t q16(float x)
 {
@@ -33,11 +36,33 @@ static inline int16_t q16(float x)
     return (int16_t)(x + (x < 0.0f ? -0.5f : 0.5f));
 }
 
+/* for a line fed back on itself: to the nearest, but toward zero in its last two steps. Rounded to the nearest all
+ * the way, a long decay's last step goes round for ever (a limit cycle: reverb 1 at 64 s held at -74 dB); toward zero
+ * all the way, the tail's last 30 dB are cut short. */
+static inline int16_t q16z(float x)
+{
+    x *= Q16;
+    x = f_clamp(x, -32767.0f, 32767.0f);
+    if (x > -2.0f && x < 2.0f)
+        return (int16_t)x;
+    return (int16_t)(x + (x < 0.0f ? -0.5f : 0.5f));
+}
+
 /* ---------------------------------------------------------------- biquads (Surge's BiquadFilter, stereo) */
 typedef struct {
     float b0, b1, b2, a1, a2;
     float z[2][2];
+    float mw, mq, mg;                   /* what its coefficients were made from (mk: the kind; 0 none yet): the same */
+    int mk;                             /* again, and they are kept (the designs cost more than the filter) */
 } bq_t;
+
+static int bq_same(bq_t *f, int kind, float w, float q, float g)
+{
+    if (f->mk == kind && f->mw == w && f->mq == q && f->mg == g)
+        return 1;
+    f->mk = kind, f->mw = w, f->mq = q, f->mg = g;
+    return 0;
+}
 
 static float omega(float oct)           /* Surge's calc_omega: octaves from 440 Hz */
 {
@@ -62,6 +87,8 @@ static void bq_set(bq_t *f, float b0, float b1, float b2, float a0, float a1, fl
 static void bq_lp(bq_t *f, float w, float q)
 {
     float c, a;
+    if (bq_same(f, 1, w, q, 0.0f))
+        return;
     cs(w, &c, &a);
     a /= 2.0f * q;
     bq_set(f, (1.0f - c) * 0.5f, 1.0f - c, (1.0f - c) * 0.5f, 1.0f + a, -2.0f * c, 1.0f - a);
@@ -70,6 +97,8 @@ static void bq_lp(bq_t *f, float w, float q)
 static void bq_hp(bq_t *f, float w, float q)
 {
     float c, a;
+    if (bq_same(f, 2, w, q, 0.0f))
+        return;
     cs(w, &c, &a);
     a /= 2.0f * q;
     bq_set(f, (1.0f + c) * 0.5f, -(1.0f + c), (1.0f + c) * 0.5f, 1.0f + a, -2.0f * c, 1.0f - a);
@@ -78,6 +107,8 @@ static void bq_hp(bq_t *f, float w, float q)
 static void bq_apf(bq_t *f, float w, float q)
 {
     float c, a;
+    if (bq_same(f, 3, w, q, 0.0f))
+        return;
     cs(w, &c, &a);
     a /= 2.0f * q;
     bq_set(f, 1.0f - a, -2.0f * c, 1.0f + a, 1.0f + a, -2.0f * c, 1.0f - a);
@@ -86,7 +117,10 @@ static void bq_apf(bq_t *f, float w, float q)
 /* coeff_peakEQ: a bell of bw octaves, gain dB */
 static void bq_peak(bq_t *f, float w, float bw, float db)
 {
-    float A = f_exp2(db * (1.0f / 40.0f) * 3.32192809f), s, c, x, sh, a;
+    float A, s, c, x, sh, a;
+    if (bq_same(f, 4, w, bw, db))
+        return;
+    A = f_exp2(db * (1.0f / 40.0f) * 3.32192809f);
     cs(w, &c, &s);
     x = 0.34657359f * bw * w / f_max(s, 1e-4f);
     sh = 0.5f * (f_exp2(x * 1.44269504f) - f_exp2(-x * 1.44269504f));   /* sinh */
@@ -160,13 +194,15 @@ typedef struct {
 
 #define RTAPS 16
 enum { R1_PRE, R1_SHAPE, R1_SIZE, R1_DECAY, R1_DAMP, R1_LC, R1_F1, R1_G1, R1_HC, R1_MIX, R1_W };
+#define RHB (BLK / 2)                   /* reverb 1 runs at half the rate: a block is 16 of its samples */
 typedef struct {
-    int16_t *tap[RTAPS], *pre;
+    int16_t *tap[RTAPS], *pre;          /* the lines and the pre-delay, at half the rate */
     int cap[RTAPS], wp[RTAPS], len[RTAPS], nlen[RTAPS], pcap, ppos;
     int xf;                             /* a new size: each tap read at len and at nlen, faded across over REV_XF */
     float out[RTAPS], fb[RTAPS], panL[RTAPS], panR[RTAPS];
     float size, decay, duck;            /* duck: the wet level around a change of shape (out, cleared, back in) */
     int shape, fresh, ducking;
+    float dh[30], uh[2][15];            /* the half-band filters' past: the input (full rate), the output (half) */
     bq_t lc, band, hc;
 } rev_t;
 
@@ -334,10 +370,11 @@ static const int R1T[4][RTAPS] = {
     {1833435, 2462309, 2711583, 2219764, 1664194, 2109157, 1626137, 1434473, 2271242, 1621375, 1831218, 2640903,
      1577737, 1871624, 2439164, 1427343}};
 
-static int rev_want(int shape, float size, int t)   /* a tap's length in samples (Surge: delay_time >> 8) */
+/* a tap's length in samples at half the rate (Surge: delay_time >> 8, at the full rate) */
+static int rev_want(int shape, float size, int t)
 {
-    int n = (int)(2.0f * f_clamp(size, 0.0f, 2.0f) * (float)R1T[shape & 3][t]) >> 8;
-    return n < 16 ? 16 : n;
+    int n = ((int)(2.0f * f_clamp(size, 0.0f, 2.0f) * (float)R1T[shape & 3][t]) >> 8) / 2;
+    return n < RHB ? RHB : n;
 }
 
 static void *rev_new(int s, uint32_t room)
@@ -361,7 +398,7 @@ static void *rev_new(int s, uint32_t room)
     for (t = 0; t < RTAPS; t++) {
         float x = (float)t / (float)(RTAPS - 1), xbp = 2.0f * x - 1.0f;
         int n = (int)((float)rev_want(shape, p[R1_SIZE], t) * k);
-        r->cap[t] = n < 16 ? 16 : n;
+        r->cap[t] = n < RHB + 1 ? RHB + 1 : n;
         r->tap[t] = (int16_t *)ar_take((uint32_t)r->cap[t] * 2u);
         r->panL[t] = f_sqrt(0.5f - 0.495f * xbp);
         r->panR[t] = f_sqrt(0.5f + 0.495f * xbp);
@@ -372,9 +409,9 @@ static void *rev_new(int s, uint32_t room)
     return r;
 }
 
-#define REV_DECAY_MAX 3.0f              /* the decay's longest: 8 s (Surge's 64 s: more than the FM-1 needs) */
-#define REV_DUCK (1.0f / (4.0f * (float)BLK))   /* a change of shape: the wet out over 4 blocks, then in over 4 */
-#define REV_XF (8 * BLK)                /* a change of size: each tap's old length to its new one over 6 ms */
+#define REV_DECAY_MAX 6.0f              /* the decay's longest: 64 s, as Surge's (reverb 1's lines: q16z) */
+#define REV_DUCK (1.0f / (2.0f * (float)BLK))   /* a change of shape: the wet out over 4 blocks, then in over 4 */
+#define REV_XF (4 * BLK)                /* a change of size: each tap's old length to its new one over 6 ms */
 
 static int rev_len(const rev_t *r, int shape, float size, int t)
 {
@@ -382,12 +419,69 @@ static int rev_len(const rev_t *r, int shape, float size, int t)
     return n < r->cap[t] - 1 ? n : r->cap[t] - 1;
 }
 
+/* The 2x half-band filter (31 taps, Kaiser 8: flat to 8 kHz, -83 dB past 16 kHz): its centre and odd taps */
+#define HB_C 0.499983414f
+static const float HB[8] = {3.130455274e-01f, -9.122480814e-02f, 4.153670466e-02f, -1.922763793e-02f,
+                            8.020324010e-03f, -2.734441417e-03f, 6.422540256e-04f, -4.962987862e-05f};
+
+/* 32 samples to 16: in (+ the last 30 kept in h) */
+static void hb_down(float *h, const float *in, float *out)
+{
+    float b[30 + BLK];
+    int m, k;
+    for (k = 0; k < 30; k++)
+        b[k] = h[k];
+    for (k = 0; k < BLK; k++)
+        b[30 + k] = in[k];
+    for (m = 0; m < RHB; m++) {
+        const float *c = b + 16 + 2 * m;   /* the centre: 15 samples behind the pair's second */
+        float y = HB_C * c[0];
+        for (k = 0; k < 8; k++)
+            y += HB[k] * (c[-(2 * k + 1)] + c[2 * k + 1]);
+        out[m] = y;
+    }
+    for (k = 0; k < 30; k++)
+        h[k] = b[BLK + k];
+}
+
+/* 16 samples to 32: in (+ the last 15 kept in h) */
+static void hb_up(float *h, const float *in, float *out)
+{
+    float b[15 + RHB];
+    int p, k;
+    for (k = 0; k < 15; k++)
+        b[k] = h[k];
+    for (k = 0; k < RHB; k++)
+        b[15 + k] = in[k];
+    for (p = 0; p < RHB; p++) {
+        const float *u = b + 15 + p;      /* u[0]: this sample, u[-j]: j before */
+        float y = 0.0f;
+        for (k = 0; k < 8; k++)
+            y += HB[k] * (u[-7 + k] + u[-8 - k]);
+        out[2 * p] = 2.0f * y;
+        out[2 * p + 1] = 2.0f * HB_C * u[-7];
+    }
+    for (k = 0; k < 15; k++)
+        h[k] = b[RHB + k];
+}
+
+/* reverb 1's scratch: off the interrupt's stack and out of the scarce RAM (the pool; each written before it is read) */
+static float rv_mono[BLK] SFM_POOL, rv_x[RHB] SFM_POOL, rv_fbs[RHB] SFM_POOL, rv_ls[RHB] SFM_POOL, rv_rs[RHB] SFM_POOL;
+static float rv_o[RTAPS][RHB] SFM_POOL;
+
+/* Reverb 1 (Surge's Reverb1Effect): 16 lines fed back through a -2/16 mix, each with a one-pole damper. It runs at
+ * half the rate (half the lines' memory and half the work; the tail's top octave, which the damping mostly takes
+ * anyway, goes), and tap by tap, a block at a time: every line is longer than a block, so a block's reads come before
+ * its writes (Surge: sample by sample). */
 static void rev_run(int s, rev_t *r, float *L, float *R)
 {
     const float *p = P(s);
-    float wL[BLK], wR[BLK], dv = f_clamp(p[R1_DAMP], 0.01f, 0.99f), dm = 1.0f - dv;
+    float wL[BLK], wR[BLK], dv = f_clamp(p[R1_DAMP], 0.01f, 0.99f), dm, dmq;
     float decay = f_min(p[R1_DECAY], REV_DECAY_MAX), dd = 0.0f, g = 0.0f, dg = 0.0f;
-    int k, t, pd, shape = (int)p[R1_SHAPE] & 3, newlen = 0;
+    int k, t, pd, shape = (int)p[R1_SHAPE] & 3, newlen = 0, nxf;
+    dv *= dv;                           /* (the damper's pole at half the rate) */
+    dm = 1.0f - dv;
+    dmq = dm * Q16_INV;
     if (shape != r->shape && !r->fresh && !r->ducking)
         r->ducking = -1;                /* a new shape: every tap moves a lot; out, cleared, in (as Surge clears it) */
     if (r->fresh || (r->ducking < 0 && r->duck <= 0.0f)) {
@@ -414,7 +508,7 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
     }
     if (newlen || f_abs(decay - r->decay) > 0.001f) {   /* the feedback for the lengths faded to, and the decay */
         for (t = 0; t < RTAPS; t++)
-            r->fb[t] = f_pow(DB60, (float)r->nlen[t] / (SFM_SR * f_exp2(decay)));
+            r->fb[t] = f_pow(DB60, 2.0f * (float)r->nlen[t] / (SFM_SR * f_exp2(decay)));
         r->decay = decay;
     }
     if (r->xf) {
@@ -426,51 +520,89 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
     bq_peak(&r->band, omega(p[R1_F1] * (1.0f / 12.0f)), 2.0f, p[R1_G1]);
     bq_hp(&r->lc, omega(p[R1_LC] * (1.0f / 12.0f)), 0.5f);
     bq_lp(&r->hc, omega(p[R1_HC] * (1.0f / 12.0f)), 0.5f);
-    pd = (int)(SFM_SR * f_exp2(p[R1_PRE]));
+    pd = (int)(0.5f * SFM_SR * f_exp2(p[R1_PRE]));
     pd = pd < 1 ? 1 : pd > r->pcap - 1 ? r->pcap - 1 : pd;
-    for (k = 0; k < BLK; k++) {
-        float fb = 0.0f, l = 0.0f, rr = 0.0f;
-        int rp;
-        for (t = 0; t < RTAPS; t++) {   /* each tap read its length behind where it writes */
-            int i = r->wp[t] - r->len[t];
-            float nw;
-            if (i < 0)
-                i += r->cap[t];
-            nw = (float)r->tap[t][i];
-            if (r->xf) {                /* (a new size: the old length's sample faded into the new one's) */
-                int j = r->wp[t] - r->nlen[t];
-                if (j < 0)
-                    j += r->cap[t];
-                nw += g * ((float)r->tap[t][j] - nw);
+
+    for (k = 0; k < BLK; k++)           /* the input, mono, to half the rate */
+        rv_mono[k] = 0.5f * (L[k] + R[k]);
+    hb_down(r->dh, rv_mono, rv_x);
+    nxf = r->xf < RHB ? r->xf : RHB;    /* the samples of this block still fading across */
+    for (k = 0; k < RHB; k++)
+        rv_fbs[k] = 0.0f, rv_ls[k] = 0.0f, rv_rs[k] = 0.0f;
+    for (t = 0; t < RTAPS; t++) {       /* each tap's block: read its length behind where it writes, damped */
+        const int16_t *tp = r->tap[t];
+        int cap = r->cap[t], i = r->wp[t] - r->len[t], j = r->wp[t] - r->nlen[t];
+        float ot = r->out[t], *ob = rv_o[t];
+        if (i < 0)
+            i += cap;
+        if (j < 0)
+            j += cap;
+        if (!r->xf && i + RHB <= cap) { /* (the usual: one length, no wrap in this block) */
+            const int16_t *q = tp + i;
+            for (k = 0; k < RHB; k++) {
+                ot = ot * dv + (float)q[k] * dmq;
+                ob[k] = ot;
+                rv_fbs[k] += ot;
             }
-            nw *= Q16_INV;
-            r->out[t] = r->out[t] * dv + nw * dm;
-            fb += r->out[t];
-        }
-        if (r->xf) {
-            g += dg;
-            if (!--r->xf)
-                for (t = 0; t < RTAPS; t++)
-                    r->len[t] = r->nlen[t];
-        }
-        rp = r->ppos - pd;
+        } else
+            for (k = 0; k < RHB; k++) {
+                float nw = (float)tp[i];
+                if (k < nxf)            /* (a new size: the old length's sample faded into the new one's) */
+                    nw += (g + dg * (float)k) * ((float)tp[j] - nw);
+                else if (r->xf)
+                    nw = (float)tp[j];
+                ot = ot * dv + nw * dmq;
+                ob[k] = ot;
+                rv_fbs[k] += ot;
+                i = i + 1 == cap ? 0 : i + 1;
+                j = j + 1 == cap ? 0 : j + 1;
+            }
+        r->out[t] = ot;
+    }
+    for (k = 0; k < RHB; k++) {         /* the mix fed back, and the pre-delayed input */
+        int rp = r->ppos - pd;
         if (rp < 0)
             rp += r->pcap;
-        fb = fb * (-2.0f / (float)RTAPS) + (float)r->pre[rp] * Q16_INV;
+        rv_fbs[k] = rv_fbs[k] * (-2.0f / (float)RTAPS) + (float)r->pre[rp] * Q16_INV;
         r->ppos = r->ppos + 1 == r->pcap ? 0 : r->ppos + 1;
-        r->pre[r->ppos] = q16(0.5f * (L[k] + R[k]));
-        for (t = 0; t < RTAPS; t++) {
-            r->tap[t][r->wp[t]] = q16(r->fb[t] * (fb + r->out[t]));
-            r->wp[t] = r->wp[t] + 1 >= r->cap[t] ? 0 : r->wp[t] + 1;
-            l += r->out[t] * r->panL[t];
-            rr += r->out[t] * r->panR[t];
-        }
-        if (r->ducking) {
-            r->duck = f_clamp(r->duck + dd, 0.0f, 1.0f);
-            l *= r->duck, rr *= r->duck;
-        }
-        wL[k] = l, wR[k] = rr;
+        r->pre[r->ppos] = q16(rv_x[k]);
     }
+    for (t = 0; t < RTAPS; t++) {       /* each tap's block written, and panned out */
+        int16_t *tp = r->tap[t];
+        int cap = r->cap[t], w = r->wp[t];
+        float gt = r->fb[t], pl = r->panL[t], pr = r->panR[t], *ob = rv_o[t];
+        if (w + RHB <= cap) {           /* (the usual: no wrap in this block) */
+            int16_t *q = tp + w;
+            for (k = 0; k < RHB; k++) {
+                q[k] = q16z(gt * (rv_fbs[k] + ob[k]));
+                rv_ls[k] += ob[k] * pl;
+                rv_rs[k] += ob[k] * pr;
+            }
+            w += RHB;
+            if (w == cap)
+                w = 0;
+        } else
+            for (k = 0; k < RHB; k++) {
+                tp[w] = q16z(gt * (rv_fbs[k] + ob[k]));
+                w = w + 1 == cap ? 0 : w + 1;
+                rv_ls[k] += ob[k] * pl;
+                rv_rs[k] += ob[k] * pr;
+            }
+        r->wp[t] = w;
+    }
+    if (r->xf) {
+        r->xf -= nxf;
+        if (!r->xf)
+            for (t = 0; t < RTAPS; t++)
+                r->len[t] = r->nlen[t];
+    }
+    if (r->ducking)
+        for (k = 0; k < RHB; k++) {
+            r->duck = f_clamp(r->duck + dd, 0.0f, 1.0f);
+            rv_ls[k] *= r->duck, rv_rs[k] *= r->duck;
+        }
+    hb_up(r->uh[0], rv_ls, wL);            /* back to the full rate */
+    hb_up(r->uh[1], rv_rs, wR);
     if (r->ducking > 0 && r->duck >= 1.0f)
         r->ducking = 0;
     if (!deact(s, R1_LC))
@@ -1169,7 +1301,7 @@ static inline float r2_ap(r2l_t *a, float in, float g)
     d = (float)a->d[a->k] * Q16_INV;
     in -= g * d;
     y = d + g * in;
-    a->d[a->k] = q16(in);
+    a->d[a->k] = q16z(in);
     return y;
 }
 
@@ -1232,7 +1364,7 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
             oR += (float)d->d[r2_at(d, d->k - tr[i])] * Q16_INV * R2_G[i];
             y = ((float)d->d[r2_at(d, d->k - d->len + mi + 1)] * (float)f1 +
                  (float)d->d[r2_at(d, d->k - d->len + mi)] * (float)(256 - f1)) * (Q16_INV / 256.0f);
-            d->d[d->k] = q16(x);
+            d->d[d->k] = q16z(x);
             x = y * decay;
         }
         wL[k] = oL, wR[k] = oR;
@@ -1427,7 +1559,32 @@ int fx_layout(int force, uint32_t comb_bytes, void **comb)
     return 1;
 }
 
+/* each slot's time: the longest block since sfm_fx_ticks last read it (the clock's ticks; the debug log's "fx slot") */
+void fx_set_clock(uint32_t (*ticks)(void)) { fx_clock = ticks; }
+uint32_t sfm_fx_ticks(int s, int *type)
+{
+    uint32_t t = fx_pk[s & 15];
+    fx_pk[s & 15] = 0;
+    *type = slot[s & 15].type;
+    return t;
+}
+
+static void fx_run1(int s, float *L, float *R);
 static void fx_run(int s, float *L, float *R)
+{
+    uint32_t t0, d;
+    if (!fx_clock) {
+        fx_run1(s, L, R);
+        return;
+    }
+    t0 = fx_clock();
+    fx_run1(s, L, R);
+    d = (fx_clock() - t0) & 0xFFFFFFu;
+    if (d > fx_pk[s])
+        fx_pk[s] = d;
+}
+
+static void fx_run1(int s, float *L, float *R)
 {
     switch (slot[s].type) {
     case 1: delay_run(s, (delay_t *)slot[s].st, L, R); break;

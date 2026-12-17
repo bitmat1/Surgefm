@@ -69,10 +69,13 @@ void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void));
 /* the CPU readout (app.c): a clock for timing the second core's jobs (plat_ticks24; 0: none), and the ticks it spent
  * on voices since the last call (read in the audio interrupt, after sfm_render) */
 void sfm_set_clock(uint32_t (*ticks)(void));
+uint32_t sfm_fx_ticks(int slot, int *type);   /* an effect slot's longest block since last read (clock ticks), its type */
 uint32_t sfm_cpu2_ticks(void);
 void sfm_arena_use(uint32_t *tables, uint32_t *all);   /* the arena's bytes: the wavetables', and all of it */
 
 /* for the screen */
+void sfm_piano(int on);                 /* 1 (the default): a key played again reuses its voice (Surge's "one voice per key") */
+void sfm_voice_cap(int n);              /* the voices a new note may have at most (the CPU's: app.c), 1..SFM_VOICES */
 int sfm_active(void);                   /* voices sounding */
 float sfm_peak(void);                   /* the output's peak since the last call, 0..1+ */
 float sfm_slfo(int scene, int i);       /* a scene LFO's output, for its display */

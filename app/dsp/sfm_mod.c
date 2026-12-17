@@ -28,6 +28,18 @@ void env_attack(sfm_env_t *e, const float *lc)
     }
 }
 
+/* attackFrom (ADSRModulationSource.h): the attack again from start, where the envelope is (a key's voice reused) */
+void env_attack_from(sfm_env_t *e, const float *lc, float start)
+{
+    env_attack(e, lc);
+    if (start > 0.0f && e->state == EN_ATTACK) {
+        int sh = (int)lc[E_AS];
+        e->output = start;
+        e->phase = sh == 0 ? start * start : sh == 1 ? start : f_sqrt(start);
+        e->v_c1 = e->v_c1d = start;
+    }
+}
+
 void env_release(sfm_env_t *e)
 {
     if (e->state == EN_IDLE)

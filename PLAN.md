@@ -50,7 +50,7 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 | Wavetable | `WavetableOscillator.cpp`, `Wavetable.cpp` | `sfm_osc.c` `run_wavetable`, `sfm_wt.c`: a step per table sample, morphed, skewed and saturated as Surge's, with polyBLEP steps at 1x (Surge: windowed sinc at 2x: about -27 dB of aliasing at the top octave), the mipmap from pitch and formant, a step a sample at most. Tables int16, shrunk to 1024 samples (`sfm_wt_fit`), mipmaps built in the arena while the render waits (`sfm_poll`). The morph's lag takes its modulation too |
 | Window | `WindowOscillator.cpp` | Not yet: plays as Classic (flagged) |
 | String, Twist, Alias | | Not yet: Classic stands in (flagged) |
-| Effects | sst-effects | `sfm_fx.c`: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool, in a 256,000-byte pool arena (int16 delay lines; the reverbs share what the rest leave). Vocoder and Audio In need an input the FM-1 lacks (refused, `sfm_needs_input`); the rest of XT's kept, not played. Not oversampled; ring modulator unison 4 (Surge 16); reverb 2's pre-delay 93 ms (Surge 2 s); both reverbs' decay 8 s at most (Surge 64 s); reverb 1's lines written all the way round and read behind (a size change fades each tap across, a shape change fades out, clears and fades in: Surge's lines jump); flanger lines 8192 samples (Surge 32768) |
+| Effects | sst-effects | `sfm_fx.c`: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool, in a 256,000-byte pool arena (int16 delay lines; the reverbs share what the rest leave). Vocoder and Audio In need an input the FM-1 lacks (refused, `sfm_needs_input`); the rest of XT's kept, not played. Not oversampled; ring modulator unison 4 (Surge 16); reverb 2's pre-delay 93 ms (Surge 2 s); both reverbs' decay 64 s at most, as Surge's (their lines round toward zero in their last two steps, `q16z`: a limit cycle otherwise); reverb 1 runs at half the rate (a 31-tap half-band filter each way: half the CPU and the memory, the tail's top octave lost) and a block at a time, tap by tap; its lines written all the way round and read behind (a size change fades each tap across, a shape change fades out, clears and fades in: Surge's lines jump); flanger lines 8192 samples (Surge 32768) |
 | The GUI | JUCE | Our own pages in Surge's colours (`app/ui.c`) |
 
 ## 4. Phases
@@ -91,6 +91,20 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   **Phase 2 so far (docs/NEXT.md):** the factory bank's tables shrunk to 512 samples (216 KB, was 294; 78 KB of flash
   free), every table named by its 1,024-sample CRC; RAM code 21.6 KB (was 25.5: the oscillators' and voice's
   once-a-block maths moved to flash), the CPU the same within a point or two, the host renders bit for bit the same.
+  **EP 2 (2026-12-17):** 49 % of a block with no note; its effects, timed in the firmware (% of a 32-sample block):
+  reverb 1 32, conditioner 10, rotary 8, EQ 6. Reverb 1's 16 taps cost some 130 cycles a tap a sample; neither RAM
+  code nor four running sums made it faster (37 %: put back). A voice costs some 8 %: 4 notes reach 85 %, 5 or more
+  run out. Voices are now shed only when the load stays high (they were at any one block over 90 %: a click).
+  **Reverb 1 rewritten (2026-12-17):** at half the rate, tap by tap a block at a time, its biquads designed only when
+  their settings change: 32 % to 19 % of a block on EP 2 (network 9, the output's resampling and filters 6, setup 2,
+  the input 2). Its rooms: 48 of the bank's 64 now play at their full size (were 17), the smallest at 54 % (was
+  28 %). EP 2 idle 49 to 35 %, 6 notes with none shed; Soft Suitcase 36 to 21 %, Pad 1 46 to 31 %. Tried and dropped:
+  its loop in RAM code (slower on the FM-1), four running sums (slower).
+  **Clicks on chords (2026-12-17): underruns**, not voices cut (those fade): EP 2 with 8 notes ran blocks at 102 %
+  and the audio ran dry. Now new notes get only the voices the CPU allows (`vc_learn`: base and a pair's cost, 85 %):
+  EP 2 plays 6 of 10 keys at 90 % with no underrun. A key played again reuses its voice (Surge's "one voice per key",
+  SurgeFM's default). The audio block stays 256 samples (5.8 ms; 5.8 to 11.6 ms out): 512 would add as much latency
+  and not help a load that stays over 100 %.
 - **S3: more of Surge's sounds**: wavetables (done: in the bank's flash, built in the arena), Window, String, the
   remaining filters, MSEG.
 - **S4: effects**: done but for XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai,

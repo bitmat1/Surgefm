@@ -178,17 +178,18 @@ static const struct { float t; int note, vel; } phrase[] = {
     {11.5f, 71, 100}, {11.7f, -71, 0}, {11.75f, 72, 100}, {11.95f, -72, 0},
 };
 #define PHRASE_S 14
+static int phrase_s = PHRASE_S;           /* --secs: longer, to hear a tail out (the phrase ends at 12 s) */
 
-/* engine_test --wav OUT --phrase PATCH.fxp [--wt-max N]: the phrase through the FM-1's own engine, into OUT (16-bit stereo) */
+/* engine_test --wav OUT --phrase PATCH.fxp [--wt-max N | --secs S]: the phrase through the FM-1's own engine, into OUT (16-bit stereo) */
 static uint32_t phrase_wt_max = SFM_WT_MAX0;   /* --wt-max: each table shrunk to this (the bank's mkbank --wt-max) */
 
 static int phrase_wav(const char *out, const char *path)
 {
     static unsigned char buf[1 << 17];
-    int32_t *s = malloc(sizeof(int32_t) * 2u * PHRASE_S * 44100u);
+    int32_t *s = calloc(2u * (unsigned)phrase_s * 44100u, sizeof(int32_t));
     FILE *f = fopen(path, "rb");
     long len, i;
-    int at = 0, k = 0, end = PHRASE_S * 44100;
+    int at = 0, k = 0, end = phrase_s * 44100;
     if (!f || !s)
         return 1;
     len = (long)fread(buf, 1, sizeof buf, f);
@@ -231,7 +232,7 @@ static int phrase_wav(const char *out, const char *path)
         }
         fclose(o);
     }
-    printf("%s: %s, limited %x, %d s into %s\n", path, pa.name, pa.limited, PHRASE_S, out);
+    printf("%s: %s, limited %x, %d s into %s\n", path, pa.name, pa.limited, phrase_s, out);
     free(s);
     return 0;
 }
@@ -242,6 +243,8 @@ int main(int argc, char **argv)
     const char *wdir = 0;
     double t, tmax = 0, tsum = 0;
     sfm_init(comb, sizeof comb);
+    if (argc == 7 && !strcmp(argv[5], "--secs"))
+        phrase_s = atoi(argv[6]), argc = 5;
     if (argc == 7 && !strcmp(argv[5], "--wt-max"))
         phrase_wt_max = (uint32_t)atoi(argv[6]), argc = 5;
     if (argc == 5 && !strcmp(argv[1], "--wav") && !strcmp(argv[3], "--phrase"))
