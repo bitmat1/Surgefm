@@ -867,21 +867,6 @@ typedef struct {
     float x1[2][HR_M], x2[2][HR_M], y1[2][HR_M], y2[2][HR_M], old;
 } hr_t;
 
-static float hr_tick(hr_t *h, float in)
-{
-    float a = in, b = in, y;
-    int j;
-    for (j = 0; j < HR_M; j++) {
-        y = h->x2[0][j] + (a - h->y2[0][j]) * HR_A[j];
-        h->x2[0][j] = h->x1[0][j], h->x1[0][j] = a, h->y2[0][j] = h->y1[0][j], h->y1[0][j] = y, a = y;
-        y = h->x2[1][j] + (b - h->y2[1][j]) * HR_B[j];
-        h->x2[1][j] = h->x1[1][j], h->x1[1][j] = b, h->y2[1][j] = h->y1[1][j], h->y1[1][j] = y, b = y;
-    }
-    y = (a + h->old) * 0.5f;
-    h->old = b;
-    return y;
-}
-
 /* a 16-bit line of any length: the sample dt back from the last written (at w), linearly */
 static inline float rdq(const int16_t *b, int len, int w, float dt)
 {
@@ -1139,11 +1124,55 @@ static void *fshift_new(int s)
     return f;
 }
 
+/* hr_tick over a block, a stage at a time (its state in registers: four times faster on the FM-1) */
+static void hr_block(hr_t *h, float *x)
+{
+    float a[BLK], *v, x1, x2, y1, y2, g, y, old;
+    int j, c, k;
+    for (k = 0; k < BLK; k++)
+        a[k] = x[k];
+    for (c = 0; c < 2; c++) {
+        v = c ? x : a;                  /* chain 0 in a, chain 1 in x */
+        for (j = 0; j < HR_M; j++) {
+            x1 = h->x1[c][j], x2 = h->x2[c][j], y1 = h->y1[c][j], y2 = h->y2[c][j], g = c ? HR_B[j] : HR_A[j];
+            for (k = 0; k < BLK; k++) {
+                y = x2 + (v[k] - y2) * g;
+                x2 = x1, x1 = v[k], y2 = y1, y1 = y;
+                v[k] = y;
+            }
+            h->x1[c][j] = x1, h->x2[c][j] = x2, h->y1[c][j] = y1, h->y2[c][j] = y2;
+        }
+    }
+    old = h->old;
+    h->old = x[BLK - 1];
+    for (k = BLK - 1; k > 0; k--)
+        x[k] = (a[k] + x[k - 1]) * 0.5f;
+    x[0] = (a[0] + old) * 0.5f;
+}
+
+/* a block of cos and sin from ph, steps of i (turns), turned by rotation; ph moved on a block, exactly */
+static void fs_osc(float *ph, float i, float *co, float *si)
+{
+    float c, sn, rc = f_cos_turn(i), rs = f_sin_turn(i), t;
+    int k;
+    *ph += i;
+    *ph -= (float)(int)*ph;
+    c = f_cos_turn(*ph), sn = f_sin_turn(*ph);
+    for (k = 0; k < BLK; k++) {
+        co[k] = c, si[k] = sn;
+        t = c * rc - sn * rs, sn = sn * rc + c * rs, c = t;
+    }
+    *ph += (float)(BLK - 1) * i;
+    *ph -= (float)(int)*ph;
+}
+
+/* a block at a time: the line is longer than a block (tt), so the block's reads come before its writes */
 static void fshift_run(int s, fshift_t *f, float *L, float *R)
 {
     const float *p = P(s);
     float fb = amp_to_linear(p[FS_FB]), w = p[FS_SHIFT] * (fext(s, FS_SHIFT) ? 1000.0f : 10.0f) * SFM_SR_INV, wr;
-    float i1[2], i2[2], tt = f_clamp(SFM_SR * f_exp2(p[FS_TIME]), (float)BLK + 12.0f, (float)(f->len - 4)), wL[BLK], wR[BLK];
+    float i1[2], i2[2], tt = f_clamp(SFM_SR * f_exp2(p[FS_TIME]), (float)BLK + 12.0f, (float)(f->len - 4));
+    float wo[2][BLK], re[BLK], im[BLK], c1[BLK], s1[BLK], c2[BLK], s2[BLK];
     int k, c;
     i1[0] = 0.25f - f_min(0.0f, w), i2[0] = 0.25f + f_max(0.0f, w);
     if (p[FS_RMULT] == 1.0f)
@@ -1153,25 +1182,27 @@ static void fshift_run(int s, fshift_t *f, float *L, float *R)
     i1[1] = 0.25f - f_min(0.0f, wr), i2[1] = 0.25f + f_max(0.0f, wr);
     if (f->t < 0.0f)
         f->t = tt;
-    for (k = 0; k < BLK; k++) {
-        float dt = f->t + (tt - f->t) * (float)k * BLK_INV, in[2] = {L[k], R[k]}, out[2];
-        for (c = 0; c < 2; c++) {
-            float x = rdq(f->buf[c], f->len, f->wp, dt), re, im;
-            f->ph1[c] += i1[c];
-            f->ph1[c] -= (float)(int)f->ph1[c];
-            re = hr_tick(&f->fr[c], x * f_cos_turn(f->ph1[c]));
-            im = hr_tick(&f->fi[c], x * f_sin_turn(f->ph1[c]));
-            f->ph2[c] += i2[c];
-            f->ph2[c] -= (float)(int)f->ph2[c];
-            out[c] = 2.0f * (re * f_cos_turn(f->ph2[c]) + im * f_sin_turn(f->ph2[c]));
+    for (c = 0; c < 2; c++) {
+        fs_osc(&f->ph1[c], i1[c], c1, s1);
+        fs_osc(&f->ph2[c], i2[c], c2, s2);
+        for (k = 0; k < BLK; k++) {
+            float dt = f->t + (tt - f->t) * (float)k * BLK_INV, x;
+            int wk = f->wp + k;
+            x = rdq(f->buf[c], f->len, wk >= f->len ? wk - f->len : wk, dt);
+            re[k] = x * c1[k], im[k] = x * s1[k];
         }
+        hr_block(&f->fr[c], re);
+        hr_block(&f->fi[c], im);
+        for (k = 0; k < BLK; k++)
+            wo[c][k] = 2.0f * (re[k] * c2[k] + im[k] * s2[k]);
+    }
+    for (k = 0; k < BLK; k++) {
         f->wp = f->wp + 1 == f->len ? 0 : f->wp + 1;
-        for (c = 0; c < 2; c++)
-            f->buf[c][f->wp] = q16(in[c] + soft_ws(out[c] * fb));
-        wL[k] = out[0], wR[k] = out[1];
+        f->buf[0][f->wp] = q16(L[k] + soft_ws(wo[0][k] * fb));
+        f->buf[1][f->wp] = q16(R[k] + soft_ws(wo[1][k] * fb));
     }
     f->t = tt;
-    mix_block(L, R, wL, wR, p[FS_MIX]);
+    mix_block(L, R, wo[0], wo[1], p[FS_MIX]);
 }
 
 /* ---------------------------------------------------------------- Ring modulator (RingModulatorEffect.cpp) */
@@ -1242,8 +1273,9 @@ static void ringmod_run(int s, ringmod_t *m, float *L, float *R)
 
 /* ---------------------------------------------------------------- Reverb 2 (sst-effects Reverb2.h) */
 enum { R2_PRE, R2_SIZE, R2_DECAY, R2_DIFF, R2_BUILD, R2_MOD, R2_LFD, R2_HFD, R2_W, R2_MIX };
-#define R2_PRECAP 4096                  /* pre-delay up to 93 ms (Surge: 2 s) */
-#define R2_MODMAX 224                   /* the delays' modulation reaches this far past their length */
+#define R2_PRECAP 4096                  /* pre-delay up to 186 ms (Surge: 2 s) */
+#define R2_MODMAX 112                   /* the delays' modulation reaches this far past their length */
+#define R2_SR (0.5f * SFM_SR)           /* it runs at half the rate, as reverb 1 (its cost was a third of a block) */
 typedef struct {
     int16_t *d;
     int cap, len, k;
@@ -1251,6 +1283,7 @@ typedef struct {
 typedef struct {
     r2l_t inap[4], ap[4][2], dl[4], pre;
     float state, hf[4], lf[4], lph, kmax;
+    float dh[30], uh[2][15];            /* the half-band filters' past: the input, the output */
 } rev2_t;
 static const float R2_INAP[4] = {4.76f, 6.81f, 10.13f, 16.72f};
 static const float R2_AP[4][2] = {{38.2f, 53.4f}, {44.0f, 41.0f}, {48.3f, 60.5f}, {38.9f, 42.2f}};
@@ -1258,7 +1291,7 @@ static const float R2_DL[4] = {178.8f, 126.5f, 106.1f, 139.4f};
 static const float R2_TL[4] = {80.3f, 59.3f, 97.7f, 122.6f}, R2_TR[4] = {35.5f, 101.6f, 73.9f, 80.3f};
 static const float R2_G[4] = {1.5f / 4.0f, 1.2f / 4.0f, 1.0f / 4.0f, 0.8f / 4.0f};
 
-static int ms_n(float ms, float m) { return (int)(SFM_SR * ms * 0.001f * m); }
+static int ms_n(float ms, float m) { return (int)(R2_SR * ms * 0.001f * m); }
 
 static void *rev2_new(int s, uint32_t room)
 {
@@ -1272,7 +1305,7 @@ static void *rev2_new(int s, uint32_t room)
         return 0;
     for (i = 0; i < 4; i++)
         sum += R2_INAP[i] + R2_AP[i][0] + R2_AP[i][1] + R2_DL[i];
-    sum *= SFM_SR * 0.001f * 2.0f;      /* bytes at a scale of 1 */
+    sum *= R2_SR * 0.001f * 2.0f;       /* bytes at a scale of 1 */
     if (kmax > 2.0f)
         kmax = 2.0f;
     if (sum * kmax > (float)(room - fixed))
@@ -1308,20 +1341,28 @@ static inline float r2_ap(r2l_t *a, float in, float g)
     return y;
 }
 
-static inline int r2_at(const r2l_t *l, int i)
+static inline int r2_at(const r2l_t *l, int i)   /* (i from -cap to cap - 1) */
 {
-    i %= l->cap;
     return i < 0 ? i + l->cap : i;
 }
 
 static void rev2_run(int s, rev2_t *r, float *L, float *R)
 {
     const float *p = P(s);
-    float m = f_min(f_exp2(p[R2_SIZE]), r->kmax), wL[BLK], wR[BLK];
+    float m = f_min(f_exp2(p[R2_SIZE]), r->kmax), wL[BLK], wR[BLK], c, sn, rc, rs;
     float decay = f_exp2(-9.96578428f * 0.5508f * m / (4.0f * f_exp2(f_min(p[R2_DECAY], REV_DECAY_MAX))));
     float diff = 0.7f * p[R2_DIFF], build = 0.7f * p[R2_BUILD], hdc = f_clamp(0.8f * p[R2_HFD], 0.01f, 0.99f);
-    float ldc = f_clamp(0.2f * p[R2_LFD], 0.01f, 0.99f), mod = p[R2_MOD] * SFM_SR * 0.005f;
-    int i, j, k, tl[4], tr[4], pdt = (int)f_clamp(SFM_SR * f_exp2(p[R2_PRE]), 1.0f, (float)(R2_PRECAP - 1));
+    float ldc = f_clamp(0.2f * p[R2_LFD], 0.01f, 0.99f), mod = p[R2_MOD] * R2_SR * 0.005f;
+    int i, j, k, tl[4], tr[4], pdt = (int)f_clamp(R2_SR * f_exp2(p[R2_PRE]), 1.0f, (float)(R2_PRECAP - 1));
+    hdc *= hdc;                         /* (the dampers' poles at half the rate) */
+    ldc = 1.0f - (1.0f - ldc) * (1.0f - ldc);
+    for (k = 0; k < BLK; k++)           /* the input, mono, to half the rate */
+        rv_mono[k] = 0.5f * (L[k] + R[k]);
+    hb_down(r->dh, rv_mono, rv_x);
+    c = f_cos_turn(r->lph), sn = f_sin_turn(r->lph);   /* the LFO: turned a sample at a time */
+    rc = f_cos_turn(0.25f / R2_SR), rs = f_sin_turn(0.25f / R2_SR);
+    r->lph += 0.25f * (float)RHB / R2_SR;
+    r->lph -= (float)(int)r->lph;
     for (i = 0; i < 4; i++) {
         r->inap[i].len = ms_n(R2_INAP[i], m) < r->inap[i].cap ? ms_n(R2_INAP[i], m) : r->inap[i].cap - 1;
         for (j = 0; j < 2; j++)
@@ -1335,8 +1376,8 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
         if (tr[i] >= r->dl[i].cap)
             tr[i] = r->dl[i].cap - 1;
     }
-    for (k = 0; k < BLK; k++) {
-        float in = (L[k] + R[k]) * 0.5f, x = r->state, oL = 0.0f, oR = 0.0f, lfo[4];
+    for (k = 0; k < RHB; k++) {
+        float in = rv_x[k], x = r->state, oL = 0.0f, oR = 0.0f, lfo[4], t;
         int pp;
         if (++r->pre.k >= R2_PRECAP)
             r->pre.k = 0;
@@ -1347,9 +1388,8 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
         in = (float)r->pre.d[pp] * Q16_INV;
         for (i = 0; i < 4; i++)
             in = r2_ap(&r->inap[i], in, diff);
-        lfo[0] = f_cos_turn(r->lph), lfo[1] = f_sin_turn(r->lph), lfo[2] = -lfo[0], lfo[3] = -lfo[1];
-        r->lph += 0.25f * SFM_SR_INV;
-        r->lph -= (float)(int)r->lph;
+        lfo[0] = c, lfo[1] = sn, lfo[2] = -c, lfo[3] = -sn;
+        t = c * rc - sn * rs, sn = sn * rc + c * rs, c = t;
         for (i = 0; i < 4; i++) {
             r2l_t *d = &r->dl[i];
             int mo = (int)(mod * lfo[i] * 256.0f), mi = mo >> 8, f1 = mo & 255;
@@ -1370,9 +1410,11 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
             d->d[d->k] = q16z(x);
             x = y * decay;
         }
-        wL[k] = oL, wR[k] = oR;
+        rv_ls[k] = oL, rv_rs[k] = oR;
         r->state = x;
     }
+    hb_up(r->uh[0], rv_ls, wL);         /* back to the full rate */
+    hb_up(r->uh[1], rv_rs, wR);
     width_block(wL, wR, p[R2_W]);
     mix_block(L, R, wL, wR, p[R2_MIX]);
 }

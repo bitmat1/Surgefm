@@ -686,13 +686,13 @@ static void dbg_poll(void)
         dlog_put("xrun x%d cpu pk %d%% v%d", (int32_t)(plat_xruns() - xr_seen), dbg.c0_pk, sfm_active(), 0, 0);
         xr_seen = plat_xruns();
     }
-    if (now - fx_at >= 3000u) {         /* each effect's longest block in the last 3 s, % of a block (while it sounds) */
+    if (now - fx_at >= 3000u) {         /* each effect's longest block in the last 3 s, % of a block */
         uint32_t b = BLKTICKS;
         int s, ty;
         fx_at = now;
         for (s = 0; s < 16; s++) {
             uint32_t t = sfm_fx_ticks(s, &ty);
-            if (ty && sfm_active())
+            if (ty && t)                /* (with no note too: a chain's own cost) */
                 dlog_put("fx slot %d type %d %d%%", s, ty, (int32_t)(t * 100u / b), 0, 0);
         }
         if (sfm_active()) {             /* a voice's parts (tenths of a %) */
