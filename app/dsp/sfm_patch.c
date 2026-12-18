@@ -696,6 +696,8 @@ static const sfm_patch_t *defaults(void)
     return &def;
 }
 
+const sfm_patch_t *sfm_patch_defaults(void) { return defaults(); }
+
 uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n)
 {
     const sfm_patch_t *d = defaults();

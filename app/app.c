@@ -32,6 +32,7 @@
 #include "dsp/sfm.h"
 #include "dsp/sfm_dsp.h"
 #include "dsp/sfm_fxp.h"
+#include "dsp/sfm_fxw.h"
 #include "dsp/fmath.h"
 #include "par.h"
 
@@ -243,20 +244,25 @@ static int uwt_find(sfm_wt_t *w)
     return 0;
 }
 
-/* p's tables in flash (from: the bank p came from, 0 a user slot): a table not found is not played */
+/* table w in flash (from: the bank its patch came from, 0 a user slot): 0 not found */
+static int wt_find1(sfm_wt_t *w, const uint8_t *from, uint32_t from_len)
+{
+    w->src = 0;
+    if (from && w->off != SFM_WT_NONE && !(w->off & 1u) && w->off + (uint32_t)w->size * w->frames * 2u <= from_len) {
+        w->src = (const int16_t *)(const void *)(from + w->off);
+        return 1;
+    }
+    return wt_in(bank, bank_len, w) || wt_in(factory_bank, sizeof factory_bank, w) || uwt_find(w);
+}
+
+/* p's tables in flash: a table not found is not played */
 static void wt_resolve(sfm_patch_t *p, const uint8_t *from, uint32_t from_len)
 {
     int sc, o;
     for (sc = 0; sc < 2; sc++)
         for (o = 0; o < 3; o++) {
             sfm_wt_t *w = &p->wt[sc][o];
-            w->src = 0;
-            if (!w->crc)
-                continue;
-            if (from && w->off != SFM_WT_NONE && !(w->off & 1u) &&
-                w->off + (uint32_t)w->size * w->frames * 2u <= from_len)
-                w->src = (const int16_t *)(const void *)(from + w->off);
-            else if (!wt_in(bank, bank_len, w) && !wt_in(factory_bank, sizeof factory_bank, w) && !uwt_find(w)) {
+            if (w->crc && !wt_find1(w, from, from_len)) {
                 w->crc = 0;
                 p->limited |= LIM_WAVETABLE;
             }
@@ -1125,7 +1131,7 @@ static void uwt_usage(void)
 /* ================================================================ SysEx */
 static void sx_answer(uint8_t cmd, uint8_t status, const uint8_t *extra, uint32_t n)
 {
-    uint8_t f[48];
+    uint8_t f[96];
     uint32_t k = 0, i;
     f[k++] = 0xF0, f[k++] = 0x7D, f[k++] = 0x53, f[k++] = 0x46, f[k++] = 0x7F, f[k++] = cmd, f[k++] = status;
     for (i = 0; i < n && k < sizeof f - 1u; i++)
@@ -1192,6 +1198,84 @@ static int cb_tables(sfm_patch_t *p)
             w->src = 0;
         }
     return 0;
+}
+
+/* ---------------------------------------------------------------- patches back to the computer (0E, 0F, 10)
+ * 0E which idx: a patch's name and category (which: 0 the bank playing, 1 the user slots); 0F which idx: that patch
+ * as a Surge .fxp (sfm_fxw), its size; 10 k: its k-th 512 bytes, 7 in 8 (the librarian keeps them) */
+#define EX_CHUNK 512u
+static sfm_fxw_t fxw;
+static struct {
+    int on, which, idx;
+    uint32_t next;                      /* the chunk the writer is at */
+} ex;
+
+static const uint8_t *ex_packed(int which, int idx, uint32_t *n)   /* patch idx's packed bytes, 0 none */
+{
+    *n = 0;
+    if (which == 0)
+        return idx >= 0 && (uint32_t)idx < bank_n ? bank_patch((uint32_t)idx, n) : 0;
+    if (idx < 0 || idx >= SFM_USER_N || !user_obj(idx / 2))
+        return 0;
+    return user_half(idx, n);
+}
+
+static int ex_begin(int which, int idx)
+{
+    uint32_t n;
+    const uint8_t *pk = ex_packed(which, idx, &n);
+    int o;
+    ex.on = 0;
+    if (!pk || sfm_fxw_begin(&fxw, pk, n))
+        return -1;
+    for (o = 0; o < 6; o++) {
+        sfm_wt_t *w = &fxw.wt[o / 3][o % 3];
+        if (w->crc && !wt_find1(w, which == 0 ? bank : 0, bank_len))
+            w->crc = 0;                 /* (not found: the .fxp goes without it) */
+    }
+    sfm_fxw_size(&fxw);
+    ex.on = 1, ex.which = which, ex.idx = idx, ex.next = 0;
+    return 0;
+}
+
+static void ex_chunk(uint32_t k)
+{
+    uint8_t d[EX_CHUNK], f[16];
+    uint32_t n, i, nf = 0, len;
+    const uint8_t *pk;
+    if (!ex.on || k * EX_CHUNK >= fxw.total) {
+        sx_answer(0x10, 3, 0, 0);
+        return;
+    }
+    pk = ex_packed(ex.which, ex.idx, &len);   /* (a user slot's bytes are read again: io is shared) */
+    if (!pk) {
+        sx_answer(0x10, 3, 0, 0);
+        return;
+    }
+    fxw.pk = pk;
+    if (k != ex.next) {                 /* (asked again, or out of order: from the start) */
+        sfm_fxw_size(&fxw);
+        for (ex.next = 0; ex.next < k; ex.next++)
+            sfm_fxw_read(&fxw, d, EX_CHUNK);
+    }
+    n = sfm_fxw_read(&fxw, d, EX_CHUNK);
+    ex.next = k + 1u;
+    if (plat_sysex_begin())
+        return;
+    f[nf++] = 0xF0, f[nf++] = 0x7D, f[nf++] = 0x53, f[nf++] = 0x46, f[nf++] = 0x7F, f[nf++] = 0x10, f[nf++] = 0;
+    f[nf++] = (uint8_t)(k & 0x7Fu), f[nf++] = (uint8_t)(k >> 7 & 0x7Fu);
+    plat_sysex_put(f, nf);
+    for (i = 0; i < n; i += 7) {        /* 7 bytes in 8: the first holds their high bits */
+        uint32_t j, m = n - i < 7u ? n - i : 7u;
+        nf = 0;
+        f[nf++] = 0;
+        for (j = 0; j < m; j++)
+            f[0] |= (uint8_t)((d[i + j] >> 7) << j), f[nf++] = d[i + j] & 0x7Fu;
+        plat_sysex_put(f, nf);
+    }
+    f[0] = 0xF7;
+    plat_sysex_put(f, 1);
+    plat_sysex_end();
 }
 
 int app_sysex(const uint8_t *p, uint32_t n)
@@ -1414,6 +1498,41 @@ int app_sysex(const uint8_t *p, uint32_t n)
         sx_answer(9, 0, a, 3);
         return 1;
     }
+    case 0x0E: {                        /* a patch's name: which, idx (two 7-bit bytes) */
+        int which = n > 4u ? p[4] : 0, idx = n > 6u ? (int)(p[5] | p[6] << 7) : 0;
+        uint32_t len, cnt = which ? SFM_USER_N : bank_n;
+        const uint8_t *pk = ex_packed(which, idx, &len);
+        uint8_t a[4 + 32 + 24];
+        uint32_t k = 4, i;
+        a[0] = (uint8_t)(cnt & 0x7Fu), a[1] = (uint8_t)(cnt >> 7), a[2] = (uint8_t)(idx & 0x7F), a[3] = (uint8_t)(idx >> 7 & 0x7F);
+        if (pk && len >= 8u) {
+            const char *nm, *ct;
+            packed_names(pk, len, &nm, &ct);
+            for (i = 0; nm[i] && i < 31u; i++)
+                a[k++] = (uint8_t)nm[i];
+            a[k++] = 0;
+            for (i = 0; ct[i] && i < 23u; i++)
+                a[k++] = (uint8_t)ct[i];
+            a[k++] = 0;
+        }
+        sx_answer(0x0E, (uint32_t)idx < cnt ? 0 : 3, a, k);
+        return 1;
+    }
+    case 0x0F: {                        /* a patch as an .fxp: which, idx; its size (four 7-bit bytes) */
+        int which = n > 4u ? p[4] : 0, idx = n > 6u ? (int)(p[5] | p[6] << 7) : 0;
+        uint8_t a[4];
+        if (ex_begin(which, idx)) {
+            sx_answer(0x0F, 3, 0, 0);
+            return 1;
+        }
+        a[0] = (uint8_t)(fxw.total & 0x7Fu), a[1] = (uint8_t)(fxw.total >> 7 & 0x7Fu);
+        a[2] = (uint8_t)(fxw.total >> 14 & 0x7Fu), a[3] = (uint8_t)(fxw.total >> 21 & 0x7Fu);
+        sx_answer(0x0F, 0, a, 4);
+        return 1;
+    }
+    case 0x10:                          /* its next 512 bytes: k (two 7-bit bytes) */
+        ex_chunk(n > 5u ? (uint32_t)(p[4] | p[5] << 7) : 0u);
+        return 1;
     case 0x0A: {                        /* the log: from 0 the lines after sequence (two 7-bit bytes), 1 all */
         uint32_t last = n > 6u ? ((uint32_t)p[5] | (uint32_t)p[6] << 7) : 0u, i, sent = 0;
         int all = n > 4u && p[4] == 1u;

@@ -3,6 +3,9 @@
 <!-- SurgeFM's librarian: every Surge XT patch it can find online (Surge's own repository: the factory patches and the
      third-party ones), sorted and filtered by category, auditioned on the FM-1, and a factory bank built from them
      sent to it in place of the built-in one (app/app.c's SysEx: 05, patches to 0x7F, 07; 08 the built-in bank again).
+     Back from the FM-1: its bank's names into the bank list, matched to the repository's patches (0E), or its patches
+     (the bank's or the user slots') as Surge .fxp files (0F, 10: app/dsp/sfm_fxw.c), their wavetables the original
+     patches' again where wt_index.js (host/fxw_test.c --index) knows them, into the library and a .zip.
      Open it in Chrome or Edge with the FM-1 on USB. factory_bank.js (host/mkbank.c --list) is the built-in bank. -->
 <html lang="en">
 <head>
@@ -10,6 +13,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SurgeFM librarian</title>
 <script src="factory_bank.js"></script>
+<script src="wt_index.js"></script>
 <style>
   :root { --bg: #151515; --panel: #393b45; --row: #1e1f24; --label: #979797; --text: #cdced4; --orange: #ff9000;
           --green: #2bd96b; --red: #ff4a4a; }
@@ -91,6 +95,11 @@
     <div class="tools">
       <button id="send" class="go">Send bank to FM-1</button>
       <button id="builtin" title="The FM-1 plays its built-in bank again">Restore built-in bank</button>
+    </div>
+    <div class="tools">
+      <button id="rxnames" title="This list becomes the bank the FM-1 plays: its patches' names, found in Surge's repository">Get bank list from FM-1</button>
+      <select id="rxfrom"><option value="0">its bank</option><option value="1">its user slots</option></select>
+      <button id="rxpresets" title="The FM-1's patches as Surge .fxp files, as it plays them (edits included): into the library and a .zip, for Surge itself">Receive presets</button>
     </div>
     <div class="list"><table id="bank"><thead><tr><th>#</th><th>Name</th><th>Category</th></tr></thead><tbody></tbody></table></div>
   </section>
@@ -402,7 +411,7 @@ $("send").onclick = async () => {
                "(the built-in one can be restored; your user slots are not touched).")) return;
   busy = true;
   buttons();
-  const skipped = [];
+  const skipped = [], sent = [];
   let kept = 0, full = false;
   $("prog").max = bank.length + 1;
   $("prog").value = 0;
@@ -417,11 +426,12 @@ $("send").onclick = async () => {
       a = await sendPatch(data, 0x7F);
       $("prog").value = i + 1;
       if (a.status === 5) { full = true; break; }
-      if (a.status) skipped.push(`${e.name} (${STATUS[a.status] || a.status})`); else kept++;
+      if (a.status) skipped.push(`${e.name} (${STATUS[a.status] || a.status})`); else kept++, sent.push(bank[i]);
     }
     a = await send([...HEAD, 0x07, 0xF7], 8000);
     $("prog").value = bank.length + 1;
     if (a.status) throw new Error(STATUS[a.status] || `error ${a.status}`);
+    try { localStorage.setItem(LAST_KEY, JSON.stringify(sent)); } catch (e) { /* not kept */ }
     log(`The FM-1's factory bank is now these ${kept} patches.` +
         (full ? ` Its flash was full: the bank stops at slot ${kept + skipped.length}.` : "") +
         (skipped.length ? `\nLeft out: ${skipped.join(", ")}` : ""), skipped.length > 0 || full);
@@ -431,6 +441,188 @@ $("send").onclick = async () => {
   busy = false;
   buttons();
   ask();
+};
+
+/* ---------------------------------------------------------------- back from the FM-1 */
+const LAST_KEY = "surgefm.sent.v1";                       /* the bank last sent from here: names matched to it first */
+
+async function nameOf(which, i) {                         /* 0E: [name, category], null past the end */
+  const a = await send([...HEAD, 0x0E, which, i & 0x7F, i >> 7, 0xF7]);
+  if (a.status) return null;
+  const r = Array.from(a.rest.slice(4)), z = r.indexOf(0), z2 = r.indexOf(0, z + 1);
+  const txt = (b) => String.fromCharCode(...b);
+  return { count: a.rest[0] | a.rest[1] << 7, name: z < 0 ? "" : txt(r.slice(0, z)), cat: z < 0 ? "" : txt(r.slice(z + 1, z2 < 0 ? r.length : z2)) };
+}
+
+function matchName(name, cat, i, last) {                  /* a library path for a patch named so, "" none */
+  const low = name.toLowerCase(), is = (p) => p && entry(p).name.toLowerCase() === low;
+  if (is(last[i])) return last[i];
+  if (typeof FACTORY_BANK !== "undefined" && is(FACTORY_BANK[i])) return FACTORY_BANK[i];
+  const c = lib.filter((e) => e.name.toLowerCase() === low);
+  c.sort((a, b) => (b.cat === cat) - (a.cat === cat) || (b.src === "Surge factory") - (a.src === "Surge factory"));
+  return c.length ? c[0].path : "";
+}
+
+$("rxnames").onclick = async () => {
+  if (busy) return;
+  busy = true;
+  buttons();
+  try {
+    const first = await nameOf(0, 0);
+    if (!first) throw new Error("the FM-1 has no bank");
+    let last = [];
+    try { last = JSON.parse(localStorage.getItem(LAST_KEY) || "[]"); } catch (e) { /* none */ }
+    const got = [], missing = [];
+    $("prog").max = first.count;
+    for (let i = 0; i < first.count; i++) {
+      const n = i ? await nameOf(0, i) : first;
+      $("prog").value = i + 1;
+      log(`Reading ${i + 1} / ${first.count}: ${n.name}`);
+      const p = matchName(n.name, n.cat, i, last);
+      if (p) got.push(p); else missing.push(`${i + 1} ${n.name}`);
+    }
+    if (!confirm(`The FM-1's bank has ${first.count} patches; ${got.length} were found in the library` +
+                 (missing.length ? ` (${missing.length} not: "Receive presets" brings those as files)` : "") +
+                 ". Make this list the bank list?")) throw new Error("kept the list as it was");
+    bank = got;
+    bankSel.clear();
+    drawBank();
+    log(`The bank list is now the FM-1's bank: ${got.length} patches.` + (missing.length ? `\nNot found by name: ${missing.join(", ")}` : ""), missing.length > 0);
+  } catch (e) {
+    log("Bank list not read: " + e.message, true);
+  }
+  busy = false;
+  buttons();
+};
+
+function dec7(b) {
+  const out = [];
+  for (let i = 0; i < b.length; i += 8)
+    for (let j = 1; j < 8 && i + j < b.length; j++) out.push(b[i + j] | ((b[i] >> (j - 1)) & 1) << 7);
+  return out;
+}
+
+async function receiveFxp(which, i) {                     /* 0F, then 10 piece by piece: the .fxp's bytes */
+  const a = await send([...HEAD, 0x0F, which, i & 0x7F, i >> 7, 0xF7], 5000);
+  if (a.status) throw new Error("the FM-1 would not send it");
+  const size = a.rest[0] | a.rest[1] << 7 | a.rest[2] << 14 | a.rest[3] << 21, data = new Uint8Array(size);
+  for (let k = 0, at = 0; at < size; k++) {
+    const c = await send([...HEAD, 0x10, k & 0x7F, k >> 7, 0xF7], 5000);
+    const d = dec7(c.rest.slice(2));
+    if (c.status || (c.rest[0] | c.rest[1] << 7) !== k || !d.length) throw new Error(`piece ${k} did not come`);
+    data.set(d.slice(0, size - at), at);
+    at += d.length;
+  }
+  return data;
+}
+
+const le32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+function put32(b, o, v, be) { for (let k = 0; k < 4; k++) b[o + (be ? 3 - k : k)] = (v >>> (8 * k)) & 0xFF; }
+function fxpParts(d) {                                    /* header, XML, each oscillator's table (wt_header + samples) */
+  const xl = le32(d, 64), t = [];
+  let o = 92 + xl;
+  for (let k = 0; k < 6; k++) { const n = le32(d, 68 + 4 * k); t.push(d.slice(o, o + n)); o += n; }
+  return { head: d.slice(0, 92), xml: d.slice(92, 92 + xl), tables: t };
+}
+function fxpJoin(p) {
+  const n = 92 + p.xml.length + p.tables.reduce((s, t) => s + t.length, 0), d = new Uint8Array(n);
+  d.set(p.head, 0);
+  p.tables.forEach((t, k) => put32(d, 68 + 4 * k, t.length));
+  put32(d, 56, n - 60, true);                             /* (the VST2 header's chunk size, big-endian) */
+  d.set(p.xml, 92);
+  let o = 92 + p.xml.length;
+  p.tables.forEach((t) => { d.set(t, o); o += t.length; });
+  return d;
+}
+
+const origCache = new Map();
+async function originalTables(data) {                     /* the original wavetables back, where they are known */
+  if (typeof WT_INDEX === "undefined") return [data, 0];
+  const p = fxpParts(data), xml = new TextDecoder("latin1").decode(p.xml);
+  let n = 0;
+  for (const m of xml.matchAll(/<osc_extra_sc(\d)_osc(\d)[^>]*surgefm_wt="(\d+)"/g)) {
+    const k = Number(m[1]) * 3 + Number(m[2]), src = WT_INDEX[m[3]];
+    if (!src) continue;
+    try {
+      if (!origCache.has(src[0])) origCache.set(src[0], fxpParts(await bytesOf(src[0])));
+      const t = origCache.get(src[0]).tables[src[1]];
+      if (t && t.length) { p.tables[k] = t; n++; }
+    } catch (e) { /* not fetched: SurgeFM's copy stays */ }
+  }
+  return [n ? fxpJoin(p) : data, n];
+}
+
+/* a .zip (stored, not compressed) of [name, bytes] */
+const CRC_T = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function crc32(d) { let c = 0xFFFFFFFF; for (const x of d) c = CRC_T[(c ^ x) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zip(files) {
+  const enc = new TextEncoder(), parts = [], cen = [];
+  let off = 0;
+  const h = (n) => new Uint8Array(n), u16 = (b, o, v) => { b[o] = v & 0xFF; b[o + 1] = v >> 8 & 0xFF; };
+  for (const [name, data] of files) {
+    const nm = enc.encode(name), c = crc32(data), l = h(30);
+    put32(l, 0, 0x04034b50); u16(l, 4, 20); u16(l, 6, 0x800); put32(l, 14, c); put32(l, 18, data.length);
+    put32(l, 22, data.length); u16(l, 26, nm.length);
+    const ce = h(46);
+    put32(ce, 0, 0x02014b50); u16(ce, 4, 20); u16(ce, 6, 20); u16(ce, 8, 0x800); put32(ce, 16, c);
+    put32(ce, 20, data.length); put32(ce, 24, data.length); u16(ce, 28, nm.length); put32(ce, 42, off);
+    parts.push(l, nm, data);
+    cen.push(ce, nm);
+    off += 30 + nm.length + data.length;
+  }
+  const cs = cen.reduce((s, b) => s + b.length, 0), e = h(22);
+  put32(e, 0, 0x06054b50); u16(e, 8, files.length); u16(e, 10, files.length); put32(e, 12, cs); put32(e, 16, off);
+  return new Blob([...parts, ...cen, e], { type: "application/zip" });
+}
+
+$("rxpresets").onclick = async () => {
+  if (busy) return;
+  const which = Number($("rxfrom").value);
+  busy = true;
+  buttons();
+  const files = [], failed = [];
+  let restored = 0;
+  try {
+    const first = await nameOf(which, 0);
+    if (!first) throw new Error("nothing there");
+    $("prog").max = first.count;
+    const used = new Set();
+    for (let i = 0; i < first.count; i++) {
+      const n = i ? await nameOf(which, i) : first;
+      $("prog").value = i + 1;
+      if (!n || !n.name) continue;                        /* (an empty user slot) */
+      log(`Receiving ${i + 1} / ${first.count}: ${n.name}`);
+      try {
+        let [data, r] = await originalTables(await receiveFxp(which, i));
+        restored += r;
+        const safe = (s) => s.replace(/[\\/:*?"<>|]/g, "_").trim() || "_";
+        let fn = `${safe(n.cat || "Other")}/${safe(n.name)}.fxp`;
+        for (let k = 2; used.has(fn); k++) fn = `${safe(n.cat || "Other")}/${safe(n.name)} (${k}).fxp`;
+        used.add(fn);
+        files.push([fn, data]);
+        const path = "file:" + fn.split("/")[1];
+        local.set(path, data);
+        addLib(path);
+      } catch (e) {
+        failed.push(`${n.name} (${e.message})`);
+      }
+    }
+    if (!files.length) throw new Error("no patch came");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(zip(files));
+    a.download = which ? "SurgeFM user patches.zip" : "SurgeFM bank.zip";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    filters();
+    drawLib();
+    log(`${files.length} patches received as .fxp files (in the library under "your files", and ${a.download})` +
+        (restored ? `; ${restored} wavetables are the originals again` : "") + "." +
+        (failed.length ? `\nNot received: ${failed.join(", ")}` : ""), failed.length > 0);
+  } catch (e) {
+    log("Presets not received: " + e.message, true);
+  }
+  busy = false;
+  buttons();
 };
 
 $("builtin").onclick = async () => {
@@ -456,7 +648,7 @@ function buttons() {
   $("rep").disabled = !libSel.size || !bankSel.size;
   $("del").disabled = $("up").disabled = $("down").disabled = !bankSel.size;
   $("send").disabled = !o || !bank.length;
-  $("builtin").disabled = !o;
+  $("builtin").disabled = $("rxnames").disabled = $("rxpresets").disabled = !o;
 }
 
 function listPorts() {

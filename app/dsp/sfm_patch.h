@@ -168,6 +168,7 @@ void sfm_param_name(int id, char *out, int n);
 int sfm_param_is_int(int id);
 /* Surge's defaults (SurgePatch's constructor, as its Init Saw patch holds them) */
 void sfm_patch_init(sfm_patch_t *p);
+const sfm_patch_t *sfm_patch_defaults(void);   /* the same, made once */
 /* the Alias oscillator's partials as it plays them, from Surge's extraConfig data (n of them; past n, or no data:
  * Surge's defaults, 1 / (h + 1)) */
 void sfm_alias_amps(const float *data, int n, int8_t amp[16]);

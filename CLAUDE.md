@@ -83,6 +83,17 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   checks keep in the BSP). So the patch, octave and scene go to a journal at 0xDE000 (`pj_*`: 8-byte records, erased
   once in 512 changes, when quiet), not the settings; the settings (the arpeggiator) save when nothing sounds. A
   load's long block sheds no voice.
+- **Patches back to the computer** (tried on the FM-1 with fm1_debug's port, not yet from the librarian): SysEx 0E
+  (a patch's name and category: which 0 the bank playing, 1 the user slots), 0F (that patch as a Surge .fxp: its size),
+  10 (its k-th 512 bytes, 7 in 8). The .fxp is written from the packed patch by `sfm_fxw.c` (Surge's save_xml, revision
+  31; every flag written out, as Surge reads a missing one differently; integer parameters of oscillators and effects
+  by type, `OSC_INTS`, `FX_INTS`, from Surge's own patches; floats in 9 exact digits). `host/fxw_test.c` round-trips
+  every repository patch (3,563 pass) and writes `web/wt_index.js` (`--index`: a table's CRC to the patch that has
+  it); `host/tests/12_receive.txt` and `.py` check the SysEx. The librarian: "Get bank list from FM-1" (names matched
+  to the repository, the bank last sent from there first) and "Receive presets" (into the library and a .zip, the
+  original wavetables put back where `WT_INDEX` knows them; SurgeFM keeps only a shrunk copy). Lost on the way: MSEGs,
+  formulas, tuning, anything SurgeFM never loaded. The loader now drops an old patch's volume (revision < 17, as Surge)
+  and reads `fx_disable` as a number, never a float's bits.
 - **MIDI:** program change with bank select (CC 0 or 32, their sum) picks patch bank * 128 + program (ui.c). USB name
   "SurgeFM1" with a serial (`usb_serial`); macOS's MIDI setup keeps a name it knows by serial (it showed "h1 FM-1").
 
@@ -94,13 +105,14 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `app/ui.c`, `app/par.h` | Pages, input and drawing (Surge's colours); every parameter's name, range and units (included by `app.c`) |
 | `app/dsp/sfm_patch.[ch]` | The patch model (`sfm_patch_t`), Surge's parameter names, revision migrations, LIMITED flags, the packed stored form |
 | `app/dsp/sfm_fxp.[ch]` | The streaming `.fxp` / XML loader (no malloc; fed 640 bytes at a time from SysEx) |
+| `app/dsp/sfm_fxw.[ch]` | The `.fxp` writer: a packed patch back to Surge's file, a few bytes at a time (SysEx 0F, 10) |
 | `app/dsp/sfm.[ch]` | The engine core: the note ring, voices (half on the second core), scenes, the filter block, modulation, `sfm_render` (audio interrupt) |
 | `app/dsp/sfm_osc.c`, `sfm_filter.c`, `sfm_mod.c`, `sfm_dsp.h` | Oscillators; filters and waveshapers; envelopes and LFOs |
 | `app/dsp/sfm_wt.c` | Wavetables: Surge's mipmaps (half-band filter), shrinking a table to fit, its CRC |
 | `app/dsp/fmath.h` | Freestanding float maths, from FractalScope (MPL-2.0) |
 | `app/res/factory.bin`, `app/tools/bank2h.py` | The factory bank (`host/mkbank.c`), compiled into the image by the build's `gen` step |
 | `app/dsp/sfm_fx.c` | Surge's effects: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool; the 16 slots and their routing |
-| `web/librarian.html`, `web/factory_bank.js` | Surge's repository's patches (GitHub API), by category; builds and sends a factory bank (SysEx 05/07/08) |
+| `web/librarian.html`, `web/factory_bank.js`, `web/wt_index.js` | Surge's repository's patches (GitHub API), by category; builds and sends a factory bank (SysEx 05/07/08); reads the FM-1's bank list and its patches back as .fxp (0E/0F/10) |
 | `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
 | `web/debug.html` | The live log, CPU and voices, the screen as text, crashes named from `symbols.json`, controls, "Compare preset with original" |
 | `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |
@@ -115,6 +127,8 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine_test && build/engine_test [PATCHES.fxp]
 cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxp_test && build/fxp_test PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test && build/click_test -j PATCHES.fxp
+cc -O2 -std=c99 -I app/dsp host/fxw_test.c app/dsp/sfm_fxp.c app/dsp/sfm_fxw.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxw_test && build/fxw_test PATCHES.fxp
+python3 host/tests/12_receive.py build/host/12_receive.syx   # after the host tests: the .fxp the simulator sent back
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)
 ./build.sh --install             # and install it over USB-MIDI, then wait for the FM-1 (uv: fm1-base's device group)
 host/compare/compare_preset.sh "Piano Bass"   # one preset against Surge XT (docs/TESTING.md)
@@ -123,7 +137,9 @@ host/compare/compare_preset.sh "Piano Bass"   # one preset against Surge XT (doc
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
 - The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/mkbank`,
   then `build/mkbank --wt-first --skip Templates,MPE --list web/factory_bank.js app/res/factory.bin 256 SURGE/resources/data/patches_factory/*/*.fxp`.
-  Changing the stored form means rebuilding it. A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,
+  Changing the stored form (or what the loader makes of a patch) means rebuilding it. `web/wt_index.js`: from
+  `build/surge/resources/data`, the factory patches then the third-party ones, sorted, to
+  `../../../fxw_test --index ../../../../web/wt_index.js` (rebuild it with the bank). A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,
   "the sent bank"), its commit record written last. (Not the resource region: the FM-1 showed no bank from it, installed with M-Flasher.)
 - Every device check must say `ok`. The owner installs `app/build/surgefm.fwsc` with M-Flasher. You can't test on
   hardware: give the owner a short list of what to try, and **never say something works on the FM-1 until they

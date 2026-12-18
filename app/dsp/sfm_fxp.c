@@ -146,9 +146,12 @@ static void param_elem(sfm_fxp_t *s)
     s->cur = id;
     if (id < 0 || !v)
         return;
+    if (id == G_VOLUME && p->revision < 17)
+        return;                         /* (Surge drops an old patch's volume: load_xml, "delete volume") */
     if (t && t[0] == '0') {
         int j = parse_int(v);
-        if (j >= 1 << 24 || j <= -(1 << 24)) {   /* a float's bits, stored as an int by an old Surge: Surge's */
+        if ((j >= 1 << 24 || j <= -(1 << 24)) && !sfm_param_is_int(id)) {   /* a float's bits, stored as an int by
+                                                                               an old Surge (not a mask: fx_disable): Surge's */
             union {                             /* set_storage_value(int) reads them back as that float */
                 int32_t i;
                 float f;
