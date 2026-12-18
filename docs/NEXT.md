@@ -191,3 +191,45 @@ porting any.
    don't.
 4. Write the table into `PLAN.md` and propose an order to the owner; port only the ones the owner picks, each a
    separate build measured on the FM-1 as in phase 3.
+
+## Phase 6: a leaner engine, for more voices and more effects at once
+
+**Goal (the owner, 2026-12-18):** find how much more SurgeFM could play at once (voices, effects) by making the
+engine leaner, including radical options, measure each, and let the owner pick. Nothing is cut before the owner has
+the numbers.
+
+1. **Measure where the time goes first,** on the FM-1, with what the debug log already names (`sfm_voice_part`,
+   `sfm_osc_ticks`, `sfm_fx_ticks`, `host/compare/fm1_trace.py`): a typical patch of each kind (a pad, a bass, a
+   wavetable lead, a Twist patch) at 1, 4 and 8 voices, both cores. Split a voice's cost into its parts (modulation,
+   envelopes and LFOs, oscillators, filter block, mixer) and a block's into voices, scenes and effects. Write the
+   table into `PLAN.md`; every option below is judged against it.
+2. **Options to cost** (for each: CPU and RAM won, flash, what Surge patches would lose, how much work):
+   - **One scene only (drop B).** Half the scene state, one filter block per voice in Dual/Split modes; no Split,
+     Dual, Channel Split. Count the factory and third-party patches that use B (and whether they still sound right
+     with A alone). Most patches don't use B, so the win is mostly RAM and code, not CPU: measure it.
+   - **A monosynth (or a mono mode).** One voice, the arena and the CPU freed for heavier oscillators (more unison)
+     and more effects; Surge's mono modes already exist (`sfm_voice_cap` would be 1). Could be a per-patch choice
+     rather than the whole firmware.
+   - **Leaner core code:** per-block instead of per-sample work where Surge allows (modulation, envelopes and LFOs at
+     block rate, already partly), blocks of 4 samples in the filters and oscillators, fewer calls through `SFM_FAR`,
+     fixed-point where float costs (the M33's FPU is single-precision: measure, don't assume), tables for the
+     costlier maths (`f_cos_turn`, `pitch_dp_far`).
+   - **Fewer modulation slots or a smaller modulation matrix:** only the routings a patch uses evaluated (a compiled
+     list at load), not every source each block.
+   - **Lower rates:** the effects at half rate as the reverbs already are (chorus, flanger, phaser, delay's
+     feedback path), the second scene's or quiet voices at half rate, a 22 kHz mode for pads.
+   - **Voice handling:** voices that are silent skipped earlier (envelope below a floor), unison voices sharing a
+     filter, a voice's oscillators that are muted or at 0 not run (partly done: `sfm_osc_heard`).
+   - **Both cores better used:** the effects on the second core while the first renders voices (they now run on
+     the first after the voices), or scenes split between cores.
+   - **Memory for effects:** shared delay lines between effects that cannot run together, 16-bit lines where float
+     lines remain, the arena laid out per patch (already) with the user told what a patch leaves out.
+   - **Radical:** a SurgeFM "Lite" image (one scene, no Twist or String, fewer effects) beside the full one, so the
+     owner can pick per use; or dropping Surge's exact compatibility where a cheaper DSP sounds the same to the ear
+     (judged with `compare_preset.sh`).
+3. **Propose** to the owner: a table of the options, each with its measured or estimated win (voices, effects, CPU
+   %) and cost (patches that change, work), and a recommended order.
+4. **Build** only the ones picked, each a separate build measured on the FM-1 (voices held at 85 % of a block,
+   effects running), with the host tests and `compare_preset.sh` showing what changed in the sound.
+
+**Done when** the owner has the measured table, has picked, and hears more voices or effects on the FM-1.
