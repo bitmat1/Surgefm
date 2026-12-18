@@ -62,12 +62,15 @@ static const uint8_t *bank;             /* the factory bank (resource region), 0
 static uint32_t bank_len;
 static uint32_t bank_n;
 static char user_name[SFM_USER_N][32] PLAT_POOL;  /* "" empty */
-/* The browser shows one bank (factory or user) and one category of it at a time (the user bank also all its slots).
- * Categories are numbered as first met; pcat holds each patch's. */
+/* The browser shows one category at a time: ALL (the factory patches and the user patches saved), FAVOURITES (user
+ * patches marked so), each factory category, USER (every user slot). Categories are numbered as first met; pcat holds
+ * each patch's. */
 #define BANK_MAX 320
 #define NCAT 48
 #define CAT_ALL 0xFFu
 #define CAT_NONE 0xFEu                  /* an empty user slot */
+#define CAT_FAV 0xFDu
+#define CAT_USER 0xFCu
 static char cat_name[NCAT][24] PLAT_POOL;
 static int ncat;
 static uint8_t pcat[BANK_MAX + SFM_USER_N] PLAT_POOL;
@@ -438,16 +441,26 @@ static void user_names(void)
 }
 
 /* ================================================================ the state */
-enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, PG_ARP, PG_WTS, NPG };
+enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, PG_ARP, PG_WTS, PG_PERF,
+       NPG };
 
 static struct {
     int page, sub[NPG], row[NPG];
     int scene;                          /* edited (and, in Single mode, played) */
     int oct;
     int patch;                          /* the browser's: 0 .. bank_n - 1 factory, then the user slots */
-    int bank;                           /* the browser's bank: 0 factory, 1 user */
-    uint8_t cat;                        /* the browser's category (cat_name), CAT_ALL */
-    int last[2];                        /* the patch last played in each bank, -1 none */
+    uint8_t cat;                        /* the browser's category (cat_name), CAT_ALL, CAT_FAV, CAT_USER */
+    int mbank;                          /* the Perform page's knobs: macros 1-4 (0) or 5-8 (1) */
+    uint32_t fav[2];                    /* bit u: user slot u is a favourite (kept in the settings) */
+    int fav_slot;                       /* the slot just saved: SAVE again marks it, until fav_until */
+    uint32_t fav_until;
+    int ov_e, ov_mac;                   /* the value overlay: a page entry (or -1) or a macro (or -1) */
+    uint32_t ov_until;
+    int help;                           /* the help card's button (B_*), -1 none */
+    uint32_t help_until;
+    uint32_t btn_at[NB];                /* when each held button went down */
+    uint32_t helped;                    /* buttons held long enough for their card: no action on release */
+    uint32_t enc_at[NE];                /* each knob's last detent (its speed sets the step) */
     int mod_on;                         /* REC: K1-K4 set the armed source's depth, not the value */
     int mod_src;                        /* the armed source (MS_*) */
     int mod_cur;                        /* the routing list's line */
@@ -782,9 +795,12 @@ typedef struct {
     uint32_t magic;                     /* "SFS2" ("SFS1": the first four alone) */
     int16_t patch, scene, oct, pad;
     int16_t arp[ARP_N];                 /* the arpeggiator's settings (ui.c arp_v) */
+    uint32_t fav[2];                    /* the favourite user slots ("SFS3"; "SFS2" has none) */
 } settings_t;
 #define SET_MAGIC1 0x31534653u
-#define SET_MAGIC 0x32534653u
+#define SET_MAGIC2 0x32534653u
+#define SET_MAGIC 0x33534653u
+#define SET_SIZE2 ((int)__builtin_offsetof(settings_t, fav))
 #define SET_SIZE1 12
 
 static void settings_touch(void) { ui.set_dirty_at = plat_ms() + 3000u; }
@@ -800,6 +816,7 @@ static void settings_save(void)
     s.pad = 0;
     for (int i = 0; i < ARP_N; i++)
         s.arp[i] = (int16_t)(arp_v[i] * (i == ARP_GATE ? 100.0f : 1.0f) + 0.5f);
+    s.fav[0] = ui.fav[0], s.fav[1] = ui.fav[1];
     {
         uint32_t t0 = plat_ms(), h0 = plat_flash_held();
         int r = plat_store_save(OBJ_SETTINGS, &s, sizeof s);
@@ -911,26 +928,31 @@ static void choose(int i)
     pj_touch();                         /* (the journal, not the settings: no erase) */
 }
 
-/* the browser's list for ui.bank and ui.cat */
-static void view_build(void)
+static int is_fav(int i)                 /* patch i (of the whole list) a favourite */
 {
-    int a = ui.bank ? (int)bank_n : 0, b = ui.bank ? npatches() : (int)bank_n, i;
-    view_n = 0;
-    for (i = a; i < b; i++)
-        if (ui.cat == CAT_ALL || pcat[i] == ui.cat)
-            view[view_n++] = (uint16_t)i;
-    ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
+    int u = i - (int)bank_n;
+    return u >= 0 && u < SFM_USER_N && user_name[u][0] && (ui.fav[u >> 5] >> (u & 31) & 1u);
 }
 
-/* the bank and category after ui.patch was set elsewhere (boot, a save) */
-static void view_sync(void)
+/* the browser's list for ui.cat */
+static void view_build(void)
 {
-    ui.bank = ui.patch >= (int)bank_n;
-    if (!ui.bank)
-        ui.cat = pcat[ui.patch];
-    else if (ui.cat != CAT_ALL && pcat[ui.patch] != ui.cat)
-        ui.cat = CAT_ALL;
-    view_build();
+    int n = npatches(), i;
+    view_n = 0;
+    for (i = 0; i < n; i++) {
+        int user = i >= (int)bank_n, keep;
+        if (ui.cat == CAT_ALL)
+            keep = !user || user_name[i - (int)bank_n][0];
+        else if (ui.cat == CAT_FAV)
+            keep = is_fav(i);
+        else if (ui.cat == CAT_USER)
+            keep = user;
+        else
+            keep = !user && pcat[i] == ui.cat;
+        if (keep)
+            view[view_n++] = (uint16_t)i;
+    }
+    ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
 }
 
 static int view_pos(void)                /* ui.patch's place in the list, -1 not in it */
@@ -940,6 +962,19 @@ static int view_pos(void)                /* ui.patch's place in the list, -1 not
         if (view[k] == ui.patch)
             return k;
     return -1;
+}
+
+/* the category after ui.patch was set elsewhere (boot, a save, a program change): the one shown if the patch is in
+ * it, else its own (a user patch: USER) */
+static void view_sync(void)
+{
+    if (ui.cat != CAT_ALL && ui.cat != CAT_FAV && ui.cat != CAT_USER && ui.cat >= NCAT)
+        ui.cat = CAT_ALL;
+    view_build();
+    if (view_pos() < 0) {
+        ui.cat = ui.patch >= (int)bank_n ? CAT_USER : pcat[ui.patch] < NCAT ? pcat[ui.patch] : CAT_ALL;
+        view_build();
+    }
 }
 
 /* PRESET (and SELECT, K1 on the browser): the next patch in the list */
@@ -952,66 +987,41 @@ static void browse(int d)
     choose(view[((k % view_n) + view_n) % view_n]);
 }
 
-/* the bank's categories in order (the user bank: all its slots first); their number */
+/* the categories in order: ALL, FAVOURITES, the factory bank's, USER; their number */
 static int bank_cats(uint8_t *out)
 {
-    int a = ui.bank ? (int)bank_n : 0, b = ui.bank ? npatches() : (int)bank_n, i, k, n = 0;
-    if (ui.bank)
-        out[n++] = CAT_ALL;
-    for (i = a; i < b; i++) {
+    int i, k, n = 0;
+    out[n++] = CAT_ALL;
+    out[n++] = CAT_FAV;
+    for (i = 0; i < (int)bank_n; i++) {
         if (pcat[i] >= NCAT)
             continue;
-        for (k = 0; k < n && out[k] != pcat[i]; k++)
+        for (k = 2; k < n && out[k] != pcat[i]; k++)
             ;
         if (k == n)
             out[n++] = pcat[i];
     }
+    out[n++] = CAT_USER;
     return n;
 }
 
-/* ALGO on the browser: the next category, playing its first patch (the user bank's ALL keeps the patch) */
+/* ALGO on the browser: the next category, playing its first patch unless the patch playing is in it */
 static void browse_cat(int d)
 {
-    uint8_t c[NCAT + 1];
+    uint8_t c[NCAT + 3];
     int n = bank_cats(c), k;
-    if (!n)
-        return;
     for (k = 0; k < n && c[k] != ui.cat; k++)
         ;
     if (k == n)
         k = 0;
     ui.cat = c[(((k + d) % n) + n) % n];
     view_build();
-    if (view_n && view_pos() < 0)
-        choose(view[0]);
-}
-
-/* HOME on the browser: the other bank, at the patch last played there */
-static void browse_bank(void)
-{
-    int i, to;
-    ui.last[ui.bank] = ui.patch;
-    ui.bank ^= 1;
-    to = ui.last[ui.bank];
-    if (ui.bank ? to < (int)bank_n || to >= npatches() : to < 0 || to >= (int)bank_n) {
-        to = ui.bank ? (int)bank_n : 0;
-        if (ui.bank)                     /* the first saved one */
-            for (i = 0; i < SFM_USER_N; i++)
-                if (user_name[i][0]) {
-                    to = (int)bank_n + i;
-                    break;
-                }
+    if (view_n && view_pos() < 0) {
+        for (k = 0; k < view_n && view[k] >= bank_n && !user_name[view[k] - bank_n][0]; k++)
+            ;                           /* (USER: its first saved slot) */
+        if (k < view_n)
+            choose(view[k]);
     }
-    if (!bank_n && !ui.bank) {           /* no factory bank: stay */
-        ui.bank = 1;
-        return;
-    }
-    ui.cat = ui.bank ? CAT_ALL : pcat[to];
-    view_build();
-    if (!ui.bank || user_name[to - (int)bank_n][0])
-        choose(to);
-    else
-        ui.patch = to, app_say("USER PATCHES", "NONE SAVED YET");
 }
 
 static int save_user(int slot)
@@ -1634,7 +1644,6 @@ static void banks_changed(void)
     banks_init();
     user_names();
     ui.patch = 0;
-    ui.last[0] = ui.last[1] = -1;
     view_sync();
     choose(0);
 }
@@ -1680,14 +1689,19 @@ void app_ui_init(void)
     int i;
     for (i = 0; i < NPG; i++)
         ui.sub[i] = ui.row[i] = 0;
-    ui.page = PG_BROWSE;
+    ui.page = PG_PERF;                  /* the Perform page at power-on */
     ui.patch = 0;
+    ui.help = ui.ov_e = ui.ov_mac = ui.fav_slot = -1;
     user_names();
     i = plat_store_load(OBJ_SETTINGS, &s, sizeof s);
-    if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE1 && s.magic == SET_MAGIC1)) {
+    ui.fav[0] = ui.fav[1] = 0;
+    if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE2 && s.magic == SET_MAGIC2) ||
+        (i == SET_SIZE1 && s.magic == SET_MAGIC1)) {
         ui.patch = s.patch;
         ui.oct = s.oct < -3 ? -3 : s.oct > 3 ? 3 : s.oct;
         if (s.magic == SET_MAGIC)
+            ui.fav[0] = s.fav[0], ui.fav[1] = s.fav[1] & ((1u << (SFM_USER_N - 32)) - 1u);
+        if (s.magic != SET_MAGIC1)
             for (int k = 0; k < ARP_N; k++) {
                 par_t p = par_arp(k);
                 arp_v[k] = f_clamp((float)s.arp[k] * (k == ARP_GATE ? 0.01f : 1.0f), p.lo, p.hi);
@@ -1702,7 +1716,6 @@ void app_ui_init(void)
     if (ui.patch < 0 || ui.patch >= npatches())
         ui.patch = 0;
     ui.want = ui.patch;
-    ui.last[0] = ui.last[1] = -1;
     ui.cat = CAT_ALL;
     view_sync();
     ui.set_dirty_at = 0;

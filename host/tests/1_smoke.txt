@@ -2,7 +2,12 @@
 # (./build.sh --host && app/build/host/surgefm_host host/tests/1_smoke.txt build/host)
 wait 600
 expect nfactory 176
+expect page 12
+shot perform.png
+tap HOME
+wait 60
 expect page 0
+expect cat 255
 shot browser.png
 wav init_chord.wav
 key 0 down
@@ -16,11 +21,16 @@ key 7 up
 wait 1500
 wavstop
 expect peak_db_min -40
-# the next patches, then a category on
+# the next patches, then a category on (ALL, FAVOURITES, then the factory's)
 turn PRESET 5
 wait 100
 expect bank 0
 expect in_view 1
+turn ALGO 1
+wait 100
+expect cat 253
+expect view_n 0
+shot browser_fav_empty.png
 turn ALGO 1
 wait 100
 expect in_view 1
@@ -92,35 +102,67 @@ reboot
 wait 800
 expect user_saved 1
 expect patch 176
-# HOME on the browser: the factory bank again; a second user patch: the next empty slot (user 2, the same store
-# object as user 1); both kept across a reboot
+# HOME on the list: the Perform page; again, the list (USER: the saved patch); ALGO on to ALL, a factory patch; a
+# second user patch: the next empty slot (user 2, the same store object as user 1), SAVE again: a favourite; both
+# kept across a reboot
 expect bank 1
+expect page 12
 tap HOME
 wait 100
-expect bank 0
+expect page 0
+expect cat 255
+tap HOME
+wait 100
+expect page 12
+tap HOME
+wait 100
+expect page 0
+turn ALGO -1
+wait 100
+expect cat 252
+expect in_view 1
+shot user_cat.png
+turn ALGO 1
+wait 100
+expect cat 255
 turn PRESET 1
 wait 100
+expect bank 0
 tap SAVE
 wait 60
 tap SAVE
 wait 300
 expect user_saved 2
 expect patch 177
+expect fav 0
+tap SAVE
+wait 100
+expect fav 1
+expect page 0
+shot fav_added.png
+wait 3500
 reboot
 wait 800
 expect user_saved 2
 expect patch 177
 expect bank 1
-expect view_n 60
+expect fav 1
+expect page 12
+tap HOME
+wait 60
+expect cat 255
+expect view_n 178
 turn PRESET -1
 wait 200
 expect patch 176
 shot user1_again.png
 turn ALGO 1
 wait 100
-expect in_view 1
-shot user_cat.png
-tap HOME
+expect cat 253
+expect view_n 1
+expect patch 177
+shot fav_cat.png
+turn ALGO 1
 wait 100
 expect bank 0
 shot factory_again.png

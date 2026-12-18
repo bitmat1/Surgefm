@@ -102,6 +102,11 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   original wavetables put back where `WT_INDEX` knows them; SurgeFM keeps only a shrunk copy). Lost on the way: MSEGs,
   formulas, tuning, anything SurgeFM never loaded. The loader now drops an old patch's volume (revision < 17, as Surge)
   and reads `fx_disable` as a number, never a float's bits.
+- **Phase 4's interface (not yet tried on the FM-1):** the Perform page at power-on (`PG_PERF`: the name large by
+  `big_text`, K1-K4 macros 1-4, SELECT 5-8); HOME the preset list (categories ALL, FAVOURITES, the factory's, USER),
+  HOME again Perform; the value overlay while a knob turns; buttons act on release, held 3 s a help card; the knobs'
+  step from their speed (`knob_speed`); SAVE again after a save: a favourite (settings "SFS3"). `docs/UI_RESEARCH.md`.
+  Flash: 3.2 KB left in the 568 KB slot.
 - **MIDI:** program change with bank select (CC 0 or 32, their sum) picks patch bank * 128 + program (ui.c). USB name
   "SurgeFM1" with a serial (`usb_serial`); macOS's MIDI setup keeps a name it knows by serial (it showed "h1 FM-1").
 

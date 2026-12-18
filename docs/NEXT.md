@@ -23,7 +23,11 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
   it. Twist's wavetable engine (engine 5) needs Plaits' 100 KB of waves and stays LIMITED.
 - **Also not yet tried on the FM-1 from the librarian page itself:** sending a full bank (it stops when full and
   keeps what fits), "Get bank list from FM-1" and "Receive presets" (the SysEx under them was tried from a script).
-- **Then phase 4** (below).
+- **Phase 4's first build** (2026-12-18, host simulator only, not yet on the FM-1): the owner's six picks
+  (`docs/UI_RESEARCH.md`, its end): the Perform page at power-on, HOME's categories (ALL, FAVOURITES, the factory's,
+  USER), the value overlay, help cards (a button held 3 s), knob speed, favourites. To try on the FM-1: the macros on
+  a patch with named ones (Bell Pad, Ooh, Eyan, Flute 2), SELECT for 5-8, the knob speed on cutoff, holding buttons,
+  SAVE twice. Flash now 3.2 KB free.
 
 **Rules for every phase**
 - Every device check must say `ok`, and the host tests must pass.
@@ -154,6 +158,8 @@ firmwares already do well.
    on the FM-1 by the owner.
 
 **Done when** the owner has the research, has picked the changes, and finds the new interface easier on the FM-1.
+
+**State (2026-12-18):** research done, six changes picked and built (see "Start here"); not yet tried on the FM-1.
 
 **Owner's notes for phase 4 (2026-12-17):**
 - A performance page: the four knobs play the macros (Surge's eight; none is on a page yet), each

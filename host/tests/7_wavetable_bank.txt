@@ -236,7 +236,7 @@ shot bank_wt_glo.png
 tap HOME
 wait 60
 shot bank_wt_browse.png
-turn ALGO 2
+turn ALGO 4
 wait 300
 expect patch 2
 tap GLO

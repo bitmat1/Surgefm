@@ -13,6 +13,27 @@ typedef struct {
     uint8_t rows;
 } rows_t;
 
+/* each page's button (its LED); HOME has two: the preset list and the Perform page */
+static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP, B_SAVE,
+                                B_HOME};
+
+/* the pages with no rows of four parameters */
+static int list_page(int pg)
+{
+    return pg == PG_BROWSE || pg == PG_SAVE || pg == PG_MODS || pg == PG_WTS || pg == PG_PERF;
+}
+
+/* a knob's speed: the time between its detents sets how far each one goes, from 1 (slow, the finest step) to 32 */
+static float knob_speed(int en, int32_t d)
+{
+    uint32_t now = plat_ms(), per = (now - ui.enc_at[en]) / (uint32_t)(d < 0 ? -d : d);
+    ui.enc_at[en] = now;
+    return per >= 100u ? 1.0f : per >= 60u ? 2.0f : per >= 40u ? 4.0f : per >= 25u ? 8.0f : per >= 15u ? 16.0f : 32.0f;
+}
+#define FINE_STEP (1.0f / 400.0f)       /* a slow detent: this much of a parameter's range */
+#define HELP_MS 3000u                   /* a button held this long: its help card */
+#define FAV_MS 4000u                    /* after a save, SAVE again within this: a favourite */
+
 static int page_subs(int pg)
 {
     switch (pg) {
@@ -472,7 +493,7 @@ static int hidden(int id, float v)
     return i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_TYPE && (int)v == OT_AUDIOIN;
 }
 
-static void edit(int e, int32_t d)
+static void edit(int e, int32_t d, float sp)
 {
     int id = entry_id(e);
     par_t p;
@@ -485,13 +506,13 @@ static void edit(int e, int32_t d)
     }
     p = par_of(id);
     v = *pv(id);
-    if (stepped(&p)) {
-        step = 1.0f;
+    if (stepped(&p)) {                  /* a choice or a whole number: 1 a detent; a wide range faster when quick */
+        float most = (float)(int)((p.hi - p.lo) * (1.0f / 24.0f));
+        step = sp < most ? sp : most;
+        step = step < 1.0f ? 1.0f : (float)(int)step;
         v = (float)(int)(v + (v < 0.0f ? -0.5f : 0.5f));
     } else {
-        step = (p.hi - p.lo) * (1.0f / 200.0f);
-        if (d > 1 || d < -1)
-            step *= 4.0f;               /* a quick turn crosses the range faster */
+        step = (p.hi - p.lo) * FINE_STEP * sp;
     }
     v = f_clamp(v + (float)d * step, p.lo, p.hi);
     while (hidden(id, v)) {             /* a choice the FM-1 cannot play: the next one */
@@ -548,6 +569,8 @@ static void edit(int e, int32_t d)
         }
         ui.dirty_main = ui.dirty_foot = 1;
     }
+    ui.ov_e = e, ui.ov_mac = -1, ui.ov_until = plat_ms() + 1000u;   /* the value overlay */
+    ui.dirty_main = 1;
 }
 
 /* ================================================================ modulation (Surge's routings: source, target, depth)
@@ -673,7 +696,7 @@ static void mod_free(int i)
 }
 
 /* K1-K4 with REC: the armed source's depth on the page entry e */
-static void mod_edit(int e, int32_t d)
+static void mod_edit(int e, int32_t d, float sp)
 {
     int id = entry_id(e), i;
     par_t p;
@@ -686,7 +709,7 @@ static void mod_edit(int e, int32_t d)
         app_say("NOT MODULATABLE", p.name);
         return;
     }
-    step = (p.hi - p.lo) * (1.0f / 200.0f) * (d > 1 || d < -1 ? 4.0f : 1.0f);
+    step = (p.hi - p.lo) * FINE_STEP * sp;
     i = mod_find(ui.mod_src, id);
     if (i < 0) {
         for (i = 0; i < sfm_patch.nmod && sfm_patch.mod[i].dst != MOD_FREE; i++)
@@ -707,7 +730,41 @@ static void mod_edit(int e, int32_t d)
     if (f_abs(m->depth) < 0.5f * step)
         mod_free(i);
     sfm_touch();
+    ui.ov_e = e, ui.ov_mac = -1, ui.ov_until = plat_ms() + 1000u;
     ui.dirty_main = ui.dirty_foot = 1;
+}
+
+/* the Perform page's knob j: macro j (or j + 4), 0..1 */
+static void macro_edit(int j, int32_t d, float sp)
+{
+    int i = j + 4 * ui.mbank;
+    sfm_macro(i, sfm_patch.macro[i] + (float)d * FINE_STEP * sp);
+    ui.ov_e = -1, ui.ov_mac = i, ui.ov_until = plat_ms() + 1000u;
+    ui.dirty_main = ui.dirty_foot = 1;
+}
+
+/* the targets of macro i: their number; the first's name in d (d may be 0) */
+static int macro_targets(int i, char *d)
+{
+    int k, n = 0;
+    for (k = 0; k < sfm_patch.nmod; k++) {
+        const sfm_mod_t *t = &sfm_patch.mod[k];
+        if (t->src != MS_CTRL1 + i || t->dst == MOD_FREE || t->dst >= SFM_NP)
+            continue;
+        if (!n++ && d)
+            dst_name(d, t->dst);
+    }
+    return n;
+}
+
+/* macro i's name: Surge's label, else MACRO n */
+static const char *macro_name(int i, char *d)
+{
+    const char *l = sfm_patch.macro_label[i];
+    if (l[0] && !(l[0] == '-' && !l[1]))
+        return l;
+    put_int(put(d, "MACRO "), i + 1);
+    return d;
 }
 
 /* REC: the source on screen armed (an LFO's page: that LFO; an envelope's: that envelope) */
@@ -901,12 +958,26 @@ static void set_scene(int sc)
 
 static void input(void)
 {
-    static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP, B_SAVE};
-    uint32_t b = plat_buttons(), press = b & ~ui.btn;
+    uint32_t b = plat_buttons(), down = b & ~ui.btn, press = ui.btn & ~b, now = plat_ms();
     int32_t d;
     int j, pg;
     key_input();
+    /* a button acts when let go; held 3 s it shows its help card instead (and does nothing) */
+    for (j = 0; j < NB; j++) {
+        if (down >> j & 1u)
+            ui.btn_at[j] = now, ui.helped &= ~(1u << j);
+        if ((b >> j & 1u) && !(ui.helped >> j & 1u) && now - ui.btn_at[j] >= HELP_MS) {
+            ui.helped |= 1u << j;
+            ui.help = j, ui.help_until = now + 4000u;
+            ui.dirty_main = 1;
+        }
+    }
+    press &= ~ui.helped;
     ui.btn = b;
+    if (press && ui.help >= 0) {        /* another button: the card goes */
+        ui.help = -1;
+        ui.dirty_main = 1;
+    }
     if (press & 1u << B_OCTDN && ui.oct > -3)
         ui.oct--, ui.dirty_top = 1, pj_touch();
     if (press & 1u << B_OCTUP && ui.oct < 3)
@@ -931,8 +1002,20 @@ static void input(void)
         else
             ui.patch = (int)bank_n + ui.save_slot, view_sync(), settings_save();
         go_page(PG_BROWSE);
-        if (!r)
+        if (!r) {
+            ui.fav_slot = ui.save_slot, ui.fav_until = now + FAV_MS;
+            app_say("SAVED. SAVE AGAIN:", "ADD TO FAVOURITES");
+            ui.msg_until = ui.fav_until;
             keep_tables();
+        }
+        press = 0;
+    } else if (press & 1u << B_SAVE && ui.fav_slot >= 0 && (int32_t)(ui.fav_until - now) > 0) {
+        int u = ui.fav_slot;            /* SAVE again just after a save: the patch a favourite (again: not) */
+        ui.fav[u >> 5] ^= 1u << (u & 31);
+        ui.fav_slot = -1;
+        app_say(ui.fav[u >> 5] >> (u & 31) & 1u ? "ADDED TO FAVOURITES" : "NOT A FAVOURITE NOW", user_name[u]);
+        settings_touch();
+        view_build();
         press = 0;
     }
     if (ui.page == PG_WTS && press & 1u << B_SAVE) {   /* the chosen table out, the new one in its place */
@@ -956,12 +1039,12 @@ static void input(void)
         go_page(ui.page == PG_ARP ? PG_FX : PG_ARP);
         press &= ~(1u << B_ARP);
     }
+    if (press & 1u << B_HOME) {         /* HOME: the preset list; again, the Perform page */
+        go_page(ui.page == PG_BROWSE ? PG_PERF : PG_BROWSE);
+        press &= ~(1u << B_HOME);
+    }
     for (pg = 0; pg < NPG; pg++)
         if (press & 1u << PB[pg]) {
-            if (ui.page == pg && pg == PG_BROWSE) {   /* HOME again: factory or user patches */
-                browse_bank();
-                break;
-            }
             if (ui.page == pg) {        /* the page's button again: its next oscillator, filter, envelope, LFO */
                 ui.sub[pg] = (ui.sub[pg] + 1) % page_subs(pg);
                 ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
@@ -996,9 +1079,9 @@ static void input(void)
     if (d) {
         if (ui.page == PG_WTS) {
             ;
-        } else if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS) {
+        } else if (ui.mod_on && !list_page(ui.page)) {
             mod_next_src(d > 0 ? 1 : -1);
-        } else if (ui.page == PG_BROWSE) {
+        } else if (ui.page == PG_BROWSE || ui.page == PG_PERF) {
             browse_cat(d > 0 ? 1 : -1);
         } else if (ui.page == PG_FX) {  /* the FX grid: across */
             fx_move(d > 0 ? 1 : -1, 0);
@@ -1012,6 +1095,9 @@ static void input(void)
     if (d) {
         if (ui.page == PG_BROWSE) {
             browse(d);
+        } else if (ui.page == PG_PERF) {   /* the knobs: macros 1-4 or 5-8 */
+            ui.mbank ^= 1;
+            ui.dirty_main = ui.dirty_foot = 1;
         } else if (ui.page == PG_MODS) {
             static int l[SFM_NMOD];
             int n = mods_list(l);
@@ -1031,6 +1117,8 @@ static void input(void)
         if (ui.page == PG_BROWSE) {
             if (j == 0)
                 browse(d);
+        } else if (ui.page == PG_PERF) {
+            macro_edit(j, d, knob_speed(EN_K1 + j, d));
         } else if (ui.page == PG_SAVE) {
             if (j == 0) {
                 ui.save_slot = ((ui.save_slot + d) % SFM_USER_N + SFM_USER_N) % SFM_USER_N;
@@ -1047,9 +1135,9 @@ static void input(void)
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             int row = ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0;
             if (ui.mod_on)
-                mod_edit(r.p[row][j], d);
+                mod_edit(r.p[row][j], d, knob_speed(EN_K1 + j, d));
             else
-                edit(r.p[row][j], d);
+                edit(r.p[row][j], d, knob_speed(EN_K1 + j, d));
         }
     }
 }
@@ -1292,9 +1380,11 @@ static void page_title(char *t)
     int s = ui.sub[ui.page];
     switch (ui.page) {
     case PG_BROWSE:
-        e = put(t, ui.bank ? "USER: " : "FACTORY: ");
-        put(e, ui.cat == CAT_ALL ? "ALL" : ui.cat < NCAT ? cat_name[ui.cat] : "");
+        e = put(t, "PRESETS: ");
+        put(e, ui.cat == CAT_ALL ? "ALL" : ui.cat == CAT_FAV ? "FAVOURITES" : ui.cat == CAT_USER ? "USER"
+               : ui.cat < NCAT ? cat_name[ui.cat] : "");
         break;
+    case PG_PERF: put(t, ui.mbank ? "PERFORM  MACROS 5-8" : "PERFORM  MACROS 1-4"); break;
     case PG_OSC: {
         int ty = (int)sc[S_OSC + s * O_N + O_TYPE];
         e = put(t, "OSC ");
@@ -1355,20 +1445,163 @@ static void draw_list(int32_t oy)
         first = view_n - 9;
     if (first < 0)
         first = 0;
+    if (!view_n)
+        cv_text(4, HEAD_H + 8, &FONT_XS, ui.cat == CAT_FAV ? "NO FAVOURITES YET: SAVE A PATCH," : "(EMPTY)", S_LABEL),
+        cv_text(4, HEAD_H + 26, &FONT_XS, ui.cat == CAT_FAV ? "THEN PRESS SAVE AGAIN" : "", S_LABEL);
     for (line = 0; line < 9 && first + line < view_n; line++) {
-        int i = view[first + line], y = HEAD_H + 2 + line * 16, cur = i == ui.patch;
+        int i = view[first + line], y = HEAD_H + 2 + line * 16, cur = i == ui.patch, fv = is_fav(i);
         const char *nm, *ct;
         patch_line(i, &nm, &ct);
         if (cur)
             cv_rect(0, y, 240, 16, S_ORANGE);
+        if (fv)
+            cv_text(3, y, &FONT_XS, "*", cur ? S_BLACK : S_ORANGE);
         {
             int cw = text_w(&FONT_T, ct);
             if (cw > 100)
                 cw = 100;
-            text_in(4, y, &FONT_XS, nm, 228 - cw, cur ? S_BLACK : S_TEXT);
+            text_in(fv ? 13 : 4, y, &FONT_XS, nm, (fv ? 219 : 228) - cw, cur ? S_BLACK : S_TEXT);
             text_in(236 - cw, y + 2, &FONT_T, ct, 100, cur ? S_BG : S_LABEL);
         }
     }
+}
+
+/* text in FONT_S at twice its size (the larger fonts cost 12-20 KB of flash), on its own canvas w x 34 blitted at
+ * x, y; centred when ctr; text too wide for that: at its own size */
+static void big_text(int32_t x, int32_t y, int32_t w, const char *s, uint16_t fg, uint16_t bg, int ctr)
+{
+    int32_t tw = text_w(&FONT_S, s), i, j;
+    cv_begin((uint32_t)w, 34, bg);
+    if (tw * 2 > w) {
+        text_in(ctr && tw < w ? (w - tw) / 2 : 0, 9, &FONT_S, s, w, fg);
+    } else {
+        text_in(ctr ? (w / 2 - tw) / 2 : 0, 0, &FONT_S, s, w / 2, fg);
+        for (j = 33; j >= 0; j--)         /* doubled in place, from the end (each pixel's source is before it) */
+            for (i = w - 1; i >= 0; i--)
+                cv_px[j * w + i] = cv_px[(j >> 1) * w + (i >> 1)];
+    }
+    cv_blit((uint32_t)x, (uint32_t)y);
+}
+
+/* the patch's name in two lines at most of big_text, cut at a space; how many lines */
+static int name_lines(const char *nm, char l[2][40])
+{
+    int n = 0, k, sp = -1, i;
+    for (i = 0; i < 2; i++)
+        l[i][0] = 0;
+    for (k = 0; nm[k] && k < 39; k++) {
+        l[0][k] = nm[k], l[0][k + 1] = 0;
+        if (nm[k] == ' ')
+            sp = k;
+        if (text_w(&FONT_S, l[0]) * 2 > 232) {
+            int cut = sp > 0 ? sp : k;
+            l[0][cut] = 0;
+            for (i = 0, k = cut + (sp > 0); nm[k] && i < 39; k++, i++)
+                l[1][i] = nm[k];
+            l[1][i] = 0;
+            return 2;
+        }
+        n = 1;
+    }
+    return n;
+}
+
+/* the Perform page under its title: the patch's category and place, the other four macros (the name: draw_main) */
+static void draw_perf(void)
+{
+    char t[48], *e;
+    int k = view_pos(), j, o = 4 * !ui.mbank;
+    const char *nm, *ct;
+    patch_line(ui.patch, &nm, &ct);
+    e = put(t, is_fav(ui.patch) ? "* " : "");
+    e = put(e, ui.patch >= (int)bank_n ? "USER " : sfm_patch.category[0] ? sfm_patch.category : "FACTORY");
+    if (ui.patch >= (int)bank_n)
+        e = put_int(e, ui.patch - (int)bank_n + 1);
+    if (k >= 0)
+        put_int(put(put_int(put(e, "   "), k + 1), " / "), view_n);
+    text_in(4, HEAD_H + 76, &FONT_XS, t, 232, S_LABEL);
+    cv_rect(4, HEAD_H + 97, 232, 1, S_PANEL);
+    cv_text(4, HEAD_H + 100, &FONT_T, ui.mbank ? "SELECT: MACROS 1-4" : "SELECT: MACROS 5-8", S_LABEL);
+    for (j = 0; j < 4; j++) {
+        char m[16];
+        e = put_int(t, o + j + 1);
+        put(put(e, " "), macro_name(o + j, m));
+        text_in(4 + (j & 1) * 118, HEAD_H + 115 + (j >> 1) * 14, &FONT_T, t, 112,
+                macro_targets(o + j, 0) ? S_TEXT : S_PANEL);
+    }
+}
+
+/* the value overlay: the parameter (or macro) turned, its full name and its value large */
+static void draw_overlay(void)
+{
+    char nm[64], v[32], *e;
+    int32_t y = MAIN_Y + 40;
+    if (ui.ov_mac >= 0) {
+        int i = ui.ov_mac, n;
+        float x = sfm_patch.macro[i];
+        char m[16];
+        e = put(nm, macro_name(i, m));
+        if ((n = macro_targets(i, v)) > 0) {
+            e = put(put(e, ": "), v);
+            if (n > 1)
+                put(put_int(put(e, " +"), n - 1), " MORE");
+        }
+        if (sfm_patch.macro_bip >> i & 1)
+            e = put(v, x >= 0.5f ? "+" : ""), put(put_fix(e, (2.0f * x - 1.0f) * 100.0f, 1), "%");
+        else
+            put(put_fix(v, x * 100.0f, 1), "%");
+    } else {
+        int id = entry_id(ui.ov_e);
+        par_t p;
+        if (id < 0 || id >= ID_WT)
+            return;
+        p = par_of(id);
+        page_title(nm);                 /* "FILTER 1  LP 24: CUTOFF" */
+        for (e = nm; *e; e++)
+            ;
+        put(put(e, nm[0] ? ": " : ""), p.name);
+        if (ui.mod_on) {
+            int k = mod_find(ui.mod_src, id);
+            fmt_depth(v, &p, k < 0 ? 0.0f : sfm_patch.mod[k].depth);
+        } else
+            fmt_val(v, &p, *pv(id));
+    }
+    cv_begin(216, 80, S_PANEL);
+    cv_rect(0, 0, 216, 2, ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_ORANGE);
+    text_in(8, 6, &FONT_XS, nm, 200, S_TEXT);
+    cv_blit(12, (uint32_t)y);
+    big_text(16, y + 32, 208, v, ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_WHITE, S_PANEL, 1);
+}
+
+/* a button held 3 s: what it does */
+static const char *const HELP[NB][4] = {
+    [B_FX] = {"FILTERS", "FILTER 1; AGAIN FILTER 2.", "ALGO: THE OTHER ONE.", "SELECT: ITS NEXT FOUR."},
+    [B_SEL] = {"OSCILLATORS", "OSC 1; AGAIN OSC 2, 3.", "K1-K4: THE FOUR SHOWN.", "SELECT: THE NEXT FOUR."},
+    [B_ENV] = {"ENVELOPES", "AMP EG; AGAIN FILTER EG.", "K1-K4: THE FOUR SHOWN.", ""},
+    [B_LFO] = {"LFOS", "LFO 1; AGAIN THE NEXT.", "6 LFOS, 6 SCENE LFOS.", "ALGO: ANOTHER LFO."},
+    [B_EDIT] = {"MIXER", "THE OSCILLATORS' LEVELS,", "RING MODULATION, NOISE.", ""},
+    [B_GLO] = {"SCENE AND GLOBAL", "SCENE MODE, POLYPHONY,", "PORTAMENTO, VOLUME.", ""},
+    [B_HOME] = {"PRESETS", "ALGO: CATEGORY (ALL,", "FAVOURITES ... USER).", "AGAIN: THE PERFORM PAGE."},
+    [B_SAVE] = {"SAVE", "PRESET: A USER SLOT.", "SAVE: SAVE IT THERE.", "SAVE AGAIN: A FAVOURITE."},
+    [B_ARP] = {"ARPEGGIATOR", "AGAIN: THE 16 EFFECTS.", "AGAIN: THE ARPEGGIATOR.", ""},
+    [B_SEQ] = {"MOD ROUTINGS", "SELECT: A ROUTING.", "K1 DEPTH  K2 MUTE", "K4 REMOVE"},
+    [B_PLAY] = {"SCENE A / B", "THE SCENE EDITED (AND", "PLAYED IN SINGLE MODE).", ""},
+    [B_REC] = {"MODULATION", "ARMS THE SOURCE SHOWN:", "K1-K4 SET ITS DEPTH.", "ALGO: ANOTHER SOURCE."},
+    [B_OCTDN] = {"OCTAVE DOWN", "THE KEYS AN OCTAVE", "LOWER (TO -3).", ""},
+    [B_OCTUP] = {"OCTAVE UP", "THE KEYS AN OCTAVE", "HIGHER (TO +3).", ""},
+};
+
+static void draw_help(void)
+{
+    int k;
+    if (ui.help < 0 || ui.help >= NB || !HELP[ui.help][0])
+        return;
+    cv_begin(220, 96, S_PANEL);
+    cv_rect(0, 0, 220, 2, S_ORANGE);
+    cv_text(8, 6, &FONT_S, HELP[ui.help][0], S_ORANGE);
+    for (k = 1; k < 4; k++)
+        text_in(8, 12 + k * 18, &FONT_XS, HELP[ui.help][k], 204, S_TEXT);
+    cv_blit(10, MAIN_Y + 30);
 }
 
 static void draw_save(void)
@@ -1601,7 +1834,7 @@ static void draw_main(void)
         cv_begin(240, MAIN_H / 2, S_BG);
         cv_oy = -oy;                    /* the whole area's coordinates; this half keeps its own rows */
         cv_rect(0, 0, 240, HEAD_H, S_PANEL);
-        if (ui.mod_on && ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS && ui.page != PG_WTS) {
+        if (ui.mod_on && !list_page(ui.page)) {
             char m[24];                 /* the armed source, in Surge's modulation green */
             int w;
             src_name(m, ui.mod_src);
@@ -1611,7 +1844,7 @@ static void draw_main(void)
             text_in(w + 12, 1, &FONT_XS, t, 160 - w, S_ORANGE);
         } else
             cv_text(4, 1, &FONT_XS, t, S_ORANGE);
-        if (ui.page != PG_BROWSE && ui.page != PG_SAVE && ui.page != PG_MODS && ui.page != PG_WTS) {   /* SELECT: pages of four */
+        if (!list_page(ui.page)) {      /* SELECT: pages of four */
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             char pg[16], *e = put(pg, "PAGE ");
             e = put_int(e, (ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0) + 1);
@@ -1621,6 +1854,7 @@ static void draw_main(void)
         }
         switch (ui.page) {
         case PG_BROWSE: draw_list(oy); break;
+        case PG_PERF: draw_perf(); break;
         case PG_SAVE: draw_save(); break;
         case PG_WTS: draw_wts(); break;
         case PG_MODS: draw_mods(); break;
@@ -1661,6 +1895,17 @@ static void draw_main(void)
         cv_oy = 0;
         cv_blit(0, MAIN_Y + (uint32_t)oy);
     }
+    if (ui.page == PG_PERF) {           /* the patch's name, large */
+        char l[2][40];
+        int n = name_lines(sfm_patch.name[0] ? sfm_patch.name : "INIT", l);
+        big_text(4, MAIN_Y + HEAD_H + (n > 1 ? 8 : 24), 232, l[0], S_WHITE, S_BG, 0);
+        if (n > 1)
+            big_text(4, MAIN_Y + HEAD_H + 44, 232, l[1], S_WHITE, S_BG, 0);
+    }
+    if (ui.help >= 0)
+        draw_help();
+    else if ((int32_t)(ui.ov_until - plat_ms()) > 0)
+        draw_overlay();
 }
 
 /* the footer: the focused row's four, as Surge's sliders */
@@ -1670,6 +1915,34 @@ static void draw_foot(void)
     int j;
     cv_begin(240, FOOT_H, S_BG);
     cv_rect(0, 0, 240, 1, S_PANEL);
+    if (ui.page == PG_PERF) {           /* the knobs' four macros: name, first target, value */
+        for (j = 0; j < 4; j++) {
+            int i = j + 4 * ui.mbank, x = j * 60, n;
+            char m[16], tg[40];
+            float a = sfm_patch.macro[i], z = sfm_patch.macro_bip >> i & 1 ? 0.5f : 0.0f;
+            if (j)
+                cv_rect(x, 1, 1, FOOT_H - 1, S_LINE);
+            text_in(x + 3, 2, &FONT_T, macro_name(i, m), 54, S_LABEL);
+            n = macro_targets(i, tg);
+            if (!n)
+                put(tg, "NO TARGET");
+            else if (n > 1) {
+                char *e = tg;
+                while (*e)
+                    e++;
+                put_int(put(e, " +"), n - 1);
+            }
+            text_in(x + 3, 15, &FONT_T, tg, 56, n ? S_TEXT : S_PANEL);
+            cv_rect(x + 3, 32, 54, 3, S_PANEL);
+            {
+                int x0 = x + 3 + (int)(f_min(a, z) * 54.0f), x1 = x + 3 + (int)(f_max(a, z) * 54.0f);
+                cv_rect(x0, 32, x1 - x0 + 1, 3, S_ORANGE);
+                cv_rect(x + 2 + (int)(a * 54.0f), 30, 3, 7, S_TEXT);
+            }
+        }
+        cv_blit(0, FOOT_Y);
+        return;
+    }
     if (ui.page == PG_BROWSE || ui.page == PG_SAVE || ui.page == PG_MODS || ui.page == PG_WTS) {
         char *e;
         if (ui.page == PG_BROWSE) {
@@ -1678,8 +1951,7 @@ static void draw_foot(void)
             e = put(e, " / ");
             put_int(e, view_n);
             cv_text(4, 4, &FONT_XS, t, S_TEXT);
-            cv_text(4, 21, &FONT_T, ui.bank ? "PRESET: PATCH  ALGO: CATEGORY  HOME: FACTORY"
-                                             : "PRESET: PATCH  ALGO: CATEGORY  HOME: USER", S_LABEL);
+            cv_text(4, 21, &FONT_T, "PRESET: PATCH  ALGO: CATEGORY  HOME: PERFORM", S_LABEL);
             if (!bank)
                 cv_text(150, 4, &FONT_T, "NO FACTORY BANK", S_ORANGE);
         } else if (ui.page == PG_WTS) {
@@ -1828,6 +2100,15 @@ void app_frame(void)
     if (ui.set_dirty_at && (int32_t)(plat_ms() - ui.set_dirty_at) >= 0 && !ui.hold && !ui.keys &&
         ((sfm_active() == 0 && sfm_arp_playing() < 0) || (int32_t)(plat_ms() - ui.set_dirty_at) >= 60000))
         settings_save();
+    {                                   /* the value overlay and the help card: gone after their time */
+        static uint32_t ov_was;
+        if (ui.help >= 0 && (int32_t)(ui.help_until - plat_ms()) <= 0 && !(ui.btn >> ui.help & 1u))
+            ui.help = -1, ui.dirty_main = 1;
+        if (ov_was && (int32_t)(ui.ov_until - plat_ms()) <= 0)
+            ov_was = 0, ui.dirty_main = 1;
+        if ((int32_t)(ui.ov_until - plat_ms()) > 0)
+            ov_was = 1;
+    }
     if (msg_was && plat_ms() >= msg_was) {
         msg_was = 0;
         ui.dirty_top = 1;
@@ -1847,7 +2128,6 @@ void app_frame(void)
         draw_foot();
     }
     {
-        static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP, B_SAVE};
         plat_leds(1u << PB[ui.page] | (ui.mod_on ? 1u << B_REC : 0u) | (ui.scene ? 1u << B_PLAY : LED_PLAY_GREEN),
                   ui.keys);
         plat_play_red(ui.scene);
@@ -1886,8 +2166,26 @@ int app_expect(const char *what, int *got)
         *got = n;
     } else if (ui_eq(what, "mod_on")) {
         *got = ui.mod_on;
-    } else if (ui_eq(what, "bank")) {
-        *got = ui.bank;
+    } else if (ui_eq(what, "bank")) {   /* the patch playing: 0 factory, 1 user */
+        *got = ui.patch >= (int)bank_n;
+    } else if (ui_eq(what, "cat")) {    /* the browser's category: 255 ALL, 253 FAVOURITES, 252 USER, else a number */
+        *got = ui.cat;
+    } else if (ui_eq(what, "fav")) {    /* favourites marked */
+        int i, n = 0;
+        for (i = 0; i < SFM_USER_N; i++)
+            n += ui.fav[i >> 5] >> (i & 31) & 1u;
+        *got = n;
+    } else if (ui_eq(what, "mbank")) {
+        *got = ui.mbank;
+    } else if (what[0] == 'm' && what[1] == '_') {   /* m_N: macro N (1..8), x 1000 */
+        int i = what[2] - '1';
+        if (i < 0 || i > 7)
+            return 0;
+        *got = (int)(sfm_patch.macro[i] * 1000.0f + 0.5f);
+    } else if (ui_eq(what, "help")) {
+        *got = ui.help;
+    } else if (ui_eq(what, "overlay")) {
+        *got = (int32_t)(ui.ov_until - plat_ms()) > 0;
     } else if (ui_eq(what, "view_n")) {
         *got = view_n;
     } else if (ui_eq(what, "in_view")) {

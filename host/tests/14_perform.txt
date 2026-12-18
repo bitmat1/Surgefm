@@ -1,0 +1,45 @@
+# Phase 4's interface: the Perform page at power-on (Bell Pad, patch 85: its macros named), the knobs playing macros
+# 1-4 (a slow turn: small steps; a quick one: large), SELECT for macros 5-8, the value overlay, HOME held 3 s: its
+# help card and no page change; a parameter's overlay on the filter page
+wait 600
+expect page 12
+spin PRESET 85
+wait 400
+expect patch 85
+expect overlay 0
+shot perform.png
+expect m_1 0
+turn K1 4 120
+wait 40
+expect overlay 1
+expect m_1 10
+shot perform_turn.png
+turn K1 4 10
+wait 40
+expect m_1 180
+wait 1200
+expect overlay 0
+turn SELECT 1
+wait 60
+expect mbank 1
+shot perform_58.png
+turn SELECT 1
+wait 60
+expect mbank 0
+press HOME
+wait 3100
+expect help 6
+shot help_home.png
+release HOME
+wait 60
+expect page 12
+tap HOME
+wait 60
+expect page 0
+tap FX
+wait 60
+expect page 3
+turn K1 2 120
+wait 40
+expect overlay 1
+shot overlay_cutoff.png
