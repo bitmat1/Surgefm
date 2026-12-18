@@ -822,13 +822,16 @@ typedef struct {
     int16_t patch, scene, oct, pad;
     int16_t arp[ARP_N];                 /* the arpeggiator's settings (ui.c arp_v) */
     uint32_t fav[2];                    /* the favourite user slots ("SFS3"; "SFS2" has none) */
-    uint8_t seq_note[SEQ_STEPS], seq_type[SEQ_STEPS];   /* the note sequencer ("SFS4"; "SFS3" has none) */
+    uint8_t seq_note[16], seq_type[16]; /* the note sequencer ("SFS4"; "SFS3" has none) */
     int8_t seq_len, seq_rate, pad2[2];
+    uint8_t seq_note2[SEQ_STEPS - 16], seq_type2[SEQ_STEPS - 16];   /* its steps 17-64 ("SFS5") */
 } settings_t;
 #define SET_MAGIC1 0x31534653u
 #define SET_MAGIC2 0x32534653u
 #define SET_MAGIC3 0x33534653u
-#define SET_MAGIC 0x34534653u
+#define SET_MAGIC4 0x34534653u
+#define SET_MAGIC 0x35534653u
+#define SET_SIZE4 ((int)__builtin_offsetof(settings_t, seq_note2))
 #define SET_SIZE2 ((int)__builtin_offsetof(settings_t, fav))
 #define SET_SIZE3 ((int)__builtin_offsetof(settings_t, seq_note))
 #define SET_SIZE1 12
@@ -848,7 +851,8 @@ static void settings_save(void)
         s.arp[i] = (int16_t)(arp_v[i] * (i == ARP_GATE ? 100.0f : 1.0f) + 0.5f);
     s.fav[0] = ui.fav[0], s.fav[1] = ui.fav[1];
     for (int i = 0; i < SEQ_STEPS; i++)
-        s.seq_note[i] = sfm_nseq.note[i], s.seq_type[i] = sfm_nseq.type[i];
+        *(i < 16 ? &s.seq_note[i] : &s.seq_note2[i - 16]) = sfm_nseq.note[i],
+        *(i < 16 ? &s.seq_type[i] : &s.seq_type2[i - 16]) = sfm_nseq.type[i];
     s.seq_len = sfm_nseq.len, s.seq_rate = sfm_nseq.rate, s.pad2[0] = s.pad2[1] = 0;
     {
         uint32_t t0 = plat_ms(), h0 = plat_flash_held();
@@ -1758,15 +1762,17 @@ void app_ui_init(void)
     user_names();
     i = plat_store_load(OBJ_SETTINGS, &s, sizeof s);
     ui.fav[0] = ui.fav[1] = 0;
-    if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE3 && s.magic == SET_MAGIC3) ||
+    if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE4 && s.magic == SET_MAGIC4) ||
+        (i == SET_SIZE3 && s.magic == SET_MAGIC3) ||
         (i == SET_SIZE2 && s.magic == SET_MAGIC2) || (i == SET_SIZE1 && s.magic == SET_MAGIC1)) {
         ui.patch = s.patch;
         ui.oct = s.oct < -3 ? -3 : s.oct > 3 ? 3 : s.oct;
-        if (s.magic == SET_MAGIC || s.magic == SET_MAGIC3)
+        if (s.magic == SET_MAGIC || s.magic == SET_MAGIC4 || s.magic == SET_MAGIC3)
             ui.fav[0] = s.fav[0], ui.fav[1] = s.fav[1] & ((1u << (SFM_USER_N - 32)) - 1u);
-        if (s.magic == SET_MAGIC) {
-            for (int k = 0; k < SEQ_STEPS; k++)
-                sfm_nseq.note[k] = s.seq_note[k] & 127u, sfm_nseq.type[k] = s.seq_type[k] % SEQ_NTYPES;
+        if (s.magic == SET_MAGIC || s.magic == SET_MAGIC4) {
+            for (int k = 0; k < (s.magic == SET_MAGIC ? SEQ_STEPS : 16); k++)
+                sfm_nseq.note[k] = (k < 16 ? s.seq_note[k] : s.seq_note2[k - 16]) & 127u,
+                sfm_nseq.type[k] = (k < 16 ? s.seq_type[k] : s.seq_type2[k - 16]) % SEQ_NTYPES;
             sfm_nseq.len = (int8_t)(s.seq_len < 1 ? 1 : s.seq_len > SEQ_STEPS ? SEQ_STEPS : s.seq_len);
             sfm_nseq.rate = (int8_t)(s.seq_rate < 0 || s.seq_rate >= ARP_NRATES ? 5 : s.seq_rate);
         }

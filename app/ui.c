@@ -939,6 +939,22 @@ static void seq_input(int j, int32_t d)
     ui.dirty_main = ui.dirty_foot = 1;
 }
 
+/* the step at the cursor: note n (an accent stays one), or a rest (n < 0); then the next step of the LEN played */
+static void seq_enter(int n)
+{
+    int c = ui.step_cur, len = sfm_nseq.len < 1 ? 1 : sfm_nseq.len;
+    if (n < 0)
+        sfm_nseq.type[c] = SEQ_REST;
+    else {
+        sfm_nseq.note[c] = (uint8_t)n;
+        if (sfm_nseq.type[c] != SEQ_ACCENT)
+            sfm_nseq.type[c] = SEQ_NOTE;
+    }
+    ui.step_cur = c + 1 < len ? c + 1 : 0;
+    settings_touch();
+    ui.dirty_main = ui.dirty_foot = 1;
+}
+
 /* ================================================================ input */
 /* A key let go plays its note off KEY_HOLD ms later: back down meanwhile (a hard press's contact bouncing), the note
  * plays on, where it would have started another voice beside the one releasing. */
@@ -948,15 +964,8 @@ static void note(int on, int k)
     if (on) {
         int n = 53 + k + 12 * ui.oct;
         n = n < 0 ? 0 : n > 127 ? 127 : n;
-        if (ui.page == PG_STEP) {       /* the note sequencer: the step's note, then the next step */
-            int c = ui.step_cur, len = sfm_nseq.len < 1 ? 1 : sfm_nseq.len;
-            sfm_nseq.note[c] = (uint8_t)n;
-            if (sfm_nseq.type[c] != SEQ_ACCENT)
-                sfm_nseq.type[c] = SEQ_NOTE;
-            ui.step_cur = c + 1 < len ? c + 1 : 0;
-            settings_touch();
-            ui.dirty_main = ui.dirty_foot = 1;
-        }
+        if (ui.page == PG_STEP)         /* the note sequencer: the step's note, then the next step */
+            seq_enter(n);
         if (ui.key_up[k] && ui.key_note[k] == (uint8_t)n) {
             dlog_put("key %d bounced %dms", k, (int32_t)(plat_ms() - (ui.key_up[k] - KEY_HOLD)), 0, 0, 0);
             ui.key_up[k] = 0;           /* (its note still sounds) */
@@ -1177,8 +1186,11 @@ static void input(void)
         go_page(PG_MODS);
         press &= ~(1u << B_EDIT);
     }
-    if (press & 1u << B_SEQ) {          /* SEQ: the note sequencer */
-        go_page(PG_STEP);
+    if (press & 1u << B_SEQ) {          /* SEQ: the note sequencer; on it, a rest in the step, then the next */
+        if (ui.page == PG_STEP)
+            seq_enter(-1);
+        else
+            go_page(PG_STEP);
         press &= ~(1u << B_SEQ);
     }
     if (ui.hold_btn >= 0) {
@@ -1673,31 +1685,20 @@ static int name_lines(const char *nm, char l[2][40])
 static void draw_perf(void)
 {
     char t[48], *e;
-    int k = view_pos(), j, o = 4 * !ui.mbank;
-    const char *nm, *ct;
-    patch_line(ui.patch, &nm, &ct);
+    int k = view_pos(), v = app_voices();
+    /* under the name: who made it and the voices it may have; then its category and place; the knobs' macros are
+     * the footer */
+    e = put(t, sfm_patch.author[0] ? sfm_patch.author : "");
+    e = put(e, sfm_patch.author[0] ? "   " : "");
+    put(put_int(e, v), v == 1 ? " VOICE" : " VOICES");
+    text_in(4, HEAD_H + 82, &FONT_XS, t, 232, S_TEXT);
     e = put(t, is_fav(ui.patch) ? "* " : "");
     e = put(e, ui.patch >= (int)bank_n ? "USER " : sfm_patch.category[0] ? sfm_patch.category : "FACTORY");
     if (ui.patch >= (int)bank_n)
         e = put_int(e, ui.patch - (int)bank_n + 1);
     if (k >= 0)
         put_int(put(put_int(put(e, "   "), k + 1), " / "), view_n);
-    text_in(4, HEAD_H + 76, &FONT_XS, t, 232, S_LABEL);
-    cv_rect(4, HEAD_H + 97, 232, 1, S_PANEL);
-    {                                   /* who made it, the voices it may have */
-        int v = app_voices();
-        e = put(t, sfm_patch.author[0] ? sfm_patch.author : "");
-        e = put(e, sfm_patch.author[0] ? "   " : "");
-        put(put_int(e, v), v == 1 ? " VOICE" : " VOICES");
-        text_in(4, HEAD_H + 100, &FONT_T, t, 232, S_LABEL);
-    }
-    for (j = 0; j < 4; j++) {
-        char m[16];
-        e = put_int(t, o + j + 1);
-        put(put(e, " "), macro_name(o + j, m));
-        text_in(4 + (j & 1) * 118, HEAD_H + 115 + (j >> 1) * 14, &FONT_T, t, 112,
-                macro_targets(o + j, 0) ? S_TEXT : S_PANEL);
-    }
+    text_in(4, HEAD_H + 104, &FONT_XS, t, 232, S_LABEL);
 }
 
 /* the value overlay: the parameter (or macro) turned, its full name and its value large */
@@ -1766,7 +1767,7 @@ static const char *const HELP[NB][4] = {
     [B_HOME] = {"PRESETS", "ALGO: CATEGORY (ALL,", "FAVOURITES ... USER).", "AGAIN: THE PERFORM PAGE."},
     [B_SAVE] = {"SAVE", "PRESET: A USER SLOT.", "SAVE: SAVE IT THERE.", "SAVE AGAIN: A FAVOURITE."},
     [B_ARP] = {"ARPEGGIATOR", "PLAYS THE KEYS HELD IN", "TURN. ITS SETTINGS ARE", "KEPT, NOT IN THE PATCH."},
-    [B_SEQ] = {"NOTE SEQUENCER", "KEYS: THE STEP'S NOTE.", "K1 STEP  K2 TYPE", "K3 LENGTH  K4 RATE"},
+    [B_SEQ] = {"NOTE SEQUENCER, 64 STEPS", "KEYS: A NOTE. SEQ AGAIN: A REST", "K1 STEP  K2 TYPE", "K3 LENGTH  K4 RATE"},
     [B_PLAY] = {"PLAY", "STARTS THE NOTE", "SEQUENCER; AGAIN STOPS.", "(SEL HELD: SCENE A / B)"},
     [B_REC] = {"MODULATION", "ARMS THE SOURCE SHOWN:", "K1-K4 SET ITS DEPTH.", "ALGO: ANOTHER SOURCE."},
 };
@@ -1954,32 +1955,42 @@ static void draw_step(void)             /* the LFO page's steps row: the LFO's 1
 static void draw_seq(void)
 {
     static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    int k, len = sfm_nseq.len, now = sfm_nseq_step();
+    int k, len = sfm_nseq.len, now = sfm_nseq_step(), pg = ui.step_cur >> 4;
     char t[48], *e;
-    for (k = 0; k < SEQ_STEPS; k++) {
-        int x = 4 + (k & 7) * 29, y = HEAD_H + 8 + (k >> 3) * 50, ty = sfm_nseq.type[k], n = sfm_nseq.note[k];
+    for (k = 0; k < SEQ_STEPS; k++) {   /* all 64, small: kind, the 16 shown, the playing step */
+        int x = 4 + k * 58 / 16 + (k >> 4) * 2, ty = sfm_nseq.type[k];
+        uint16_t c = k >= len ? S_LINE : ty == SEQ_ACCENT ? S_ORANGE : ty == SEQ_NOTE ? S_TEXT
+                   : ty == SEQ_TIE ? S_LABEL : S_PANEL;
+        cv_rect(x, HEAD_H + 4, 3, 8, k == now ? S_MOD : c);
+        if (k >> 4 == pg)
+            cv_rect(x, HEAD_H + 14, 3, 1, S_WHITE);
+    }
+    for (k = 16 * pg; k < 16 * pg + 16; k++) {   /* the cursor's 16, large */
+        int i = k & 15, x = 4 + (i & 7) * 29, y = HEAD_H + 22 + (i >> 3) * 44, ty = sfm_nseq.type[k], n = sfm_nseq.note[k];
         uint16_t bg = k >= len ? S_LINE : ty == SEQ_ACCENT ? S_ORANGE : ty == SEQ_NOTE ? S_PANEL : S_BG;
-        cv_rect(x, y, 27, 36, bg);
+        cv_rect(x, y, 27, 32, bg);
         if (k < len && ty == SEQ_TIE)
-            cv_rect(x - 2, y + 16, 29, 4, S_PANEL);
+            cv_rect(x - 2, y + 14, 29, 4, S_PANEL);
         else if (k < len && ty == SEQ_REST)
-            cv_rect(x + 8, y + 17, 11, 2, S_LABEL);
+            cv_rect(x + 8, y + 15, 11, 2, S_LABEL);
         else if (k < len) {
             e = put(t, NN[n % 12]);
             put_int(e, n / 12 - 1);
-            cv_text(x + 2, y + 10, &FONT_XS, t, ty == SEQ_ACCENT ? S_BLACK : S_TEXT);
+            cv_text(x + 2, y + 8, &FONT_XS, t, ty == SEQ_ACCENT ? S_BLACK : S_TEXT);
         }
         if (k == ui.step_cur) {
-            cv_rect(x - 1, y - 1, 29, 1, S_WHITE), cv_rect(x - 1, y + 36, 29, 1, S_WHITE);
-            cv_rect(x - 1, y - 1, 1, 38, S_WHITE), cv_rect(x + 27, y - 1, 1, 38, S_WHITE);
+            cv_rect(x - 1, y - 1, 29, 1, S_WHITE), cv_rect(x - 1, y + 32, 29, 1, S_WHITE);
+            cv_rect(x - 1, y - 1, 1, 34, S_WHITE), cv_rect(x + 27, y - 1, 1, 34, S_WHITE);
         }
         if (k == now)
-            cv_rect(x, y + 39, 27, 3, S_MOD);
+            cv_rect(x, y + 35, 27, 3, S_MOD);
     }
-    e = put(t, sfm_nseq.on ? "PLAYING    " : "STOPPED    ");
-    put(put(e, "RATE "), N_ARPR[sfm_nseq.rate]);
+    e = put(t, sfm_nseq.on ? "PLAYING  " : "STOPPED  ");
+    e = put_int(put(e, "STEPS "), 16 * pg + 1);
+    e = put_int(put(e, "-"), 16 * pg + 16);
+    put(put(e, "  RATE "), N_ARPR[sfm_nseq.rate]);
     cv_text(4, HEAD_H + 112, &FONT_XS, t, sfm_nseq.on ? S_MOD : S_LABEL);
-    cv_text(4, HEAD_H + 132, &FONT_T, "PLAY: START/STOP   KEYS: THE STEP'S NOTE", S_LABEL);
+    cv_text(4, HEAD_H + 132, &FONT_T, "KEYS: A NOTE   SEQ: A REST   PLAY: START", S_LABEL);
 }
 
 static void draw_mix(void)

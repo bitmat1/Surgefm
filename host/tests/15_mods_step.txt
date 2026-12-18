@@ -53,7 +53,26 @@ expect seq_type 1
 turn K2 -1
 wait 60
 expect seq_type 0
-turn K3 -8 120
+turn K2 3
+wait 60
+expect seq_type 3
+tap SEQ
+wait 60
+expect page 13
+expect seq_step 3
+turn K1 -1
+wait 60
+expect seq_type 0
+turn K3 48 40
+wait 60
+expect seq_len 64
+turn K1 40 40
+wait 60
+expect seq_step 42
+shot seq64.png
+turn K1 -40 40
+wait 60
+turn K3 -56 40
 wait 60
 expect seq_len 8
 tap PLAY

@@ -108,9 +108,9 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   OCT- or OCT+: its help card; buttons act when pressed; FX the effects then filters 1, 2 (the slot on PRESET and
   ALGO); GLO the mixer then global; EDIT the routings (`PG_MODS`: K1 or SELECT the row, K2 target, K3 source, K4
   depth; EDIT held 600 ms adds on "+ NEW" or removes the row, `mods_hold`); SEQ the note sequencer (`PG_STEP`,
-  `sfm_nseq` and `seq_block` in `sfm.c`: 16 steps of REST, ACCENT, SUSTAIN (a tie) or NOTE; a key enters the step's
+  `sfm_nseq` and `seq_block` in `sfm.c`: 64 steps (16 shown, all in a strip above) of REST, ACCENT, SUSTAIN (a tie) or NOTE; a key enters the step's
   note; K1/SELECT the step, K2 its type, K3 the length, K4 the rate; the arpeggiator's tempo, clock and gate; kept in
-  the settings "SFS4", not the patch); PLAY starts and stops it; SEL held 600 ms: scene A/B (the page as it was); the
+  the settings "SFS5", not the patch; SEQ on its page enters a rest); PLAY starts and stops it; SEL held 600 ms: scene A/B (the page as it was); the
   LFO page's fifth row, when the LFO is a step sequencer: its steps (`lsteps`); ARP the arpeggiator; the knobs' step
   from their speed (`knob_speed`); SAVE again after a save: a favourite. Perform: the name and the macros' targets in
   orange, the creator (packed record 12, `author`; a user pair too big for its object drops both,

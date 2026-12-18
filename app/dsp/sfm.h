@@ -61,10 +61,10 @@ extern sfm_arp_t sfm_arp;
 int sfm_arp_held(uint8_t *keys, int max);   /* the notes it holds (for the screen) */
 int sfm_arp_playing(void);              /* the note it plays now, -1 none */
 
-/* the note sequencer (SurgeFM's own, the SEQ page): 16 steps, LEN of them looped at RATE (the arpeggiator's rates),
+/* the note sequencer (SurgeFM's own, the SEQ page): 64 steps, LEN of them looped at RATE (the arpeggiator's rates),
  * on the arpeggiator's tempo or MIDI clock and its gate; the main loop sets single fields */
 enum { SEQ_REST, SEQ_ACCENT, SEQ_TIE, SEQ_NOTE, SEQ_NTYPES };
-#define SEQ_STEPS 16
+#define SEQ_STEPS 64
 typedef struct {
     volatile uint8_t note[SEQ_STEPS], type[SEQ_STEPS];
     volatile int8_t on, len, rate;

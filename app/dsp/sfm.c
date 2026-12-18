@@ -923,9 +923,11 @@ int sfm_arp_playing(void) { return nac ? ac_key[0] : -1; }
  * Each step a note, an accent (the note louder), a tie (the note before goes on) or a rest; LEN steps looped at RATE,
  * on the arpeggiator's tempo or MIDI clock, a note held for the arpeggiator's gate (to the next step when a tie
  * follows). Run at each block's start, after the arpeggiator. */
-sfm_nseq_t sfm_nseq = {{60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60},
-                       {SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE,
-                        SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE}, 0, 16, 5};
+#define R4(x) x, x, x, x
+#define R64(x) R4(R4(R4(x)))
+sfm_nseq_t sfm_nseq = {{R64(60)}, {R64(SEQ_NOTE)}, 0, 16, 5};   /* (64 steps of C4, 16 played) */
+#undef R64
+#undef R4
 static void seq_silence(void)
 {
     int sc;
