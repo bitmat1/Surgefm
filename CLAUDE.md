@@ -5,7 +5,7 @@ to C, on [fm1-base](https://github.com/charlesvestal/fm1-base) (which runs on
 [felucca-bsp](https://github.com/hugelton/felucca-bsp)). It is **GPL-3.0-or-later**, because it is derived from Surge.
 
 Read [`PLAN.md`](PLAN.md) first. It says why Surge can't simply be recompiled, which Surge part maps to which phase,
-and what is still open. Then read [`DEVELOPMENT.md`](DEVELOPMENT.md): the mistakes made so far and how they were fixed.
+and what is still open. Then read [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md): the mistakes made so far and how they were fixed.
 
 FractalScope (`../FractalScope`, the same owner's FM-1 firmware) is the reference for how an fm1-base app is built:
 its `CLAUDE.md` holds the hardware notes and the hard constraints, learned on the device. Borrow its patterns:

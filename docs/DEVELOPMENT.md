@@ -1,8 +1,8 @@
 # Development notes: problems met, and how they were solved
 
 This is a record of what went wrong while SurgeFM was built, and what fixed it. Read it before changing the engine,
-the store or the interface, so you don't repeat these mistakes. [`CLAUDE.md`](CLAUDE.md) has the hard constraints, and
-[`PLAN.md`](PLAN.md) the design.
+the store or the interface, so you don't repeat these mistakes. [`CLAUDE.md`](../CLAUDE.md) has the hard constraints, and
+[`PLAN.md`](../PLAN.md) the design.
 
 ## Ways of working
 
