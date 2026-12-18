@@ -3,6 +3,28 @@
 Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN.md](../PLAN.md) first, then
 [TESTING.md](TESTING.md) and [OSCILLATORS.md](OSCILLATORS.md).
 
+## Start here: where the last session stopped (2026-12-18)
+
+- **Phase 3 is written.** Alias, Window and String are heard on the FM-1 and sound great (the owner). Twist (commit
+  0c671e4) is built and checked on the Mac only; the owner tries it on the FM-1 next. Do not install or play the FM-1
+  without asking (it is loud).
+- **Twist's first FM-1 test, what to ask for:** the OSC page, each engine (labels change with the engine); the LPG
+  on the drum and string engines (11-15); chords, reading the debug log's "twist avg N max M" (tenths of a %) and
+  "osc type 10", and any "xrun"; a third-party Twist patch sent from the librarian.
+- **Likely work after that test:**
+  - Set Twist's cost in `sfm_voice_guess` (`sfm.c`, now 6144, a guess) from the measured "osc type 10".
+  - If a note's start overloads (as String's first did: "twist max" well above "avg"), spread `tw_start`'s throwaway
+    (`TW_CAP` 192 samples now, `sfm_tw_voice.c`) over blocks, or lower it.
+  - If the engines are too heavy: the hot loops are flash code; RAM code has only 684 B left, so speed comes from the
+    C (fewer calls, blocks of 4 where Surge allows) rather than from moving code to RAM.
+- **Flash is the tight resource:** 7.3 KB free. Twist was paid for by a 176-patch built-in bank, tables at 256 samples
+  (`CLAUDE.md`, the mkbank line; the host tests expect 176 and 82 tables). The other way out, a bigger app slot
+  (fm1-base `app_end` in `fm1.toml`, README "A bigger app slot"), is untried with M-Flasher: ask the owner before using
+  it. Twist's wavetable engine (engine 5) needs Plaits' 100 KB of waves and stays LIMITED.
+- **Also not yet tried on the FM-1 from the librarian page itself:** sending a full bank (it stops when full and
+  keeps what fits), "Get bank list from FM-1" and "Receive presets" (the SysEx under them was tried from a script).
+- **Then phase 4** (below).
+
 **Rules for every phase**
 - Every device check must say `ok`, and the host tests must pass.
 - Never say something works on the FM-1 until the owner says so.
