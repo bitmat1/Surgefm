@@ -10,7 +10,7 @@ expect page 1
 turn SELECT 3
 wait 60
 expect wt_place 1
-expect wt_count 96
+expect wt_count 82
 shot wt_pick_before.png
 turn K1 1
 wait 60
@@ -31,10 +31,10 @@ wait 60
 tap SAVE
 wait 300
 expect user_saved 1
-expect patch 256
+expect patch 176
 reboot
 wait 800
-expect patch 256
+expect patch 176
 expect limited 0
 tap SEL
 wait 100

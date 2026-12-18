@@ -31,6 +31,14 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   not yet heard by the owner. It plays the patch's wavetable like the Wavetable type (`SFM_OSC_TABLE`). In the factory
   bank since 2026-12-17 (11 patches swapped in, 63 moved; every category kept 5 or more). The output is linear to 0.8 (`out_knee`); `engine_test --phrase`
   renders whole blocks.
+- **The Twist oscillator** (phase 3's last; not yet tried on the FM-1): Plaits (MIT) in C, all flash code:
+  `sfm_tw_osc.c`, `sfm_tw_eng.c`, `sfm_tw_speech.c`, `sfm_tw_voice.c` (Plaits' voice and Surge's wrapper, its resampler),
+  tables `app/tools/plaits_tables.py` → `sfm_twist_tab.c` (`--waves` adds Plaits' 192 waves under `TW_WAVES`, which only
+  `host/twist` uses: not in the image, so engine 5 plays engine 0, LIMITED). `host/twist/build.sh` builds `build/twist_test`: every engine against
+  Plaits' own C++ (Surge's copy in `build/surge/libs/eurorack`), sample for sample. A voice's Plaits (`tw_state_t`,
+  19.5 KB) is in the arena where String's strings are (`str_mem`, either by the voice's scene's type, `osc_mem`); the
+  first block starts it (`tw_start`: at most 192 samples of Surge's thrown-away cycles, the envelopes alone the rest).
+  The debug log: "twist avg max". The OSC page draws no picture; a new Twist takes Surge's defaults (`ui.c`).
 - **The String oscillator** (phase 3's third, `run_string` in `sfm_osc.c`; its interpolator `app/tools/string_table.c` →
   `sfm_string.h`): compared with Surge (`osc_string_*`), not yet tried on the FM-1. Each voice's strings
   (`sfm_str_t`, 8.8 KB an oscillator) are in the arena before the comb lines and the effects (`arena_layout`,
@@ -59,15 +67,15 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
   renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
   (`voice_end`) on the first core. The hot path (`voice_dsp`, `osc_run` and its helpers, `filt_tick`, `ws_tick`) is
-  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (31.9 of 32 KB: little left; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
+  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (32.1 of 32 KB: 684 B left; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
   `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
   `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
-  bar shows `2C` while the second core runs. RAM is short (4.0 KB left; the pool 472 B above its 8 KB margin; the arena 254,000 B).
+  bar shows `2C` while the second core runs. RAM is short (3.1 KB left; the pool 472 B above its 8 KB margin; the arena 254,000 B).
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the
   classic waveshapers; both ADSR modes; 12 LFOs with the step sequencer; modulation routing. A streaming `.fxp`
-  loader, a 256-patch factory bank in the image, 60 user slots, SysEx loading and a Surge-styled UI.
+  loader, a 176-patch factory bank in the image (256 before Twist), 60 user slots, SysEx loading and a Surge-styled UI.
   Every device check is `ok`, and the host tests pass on all 627 factory patches. **None of it has been tried on an
   FM-1 yet: the CPU load there is the first unknown.**
 
@@ -118,6 +126,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |
 | `host/compare/make_test_presets.py`, `test_presets.sh`, `test_table.py` | Test presets (Surge's Init Saw with one feature changed each, made by surgepy) and a table of how SurgeFM's engine differs from Surge on each (`build/compare/test_presets.txt`) |
 | `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
+| `host/twist/` | `twist_test.c` against `twist_ref.cc` (Plaits' own voice): every Twist engine, sample for sample (`build.sh`) |
 | `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `fx_test.c`, `arp_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events and patch changes; the newer effects (sound, NaN, level under random settings); the arpeggiator; the bank builder; `.fxp` to SysEx |
 
 ## Build and test
@@ -128,6 +137,7 @@ cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine
 cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxp_test && build/fxp_test PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test && build/click_test -j PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/fxw_test.c app/dsp/sfm_fxp.c app/dsp/sfm_fxw.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxw_test && build/fxw_test PATCHES.fxp
+host/twist/build.sh && build/twist_test   # Twist's engines against Plaits' C++ ("0 differ")
 python3 host/tests/12_receive.py build/host/12_receive.syx   # after the host tests: the .fxp the simulator sent back
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)
 ./build.sh --install             # and install it over USB-MIDI, then wait for the FM-1 (uv: fm1-base's device group)
@@ -136,7 +146,8 @@ host/compare/compare_preset.sh "Piano Bass"   # one preset against Surge XT (doc
 
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
 - The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/mkbank`,
-  then `build/mkbank --wt-first --skip Templates,MPE --list web/factory_bank.js app/res/factory.bin 256 SURGE/resources/data/patches_factory/*/*.fxp`.
+  then `build/mkbank --wt-max 256 --wt-first --skip Templates,MPE --list web/factory_bank.js app/res/factory.bin 176 SURGE/resources/data/patches_factory/*/*.fxp`
+  (176 patches, tables at 256 samples: what flash leaves beside Twist, 7.3 KB free; the host tests expect 176).
   Changing the stored form (or what the loader makes of a patch) means rebuilding it. `web/wt_index.js`: from
   `build/surge/resources/data`, the factory patches then the third-party ones, sorted, to
   `../../../fxw_test --index ../../../../web/wt_index.js` (rebuild it with the bank). A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,

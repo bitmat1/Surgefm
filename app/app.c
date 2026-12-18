@@ -715,6 +715,11 @@ static void dbg_poll(void)
             dlog_put("string set %d loop %d start %d", (int32_t)u, (int32_t)l, (int32_t)(sfm_str_pk * 1000u / b), 0, 0);
         }
         sfm_str_tk[0] = sfm_str_tk[1] = sfm_str_n = sfm_str_pk = 0;
+        if (sfm_tw_n && sfm_active())   /* Twist: an oscillator's block, on average and the longest (a note's start);
+                                           tenths of a % */
+            dlog_put("twist avg %d max %d", (int32_t)(sfm_tw_tk / sfm_tw_n * 1000u / b), (int32_t)(sfm_tw_pk * 1000u / b),
+                     0, 0, 0);
+        sfm_tw_tk = sfm_tw_n = sfm_tw_pk = 0;
         for (s = -2; s < OT_N; s++) {   /* an oscillator of each type played, and a voice without them (x10: tenths) */
             uint32_t t = sfm_osc_ticks(s);
             if (t && sfm_active())

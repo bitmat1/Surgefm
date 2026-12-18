@@ -1,6 +1,6 @@
 # The oscillators SurgeFM does not play yet
 
-Planning, written before the ports: Alias, Window and String are now built (PLAN.md S2's table says how). Four of Surge XT's twelve oscillator types are not ported: **Window, String,
+Planning, written before the ports: Alias, Window, String and Twist are now built (PLAN.md S2's table says how). Four of Surge XT's twelve oscillator types are not ported: **Window, String,
 Twist and Alias**. A patch that uses one plays a Classic saw in its place and is flagged LIMITED. The twelfth unported
 type, **Audio In**, is left out on purpose, because the FM-1 has no audio input.
 

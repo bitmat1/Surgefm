@@ -7,6 +7,7 @@
  * Audio), GPL-3.0-or-later. */
 #include "sfm.h"
 #include "sfm_dsp.h"
+#include "sfm_tw_voice.h"
 
 sfm_patch_t sfm_patch;
 
@@ -206,8 +207,16 @@ static void all_off(void)
 }
 
 static int comb_on;                     /* the arena holds the comb filters' lines */
-static sfm_str_t *str_mem[SFM_VOICES][3];   /* each voice's String oscillators' strings, in the arena (arena_layout) */
-static int str_on;                      /* the oscillators given strings (a bit each) and how many voices: on << 4 | n */
+static void *str_mem[SFM_VOICES][3];    /* each voice's String oscillators' strings or Twist oscillators' Plaits voices,
+                                           in the arena (arena_layout): either, as the voice's scene's type says */
+static int str_on;                      /* the oscillators given them (String a bit each, Twist 3 bits up) and how many
+                                           voices: on << 4 | n */
+
+/* voice vi's oscillator i's arena state, if its scene plays that type there */
+F_AI void *osc_mem(ptrdiff_t vi, int i, int type)
+{
+    return (int)sfm_patch.v[SFM_SC(vo[vi].sc) + S_OSC + i * O_N + O_TYPE] == type ? str_mem[vi][i] : 0;
+}
 
 /* ---------------------------------------------------------------- wavetables
  * The tables a patch plays are built at the arena's start (sfm_poll, on the main loop: copied from flash and their
@@ -325,21 +334,27 @@ static void park_now(void)              /* the render lets go of the arena */
  * first (as many voices' as fit), the comb lines if they fit beside them, the effects after */
 static void arena_layout(int force)
 {
-    int sc, f, want = 0, smask = 0, ns = 0, nv = 0, sw;
+    int sc, f, want = 0, smask = 0, nv = 0, sw;
     void *mem = 0;
-    uint32_t i, k, cb, sb, room = ar_bytes - wt_bytes;
+    uint32_t i, k, cb, sb, osz[3], oof[3], room = ar_bytes - wt_bytes;
     for (sc = 0; sc < 2; sc++) {
         for (f = 0; f < 2; f++) {
             int t = filt_played_type((int)sfm_patch.v[SFM_SC(sc) + S_FILT + f * F_N + F_TYPE]);
             want |= t == FT_COMB_POS || t == FT_COMB_NEG;
         }
-        for (f = 0; f < 3; f++)
-            if ((int)sfm_patch.v[SFM_SC(sc) + S_OSC + f * O_N + O_TYPE] == OT_STRING)
+        for (f = 0; f < 3; f++) {
+            int t = (int)sfm_patch.v[SFM_SC(sc) + S_OSC + f * O_N + O_TYPE];
+            if (t == OT_STRING)
                 smask |= 1 << f;
+            else if (t == OT_TWIST)
+                smask |= 8 << f;
+        }
     }
-    for (f = 0; f < 3; f++)
-        ns += smask >> f & 1;
-    sb = (uint32_t)ns * (uint32_t)sizeof(sfm_str_t);   /* a voice's strings */
+    for (f = 0, sb = 0; f < 3; f++) {   /* each oscillator's part of a voice's: the larger of the two scenes' */
+        osz[f] = smask >> f & 8 ? (uint32_t)sizeof(tw_state_t) : smask >> f & 1 ? (uint32_t)sizeof(sfm_str_t) : 0u;
+        osz[f] = (osz[f] + 7u) & ~7u;
+        oof[f] = sb, sb += osz[f];
+    }
     cb = want ? (uint32_t)SFM_COMB_FLOATS * 4u : 0u;
     if (sb) {
         nv = (int)(room / sb);
@@ -363,13 +378,16 @@ static void arena_layout(int force)
             vo[i].f[k].db = comb_on ? (float *)(void *)((uint8_t *)mem + (uint32_t)nv * sb) + (i * 4u + k) * (COMB_N + 16u) : 0;
             filt_reset(&vo[i].f[k]);
         }
-        for (k = 0, f = 0; k < 3u; k++) {
-            sfm_str_t *was = str_mem[i][k];
-            str_mem[i][k] = mem && (int)i < nv && (smask >> k & 1)
-                                ? (sfm_str_t *)(void *)((uint8_t *)mem + (i * (uint32_t)ns + (uint32_t)f++) * sizeof(sfm_str_t))
-                                : 0;
-            if (str_mem[i][k] && str_mem[i][k] != was)
-                str_mem[i][k]->fresh = 2;   /* (strings that moved start again) */
+        for (k = 0; k < 3u; k++) {
+            void *was = str_mem[i][k];
+            int t = (int)sfm_patch.v[SFM_SC(vo[i].sc) + S_OSC + k * O_N + O_TYPE];
+            str_mem[i][k] = mem && (int)i < nv && osz[k] ? (void *)((uint8_t *)mem + i * sb + oof[k]) : 0;
+            if (str_mem[i][k] && str_mem[i][k] != was) {   /* (strings that moved start again) */
+                if (t == OT_STRING)
+                    ((sfm_str_t *)str_mem[i][k])->fresh = 2;
+                else if (t == OT_TWIST)
+                    ((tw_state_t *)str_mem[i][k])->fresh = 2;
+            }
         }
     }
 }
@@ -449,7 +467,8 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
         q.atab = alias_tab[sc][i];
         q.mem[0] = (const uint8_t *)v->lc, q.mem[1] = (const uint8_t *)sfm_patch.seq[sc];
         q.mem[2] = (const uint8_t *)&sfm_patch;
-        q.str = str_mem[v - vo][i];
+        q.str = osc_mem(v - vo, i, OT_STRING), q.tw = osc_mem(v - vo, i, OT_TWIST);
+        q.gate = v->gate;
         osc_start(&v->osc[i], q, (float)key);
     }
     for (i = 0; i < 4; i++)
@@ -1135,10 +1154,10 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         q.atab = alias_tab[v->sc][i];
         q.mem[0] = (const uint8_t *)lc, q.mem[1] = (const uint8_t *)sfm_patch.seq[v->sc];
         q.mem[2] = (const uint8_t *)&sfm_patch;
-        q.str = str_mem[v - vo][i];
+        q.str = osc_mem(v - vo, i, OT_STRING), q.tw = osc_mem(v - vo, i, OT_TWIST);
+        q.gate = v->gate;
         if (v->osc[i].type != SFM_FAR(osc_played_type)((int)base[S_OSC + i * O_N + O_TYPE],
-                                                       (int)base[S_OSC + i * O_N + O_TYPE] == OT_STRING
-                                                           ? q.str != 0 : wtr[v->sc][i].t != 0))
+                                                       SFM_FAR(osc_has)((int)base[S_OSC + i * O_N + O_TYPE], q)))
             SFM_FAR(osc_start)(&v->osc[i], q, pitch);
         op = (o[O_KEYTRACK] > 0.5f ? pitch : ktroot + scenepb) + 12.0f * (float)(int)o[O_OCTAVE] +
              ext(o[O_PITCH], q.fl[O_PITCH] & PF_EXT, 12.0f);
@@ -1925,8 +1944,10 @@ uint32_t sfm_voice_guess(void)
             if (t == OT_WINDOW)         /* (a grain stream: about 6 % of a block on the FM-1; half that, as the
                                            limit learns the rest) */
                 c += 3072u * (uint32_t)u;
-            else if (t == OT_STRING)    /* (two sinc reads and loop filters a sample: a first guess, not measured) */
+            else if (t == OT_STRING)    /* (about 10 % of a block on the FM-1) */
                 c += 3072u;
+            else if (t == OT_TWIST)     /* (Plaits at 48 kHz, flash code, a block of 1 with the LPG: not measured) */
+                c += 6144u;
             else
                 c += (t == OT_WAVETABLE ? 2560u : t == OT_CLASSIC || t == OT_MODERN ? 2048u : 1536u) +
                      896u * (uint32_t)(u - 1);

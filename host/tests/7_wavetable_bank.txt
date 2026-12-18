@@ -247,4 +247,4 @@ wait 100
 shot bank_wt_osc3.png
 sysex F07D534608F7
 wait 300
-expect nfactory 256
+expect nfactory 176

@@ -1691,7 +1691,7 @@ expect user_saved 9
 expect user_tables 8
 reboot
 wait 800
-expect patch 264
+expect patch 184
 expect limited 0
 tap GLO
 wait 100

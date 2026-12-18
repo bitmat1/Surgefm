@@ -102,9 +102,12 @@ For each one:
    voices of the test preset at 60 %); heard by the owner (2026-12-18): sounds great.
    The factory bank is unchanged: Surge's factory patches have one String patch (07 The Prelude, LIMITED by its
    LFOs); the 131 others are third-party (the librarian can send them).
-4. **Twist:** Plaits (MIT), from flash, with a small 48 to 44.1 kHz resampler in place of Surge's Lanczos. Its
-   wavetable engine plays SurgeFM's wavetables, not Plaits' 100 KB tables; the speech engines are optional. Cap its
-   voices at 2 to 4 after measuring.
+4. **Twist** (2026-12-18, not yet tried on the FM-1): Plaits in C, all from flash (PLAN.md S2's table). Every engine
+   matches Plaits' C++ sample for sample (`host/twist/build.sh`, `build/twist_test`); 19 test presets
+   (`osc_twist_*`) close to Surge's. Its wavetable engine is not played (Plaits' 100 KB of waves: no room), the
+   first stands in, LIMITED. Its flash: 84 KB (code 46, tables 37), paid for by a smaller built-in bank (176
+   patches, tables at 256 samples: the sent bank keeps 512). The debug log's "twist avg N max M" (tenths of a %):
+   an oscillator's block, and its longest (a note's start). The voice limit's first guess: 6144 (about 20 %).
 
 **Done when** each oscillator has passed its comparisons and the owner has heard it. Its row in PLAN.md and in the
 README's "missing" list then moves to "ported".

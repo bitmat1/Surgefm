@@ -17,6 +17,7 @@
  * Unison follows sst-basic-blocks' UnisonSetup (detune spread, pan law, 1/sqrt(n)), at most SFM_UNI voices; drift is
  * its DriftLFO. Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes Johanson, Vember Audio). */
 #include "sfm_dsp.h"
+#include "sfm_tw_voice.h"
 
 #define PI2 6.28318530718f
 
@@ -25,12 +26,12 @@ int osc_played_type(int t, int has_table)
     switch (t) {
     case OT_CLASSIC: case OT_SINE: case OT_FM2: case OT_FM3: case OT_MODERN: case OT_SHNOISE: case OT_ALIAS:
         return t;
-    case OT_WAVETABLE: case OT_WINDOW: case OT_STRING:
-        return has_table ? t : OT_CLASSIC;
+    case OT_WAVETABLE: case OT_WINDOW: case OT_STRING: case OT_TWIST:
+        return has_table ? t : OT_CLASSIC;  /* (String, Twist: their state in the arena) */
     case OT_AUDIOIN:
         return -1;                      /* no audio input: silent */
     default:
-        return OT_CLASSIC;              /* wavetable, window, string, twist, alias: a saw stands in (LIM_*) */
+        return OT_CLASSIC;              /* a saw stands in */
     }
 }
 
@@ -141,9 +142,15 @@ __attribute__((noinline)) static void win_start(sfm_osc_t *o, sfm_oscp_t q, int 
     }
 }
 
+/* String and Twist play with their state in the arena, a wavetable type with its table */
+int osc_has(int t, sfm_oscp_t q)
+{
+    return t == OT_STRING ? q.str != 0 : t == OT_TWIST ? q.tw != 0 : q.wt && q.wt->t;
+}
+
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
 {
-    int i, retrig = q.p[O_RETRIGGER] > 0.5f, t = osc_played_type((int)q.p[O_TYPE], (int)q.p[O_TYPE] == OT_STRING ? q.str != 0 : q.wt && q.wt->t);
+    int i, retrig = q.p[O_RETRIGGER] > 0.5f, t = osc_played_type((int)q.p[O_TYPE], osc_has((int)q.p[O_TYPE], q));
     (void)pitch;
     o->type = t;
     o->n = uni_count(t, q);
@@ -181,6 +188,8 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
         SFM_FAR(win_start)(o, q, retrig);
     if (t == OT_STRING && q.str)
         q.str->fresh = 2;               /* (excited on its first block, which knows the pitch) */
+    if (t == OT_TWIST && q.tw)
+        q.tw->fresh = 2;                /* (started on its first block, which knows the pitch) */
 }
 
 /* DriftLFO::next (sst-basic-blocks OscillatorDriftUnisonCharacter.h): heavily filtered noise, about +-0.5 */
@@ -1169,6 +1178,7 @@ enum { SD_ONEX = 2, SD_TWOX = 4, SD_ZOH = 8, SD_LIN = 16, SD_SINC = 32, SD_FIXED
 #define STR_MASK (STR_LINE - 1)
 uint32_t (*sfm_osc_clock)(void);
 uint32_t sfm_str_tk[3], sfm_str_n, sfm_str_pk;
+uint32_t sfm_tw_tk, sfm_tw_n, sfm_tw_pk;   /* (debugging) Twist's time: its blocks' sum, how many, the longest */
 #define STR_MIN 4.0f                    /* the sinc's half width: a line's shortest read */
 #define STR_MAX ((float)(STR_LINE - 8))
 #define STR_NOISE 0.70710678f            /* Surge's noise spreads over 44.1 kHz at its 2x rate, half of it above ours */
@@ -1532,6 +1542,38 @@ SFM_HOT __attribute__((noinline)) static void run_string(sfm_osc_t *o, sfm_oscp_
     }
 }
 
+/* ---------------------------------------------------------------- Twist (TwistOscillator.cpp, Plaits: sfm_tw_voice.c),
+ * all of it flash code: its parameters as Surge's wrapper reads them */
+__attribute__((noinline)) static void run_twist(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo,
+                                                const float *fm, float fmdepth, float *L, float *R)
+{
+    tw_in_t in;
+    int e = (int)q.p[O_P0];
+    uint32_t t0 = sfm_osc_clock ? sfm_osc_clock() : 0u;
+    in.engine = e < 0 ? 0 : e > 15 ? 15 : e;
+#ifndef TW_WAVES
+    if (in.engine == 5)                 /* (Plaits' 192 waves are not in the image: LIM_OSC, the first engine stands in) */
+        in.engine = 0;
+#endif
+    in.lpg_on = !(q.fl[O_P5] & PF_DEACT);
+    in.stereo_aux = (q.fl[O_P4] & PF_EXT) != 0;
+    in.fm = fm != 0;
+    in.gate = q.gate;
+    o->u[0].drift = o->u[0].drift * (1.0f - 0.00001f) + rand11() * 0.00001f;   /* (drift_next: RAM code) */
+    in.note = pitch + drift * o->u[0].drift * 316.227766f;
+    in.harmonics = q.p[O_P1], in.timbre = q.p[O_P2], in.morph = q.p[O_P3], in.aux_mix = q.p[O_P4];
+    in.lpg_col = q.p[O_P5], in.lpg_dec = q.p[O_P6], in.fm_depth = fmdepth;
+    if (q.tw->fresh == 2)
+        tw_start(q.tw, &in, q.p[O_RETRIGGER] > 0.5f, rand01());
+    tw_block(q.tw, &in, fm, L, stereo ? R : 0, BLK);
+    if (sfm_osc_clock) {
+        uint32_t d = (sfm_osc_clock() - t0) & 0xFFFFFFu;
+        sfm_tw_tk += d, sfm_tw_n++;
+        if (d > sfm_tw_pk)
+            sfm_tw_pk = d;
+    }
+}
+
 SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R)
 {
@@ -1563,6 +1605,10 @@ SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
         break;
     case OT_STRING:
         run_string(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
+        break;
+    case OT_TWIST:
+        if (q.tw)
+            SFM_FAR(run_twist)(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
         break;
     default:
         break;                          /* silent */

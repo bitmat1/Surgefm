@@ -9,7 +9,7 @@ import surgepy
 INIT = "/Library/Application Support/Surge XT/patches_factory/Templates/Init Saw.fxp"
 
 # Surge's enums (SurgeStorage.h, FilterConfiguration.h, Effect.h), as SurgeFM's sfm_patch.h has them
-OSC = dict(classic=0, sine=1, wavetable=2, shnoise=3, fm3=5, fm2=6, window=7, modern=8, string=9, alias=11)
+OSC = dict(classic=0, sine=1, wavetable=2, shnoise=3, fm3=5, fm2=6, window=7, modern=8, string=9, twist=10, alias=11)
 FT = dict(lp12=1, lp24=2, ladder=3, hp12=4, hp24=5, bp12=6, notch=7, comb=8, snh=9)
 WS = dict(soft=1, hard=2, asym=3, sine=4, digital=5)
 FBC = dict(serial1=0, serial2=1, serial3=2, dual1=3, dual2=4, stereo=5, ring=6, wide=7)
@@ -45,6 +45,24 @@ def variants():
     v += [("osc_string_bowed", st + [(o1 + ["p", 0], 7.0), (o1 + ["p", 1], 0.6)])]
     v += [("osc_string_pink", st + [(o1 + ["p", 0], 8.0), (o1 + ["p", 1], 0.7), (o1 + ["p", 6], -0.3)])]
     v += [("osc_string_lowexc", st + [(o1 + ["p", 1], 0.3), (o1 + ["p", 4], 0.5)])]
+    tw = [(o1 + ["type"], float(OSC["twist"]))]       # Twist: p0 engine, p1-p3 harmonics, timbre, morph (-1..1),
+    lpg = [(o1 + ["p", 5], "on"), (o1 + ["p", 5], 0.5), (o1 + ["p", 6], 0.5)]   # p4 aux mix, p5-p6 the LPG
+    hm = lambda h, t, m: [(o1 + ["p", 1], h), (o1 + ["p", 2], t), (o1 + ["p", 3], m)]
+    v += [("osc_twist", tw)]
+    v += [("osc_twist_ws", tw + [(o1 + ["p", 0], 1.0)] + hm(0.2, 0.4, -0.3))]
+    v += [("osc_twist_fm", tw + [(o1 + ["p", 0], 2.0)] + hm(0.1, 0.3, 0.2))]
+    v += [("osc_twist_formant", tw + [(o1 + ["p", 0], 3.0)] + hm(-0.2, 0.3, 0.5))]
+    v += [("osc_twist_harmonic", tw + [(o1 + ["p", 0], 4.0)] + hm(0.3, -0.2, 0.4))]
+    v += [("osc_twist_chords", tw + [(o1 + ["p", 0], 6.0)] + hm(0.1, 0.2, 0.0))]
+    v += [("osc_twist_speech", tw + [(o1 + ["p", 0], 7.0)] + hm(-0.5, 0.0, 0.3))]
+    v += [("osc_twist_swarm", tw + [(o1 + ["p", 0], 8.0)] + hm(-0.3, 0.2, 0.4))]
+    v += [("osc_twist_noise", tw + [(o1 + ["p", 0], 9.0)] + hm(0.0, 0.3, 0.2))]
+    v += [("osc_twist_particle", tw + [(o1 + ["p", 0], 10.0)] + hm(-0.4, 0.2, 0.3))]
+    v += [("osc_twist_string", tw + [(o1 + ["p", 0], 11.0)] + hm(-0.2, 0.3, 0.4))]
+    v += [("osc_twist_stereo", tw + [(o1 + ["p", 0], 1.0), (o1 + ["p", 4], "ext"), (o1 + ["p", 4], 0.3)])]
+    v += [("osc_twist_lpg", tw + lpg)]
+    for e, n in ((11, "string"), (12, "modal"), (13, "kick"), (14, "snare"), (15, "hihat"), (2, "fm")):
+        v += [(f"osc_twist_{n}_lpg", tw + [(o1 + ["p", 0], float(e))] + hm(0.0, 0.2, 0.3) + lpg)]
     al = [(o1 + ["type"], float(OSC["alias"]))]      # Alias: p0 wave, p1 wrap, p2 mask, p3 threshold, p4 bits
     v += [("osc_alias_sine", al)]
     v += [("osc_alias_ramp_mask", al + [(o1 + ["p", 0], 1.0), (o1 + ["p", 2], 0.3), (o1 + ["p", 3], 0.6)])]
@@ -98,7 +116,12 @@ def main(out):
         for first in (True, False):     # types first: a new type sets its own parameters' defaults as the engine runs
             for path, val in sets:
                 if (path[-1] == "type") == first:
-                    s.setParamVal(param(patch, path), val)
+                    if val == "on":     # (a deactivatable parameter turned on, an extendable one extended)
+                        s.setDeactivated(param(patch, path), False)
+                    elif val == "ext":
+                        s.setExtend(param(patch, path), True)
+                    else:
+                        s.setParamVal(param(patch, path), val)
             for _ in range(8):
                 s.process()
             patch = s.getPatch()        # (the parameters' names and ranges as the new types have them)

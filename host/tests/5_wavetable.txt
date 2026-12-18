@@ -28,10 +28,10 @@ wait 60
 tap SAVE
 wait 300
 expect user_saved 1
-expect patch 256
+expect patch 176
 reboot
 wait 800
-expect patch 256
+expect patch 176
 tap SEL
 wait 100
 shot wavetable_user_osc.png

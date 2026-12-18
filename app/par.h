@@ -37,6 +37,19 @@ static const char *const N_WIN[] = {"TRIANGLE", "COSINE", "BLEND 1", "BLEND 2", 
 static const char *const N_STRX[] = {"BURST NOISE", "BURST PINK", "BURST SINE", "BURST TRI", "BURST RAMP",
                                      "BURST SQUARE", "BURST SWEEP", "NOISE", "PINK NOISE", "SINE", "TRIANGLE", "RAMP",
                                      "SQUARE", "SWEEP", "AUDIO IN", "SCENE A"};   /* (stringosc_excitation_name) */
+static const char *const N_TWIST[] = {"WAVEFORMS", "WAVESHAPER", "2-OP FM", "FORMANT/PD", "HARMONIC", "WAVETABLE",
+                                      "CHORDS", "VOWEL/SPEECH", "GRAIN CLOUD", "FILT NOISE", "PARTICLES",
+                                      "INHARM STRING", "MODAL RESO", "ANALOG KICK", "ANALOG SNARE", "ANALOG HIHAT"};
+/* Twist's parameters 1-4, by engine (TwistOscillator.cpp engineLabels) */
+static const char *const N_TWP[16][4] = {
+    {"DETUNE", "SQUARE SHAPE", "SAW SHAPE", "SYNC"}, {"WAVESHAPER", "FOLD", "ASYMMETRY", "VARIATION"},
+    {"RATIO", "AMOUNT", "FEEDBACK", "SUB"}, {"RATIO/TYPE", "FORMANT", "SHAPE", "PD"},
+    {"BUMP", "PEAK", "SHAPE", "ORGAN"}, {"BANK", "MORPH X", "MORPH Y", "LO-FI"},
+    {"TYPE", "INVERSION", "SHAPE", "ROOT"}, {"SPEAK", "SPECIES", "SEGMENT", "RAW"},
+    {"PITCH RANDOM", "GRAIN DENSITY", "GRAIN LENGTH", "SINE"}, {"TYPE", "CLOCK FREQ", "RESONANCE", "DUAL PEAK"},
+    {"FREQ RANDOM", "DENSITY", "FILTER TYPE", "RAW"}, {"INHARMONICITY", "BRIGHTNESS", "DECAY TIME", "EXCITER"},
+    {"MATERIAL", "BRIGHTNESS", "DECAY TIME", "EXCITER"}, {"SHARPNESS", "BRIGHTNESS", "DECAY TIME", "VARIATION"},
+    {"TONE<>NOISE", "MODEL", "DECAY TIME", "VARIATION"}, {"TONE<>NOISE", "LOW CUT", "DECAY TIME", "VARIATION"}};
 static const char *const N_POLY[] = {"POLY", "MONO", "MONO ST", "MONO FP", "MONO ST+FP", "LATCH"};
 static const char *const N_FM[] = {"OFF", "2 > 1", "3 > 2 > 1", "2 + 3 > 1"};
 static const char *const N_ROUTE[] = {"FILTER 1", "BOTH", "FILTER 2"};
@@ -118,6 +131,14 @@ static par_t par_scene(const float *sc, int i)
         const char *const *nm = t == OT_CLASSIC ? CL : t == OT_MODERN ? MO : t == OT_SINE ? SI : t == OT_FM2 ? F2
                               : t == OT_FM3 ? F3 : t == OT_SHNOISE ? SH : t == OT_WAVETABLE ? WT
                               : t == OT_ALIAS ? AL : t == OT_WINDOW ? WI : t == OT_STRING ? ST : OT;
+        static const char *TW[7] = {"ENGINE", "", "", "", "", "LPG RESPONSE", "LPG DECAY"};
+        if (t == OT_TWIST) {
+            int e = (int)sc[S_OSC + o * O_N + O_P0], j;
+            e = e < 0 ? 0 : e > 15 ? 15 : e;
+            for (j = 0; j < 4; j++)
+                TW[j + 1] = N_TWP[e][j];
+            nm = TW;
+        }
         switch (k) {
         case O_TYPE: p.name = "TYPE", p.lo = 0, p.hi = 11, p.fmt = FM_LIST, p.n = 12, p.names = N_OSC; break;
         case O_OCTAVE: p.name = "OCTAVE", p.lo = -3, p.hi = 3, p.fmt = FM_OCT; break;
@@ -128,7 +149,12 @@ static par_t par_scene(const float *sc, int i)
         default: {
             int j = k - O_P0;
             p.name = nm[j];
-            if (t == OT_STRING) {       /* (StringOscillator.cpp init_ctrltypes) */
+            if (t == OT_TWIST) {        /* (TwistOscillator.cpp init_ctrltypes; 1-4 bipolar, as stored) */
+                if (j == 0)
+                    p.hi = 15, p.fmt = FM_LIST, p.n = 16, p.names = N_TWIST;
+                else if (j <= 4)
+                    p.lo = -1, p.fmt = FM_BIP;
+            } else if (t == OT_STRING) {       /* (StringOscillator.cpp init_ctrltypes) */
                 if (j == 0)
                     p.hi = 15, p.fmt = FM_LIST, p.n = 16, p.names = N_STRX;
                 else if (j == 4)

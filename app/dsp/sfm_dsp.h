@@ -169,15 +169,19 @@ typedef struct {
     const uint8_t *atab;                /* Alias: its additive wave (256 samples, sfm.c alias_tab) */
     const uint8_t *mem[3];              /* Alias's "memory" waves: the scene's values, its step sequences, the patch */
     sfm_str_t *str;                     /* String: its strings (0: none, Classic stands in) */
+    struct tw_state *tw;                /* Twist: its Plaits voice (sfm_tw_voice.h; 0: none, Classic stands in) */
+    int gate;                           /* the voice's key is held (Twist's LPG) */
 } sfm_oscp_t;
 
 /* (debugging) String's time: its block's setup and its note's start (flash), its sample loop; sums and blocks */
 extern uint32_t (*sfm_osc_clock)(void);
 extern uint32_t sfm_str_tk[3], sfm_str_n, sfm_str_pk;
+extern uint32_t sfm_tw_tk, sfm_tw_n, sfm_tw_pk;   /* (debugging) Twist's blocks: their sum, how many, the longest */
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch);
 /* BLK samples into L (and R when stereo). fm: the modulating signal (0 for none) at depth (Surge's linear depth) */
 void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm, float fmdepth,
              float *L, float *R);
+int osc_has(int t, sfm_oscp_t q);
 int osc_played_type(int surge_type, int has_table);   /* the type SurgeFM plays for a Surge type (has_table: its
                                                          wavetable, or String's lines) */
 float osc_sine_shape(int mode, float s, float c);   /* the sine oscillator's shape mode from sin and cos */

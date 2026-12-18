@@ -524,6 +524,16 @@ static void edit(int e, int32_t d)
                 sfm_patch.dt[id - O_TYPE + O_P0 + k] = 0;
             sfm_patch.dt[id - O_TYPE + O_P1] = 2u | 32u, sfm_patch.dt[id - O_TYPE + O_P6] = 64u;
         }
+        if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
+            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && (int)v == OT_TWIST && (int)sfm_patch.v[id] != OT_TWIST) {
+            static const float td[7] = {0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f};
+            int k;                      /* a new Twist: Surge's defaults (TwistOscillator.cpp init_default_values: its
+                                           LPG off, its aux mix mono) */
+            for (k = 0; k < 7; k++)
+                sfm_patch.v[id - O_TYPE + O_P0 + k] = td[k], sfm_patch.fl[id - O_TYPE + O_P0 + k] = 0,
+                sfm_patch.dt[id - O_TYPE + O_P0 + k] = 0;
+            sfm_patch.fl[id - O_TYPE + O_P5] = PF_DEACT;
+        }
         sfm_patch.v[id] = v;            /* one float: the render reads it at its next block */
         sfm_edited();
         if (structural(id))
@@ -1095,7 +1105,8 @@ static void pic_osc(int o)
         ui.dirty_main = 1;
         return;
     }
-    if ((int)sfm_patch.v[at + O_TYPE] == OT_STRING) {   /* (its strings live in the arena, a voice's: none here) */
+    if ((int)sfm_patch.v[at + O_TYPE] == OT_STRING || (int)sfm_patch.v[at + O_TYPE] == OT_TWIST) {
+        /* (String's strings and Twist's Plaits live in the arena, a voice's: none here) */
         for (k = 0; k < 240; k++)
             pic[k] = -1;
         return;
@@ -1625,7 +1636,10 @@ static void draw_main(void)
             if (ui.page == PG_FILT && pic[0] < 0)
                 cv_text(70, HEAD_H + 60, &FONT_XS, "NO RESPONSE TO DRAW", S_LABEL);
             if (ui.page == PG_OSC && pic[0] < 0)
-                cv_text(62, HEAD_H + 60, &FONT_XS, "A STRING: NO PICTURE", S_LABEL);
+                cv_text((int)sfm_patch.v[SFM_SC(ui.scene) + S_OSC + ui.sub[PG_OSC] * O_N + O_TYPE] == OT_TWIST ? 66 : 62,
+                        HEAD_H + 60, &FONT_XS,
+                        (int)sfm_patch.v[SFM_SC(ui.scene) + S_OSC + ui.sub[PG_OSC] * O_N + O_TYPE] == OT_TWIST
+                            ? "A TWIST: NO PICTURE" : "A STRING: NO PICTURE", S_LABEL);
             if (ui.page == PG_OSC &&
                 SFM_OSC_TABLE((int)sfm_patch.v[SFM_SC(ui.scene) + S_OSC + ui.sub[PG_OSC] * O_N + O_TYPE])) {   /* its table: place, size, a patch with it */
                 sfm_wt_t w;

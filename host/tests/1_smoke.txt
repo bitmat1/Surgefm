@@ -1,7 +1,7 @@
 # SurgeFM in fm1-base's host simulator: the factory bank, every page drawn, a chord recorded, a patch saved
 # (./build.sh --host && app/build/host/surgefm_host host/tests/1_smoke.txt build/host)
 wait 600
-expect nfactory 256
+expect nfactory 176
 expect page 0
 shot browser.png
 wav init_chord.wav
@@ -86,12 +86,12 @@ shot save.png
 tap SAVE
 wait 300
 expect user_saved 1
-expect patch 256
+expect patch 176
 shot saved.png
 reboot
 wait 800
 expect user_saved 1
-expect patch 256
+expect patch 176
 # HOME on the browser: the factory bank again; a second user patch: the next empty slot (user 2, the same store
 # object as user 1); both kept across a reboot
 expect bank 1
@@ -105,16 +105,16 @@ wait 60
 tap SAVE
 wait 300
 expect user_saved 2
-expect patch 257
+expect patch 177
 reboot
 wait 800
 expect user_saved 2
-expect patch 257
+expect patch 177
 expect bank 1
 expect view_n 60
 turn PRESET -1
 wait 200
-expect patch 256
+expect patch 176
 shot user1_again.png
 turn ALGO 1
 wait 100

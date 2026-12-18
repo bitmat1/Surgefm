@@ -622,8 +622,11 @@ void sfm_patch_limits(sfm_patch_t *p)
             if (SFM_OSC_TABLE(t) && p->wt[sc][i].crc && o[O_P6] > 4.0f)
                 lim |= LIM_UNISON;
             else if (t != OT_CLASSIC && t != OT_SINE && t != OT_FM2 && t != OT_FM3 && t != OT_MODERN &&
-                     t != OT_SHNOISE && t != OT_WAVETABLE && t != OT_ALIAS && t != OT_WINDOW && t != OT_STRING)
+                     t != OT_SHNOISE && t != OT_WAVETABLE && t != OT_ALIAS && t != OT_WINDOW && t != OT_STRING &&
+                     t != OT_TWIST)
                 lim |= LIM_OSC;
+            if (t == OT_TWIST && (int)o[O_P0] == 5)
+                lim |= LIM_OSC;             /* (Twist's wavetable engine: Plaits' waves are not kept, its first stands in) */
             if (t == OT_STRING && (int)o[O_P0] == 15)
                 lim |= LIM_OSC;             /* (String excited by scene A: not played, the string stays silent) */
             if ((t == OT_CLASSIC || t == OT_MODERN || t == OT_SINE || t == OT_ALIAS) && o[O_P6] > 4.0f)
