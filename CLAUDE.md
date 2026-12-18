@@ -34,7 +34,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 - **The Twist oscillator** (phase 3's last; not yet tried on the FM-1): Plaits (MIT) in C, all flash code:
   `sfm_tw_osc.c`, `sfm_tw_eng.c`, `sfm_tw_speech.c`, `sfm_tw_voice.c` (Plaits' voice and Surge's wrapper, its resampler),
   tables `app/tools/plaits_tables.py` → `sfm_twist_tab.c` (`--waves` adds Plaits' 192 waves under `TW_WAVES`, which only
-  `host/twist` uses: not in the image, so engine 5 plays engine 0, LIMITED). `host/twist/build.sh` builds `build/twist_test`: every engine against
+  `host/twist` uses: not in the image, so engine 5 plays engine 0, LIMITED). `host/tests/13_twist.txt` sends two test presets and plays them; `host/twist/build.sh` builds `build/twist_test`: every engine against
   Plaits' own C++ (Surge's copy in `build/surge/libs/eurorack`), sample for sample. A voice's Plaits (`tw_state_t`,
   19.5 KB) is in the arena where String's strings are (`str_mem`, either by the voice's scene's type, `osc_mem`); the
   first block starts it (`tw_start`: at most 192 samples of Surge's thrown-away cycles, the envelopes alone the rest).
