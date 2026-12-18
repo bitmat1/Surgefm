@@ -182,6 +182,7 @@ int sfm_needs_input(const sfm_patch_t *p);
 
 /* the stored form: a header, then the values that differ from the defaults. 0 = too big for n */
 uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n);
+uint32_t sfm_patch_no_author(uint8_t *pk, uint32_t n);   /* without its creator: its new length */
 int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n);   /* 0 ok */
 /* a packed patch's wavetables' CRCs, read in place (crc[scene * 3 + oscillator], 0 none): how many */
 int sfm_patch_wt_crcs(const uint8_t *in, uint32_t n, uint32_t crc[6]);

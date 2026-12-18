@@ -1,7 +1,7 @@
 # SurgeFM in fm1-base's host simulator: the factory bank, every page drawn, a chord recorded, a patch saved
 # (./build.sh --host && app/build/host/surgefm_host host/tests/1_smoke.txt build/host)
 wait 600
-expect nfactory 176
+expect nfactory 64
 expect page 12
 shot perform.png
 tap HOME
@@ -9,6 +9,9 @@ wait 60
 expect page 0
 expect cat 255
 shot browser.png
+spin PRESET 52
+wait 400
+expect patch 52
 wav init_chord.wav
 key 0 down
 key 4 down
@@ -21,11 +24,18 @@ key 7 up
 wait 1500
 wavstop
 expect peak_db_min -40
-# the next patches, then a category on (ALL, FAVOURITES, then the factory's)
+# the next patches, then a category on (ALL, FACTORY, USER, FAVOURITES, then the sounds')
 turn PRESET 5
 wait 100
 expect bank 0
 expect in_view 1
+turn ALGO 1
+wait 100
+expect cat 251
+expect view_n 64
+turn ALGO 1
+wait 100
+expect cat 252
 turn ALGO 1
 wait 100
 expect cat 253
@@ -87,12 +97,18 @@ wait 60
 tap GLO
 wait 60
 shot global.png
-# scene B, and back
-tap PLAY
+# scene B, and back: SEL held (the page as it was)
+expect page 6
+press SEL
+wait 700
+release SEL
 wait 60
 expect scene 1
+expect page 6
 shot scene_b.png
-tap PLAY
+press SEL
+wait 700
+release SEL
 wait 60
 expect scene 0
 # save to user slot 1: the browser then shows it there
@@ -103,12 +119,12 @@ shot save.png
 tap SAVE
 wait 300
 expect user_saved 1
-expect patch 176
+expect patch 64
 shot saved.png
 reboot
 wait 800
 expect user_saved 1
-expect patch 176
+expect patch 64
 # HOME on the list: the Perform page; again, the list (USER: the saved patch); ALGO on to ALL, a factory patch; a
 # second user patch: the next empty slot (user 2, the same store object as user 1), SAVE again: a favourite; both
 # kept across a reboot
@@ -124,12 +140,16 @@ expect page 12
 tap HOME
 wait 100
 expect page 0
-turn ALGO -1
+turn ALGO 1
+wait 100
+turn ALGO 1
 wait 100
 expect cat 252
 expect in_view 1
 shot user_cat.png
-turn ALGO 1
+turn ALGO -1
+wait 100
+turn ALGO -1
 wait 100
 expect cat 255
 turn PRESET 1
@@ -140,7 +160,7 @@ wait 60
 tap SAVE
 wait 300
 expect user_saved 2
-expect patch 177
+expect patch 65
 expect fav 0
 tap SAVE
 wait 100
@@ -151,23 +171,27 @@ wait 3500
 reboot
 wait 800
 expect user_saved 2
-expect patch 177
+expect patch 65
 expect bank 1
 expect fav 1
 expect page 12
 tap HOME
 wait 60
 expect cat 255
-expect view_n 178
+expect view_n 66
 turn PRESET -1
 wait 200
-expect patch 176
+expect patch 64
 shot user1_again.png
+turn ALGO 1
+wait 100
+turn ALGO 1
+wait 100
 turn ALGO 1
 wait 100
 expect cat 253
 expect view_n 1
-expect patch 177
+expect patch 65
 shot fav_cat.png
 turn ALGO 1
 wait 100

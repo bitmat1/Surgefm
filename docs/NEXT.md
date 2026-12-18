@@ -33,6 +33,15 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
   step sequencer page (ALGO the LFO; SEQ held makes it one). The librarian's bank starts empty and takes only what fits
   the sent bank (`web/patch_sizes.js`), exports .fxp files, and double-click plays again; `web/index.html` is new.
   **Flash: 672 B free** — the next UI feature needs room first (a bigger app slot, or fewer built-in patches).
+- **Phase 4's third build** (2026-12-18, host simulator only): SEQ a note sequencer (keys enter notes; K2 REST,
+  ACCENT, SUSTAIN, NOTE; K3 length, K4 rate; PLAY starts and stops it); SEL held switches scene A/B; Surge's LFO step
+  editor is the LFO page's fifth row; Perform shows the name and targets in orange, the creator and the voices;
+  Global's PITCH is POLY LIMIT in poly mode. The creator is stored (record 12), so the built-in bank is 168 patches
+  (2.5 KB flash free).
+- **The 64-patch built-in bank** (2026-12-18): every factory patch rendered by SurgeFM and by Surge
+  (`host/compare/bank_scores.sh`, 616), timed (`host/cost_test.c`), and 64 picked (`bank_pick.py`: the 3 closest
+  of each category, 8 cheap 8-voice ones, the closest of the rest; none LIMITED). 41 KB with tables at 512 samples:
+  **91.7 KB of flash free**. Not yet heard on the FM-1: ask the owner how they sound and how many voices they get.
 
 **Rules for every phase**
 - Every device check must say `ok`, and the host tests must pass.

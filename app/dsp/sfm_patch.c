@@ -668,6 +668,7 @@ void sfm_patch_limits(sfm_patch_t *p)
  *   0x08 step(u8) value(i8), 0x09 step(u8) value(f32)   the same, the key as a step up from the last value record's
  *   0x0A scene*3+osc(u8) crc(u32) size frames flags(u16 each) off(u32)   an oscillator's wavetable
  *   0x0B scene*3+osc(u8) 16 x amp(i8)  the Alias oscillator's partials that differ from the default
+ *   0x0C n(u8) author(n bytes, then 0)  who made it (Surge's meta "author")
  *   0x00 end */
 static void w8(uint8_t **o, uint32_t v) { *(*o)++ = (uint8_t)v; }
 static void w16(uint8_t **o, uint32_t v) { w8(o, v & 0xFF); w8(o, v >> 8); }
@@ -793,6 +794,15 @@ uint32_t sfm_patch_pack(const sfm_patch_t *p, uint8_t *out, uint32_t n)
         for (k = 0; k < 12; k++)
             w8(&o, (uint8_t)p->macro_label[i][k]);
     }
+    for (k = 0; k < 23 && p->author[k]; k++)
+        ;
+    if (k) {                            /* who made it */
+        ROOM(3 + k);
+        w8(&o, 12), w8(&o, (uint32_t)k);
+        for (i = 0; i < k; i++)
+            w8(&o, (uint8_t)p->author[i]);
+        w8(&o, 0);
+    }
     w8(&o, 0);
 #undef ROOM
     out[4] = (uint8_t)((o - out) & 0xFF);
@@ -902,6 +912,14 @@ int sfm_patch_unpack(sfm_patch_t *p, const uint8_t *in, uint32_t n)
             }
             b += 16;
             break;
+        case 12:
+            if (b + 2 > end || b + 3 + b[1] > end)
+                return -1;
+            for (k = 0; k < b[1] && k < 23; k++)
+                p->author[k] = (char)b[2 + k];
+            p->author[k] = 0;
+            b += 3 + b[1];
+            break;
         case 11:
             if (b + 18 > end)
                 return -1;
@@ -950,6 +968,38 @@ int sfm_needs_input(const sfm_patch_t *p)
     return 0;
 }
 
+/* a packed patch without its creator (record 12): its new length (n as it was when it has none) */
+uint32_t sfm_patch_no_author(uint8_t *pk, uint32_t n)
+{
+    uint8_t *b, *end;
+    uint32_t total, k, len;
+    int i;
+    if (n < 8 || pk[0] != 'S' || pk[1] != 'F' || pk[2] != 'P' || pk[3] != '1' || (total = r16(pk + 4)) > n)
+        return n;
+    end = pk + total;
+    b = pk + 6;
+    for (i = 0; i < 2; i++) {
+        while (b < end && *b)
+            b++;
+        b++;
+    }
+    while (b < end && *b) {
+        static const uint8_t LEN[12] = {0, 7, 6, 11, 43, 19, 7, 4, 3, 6, 16, 18};
+        len = *b < 12 ? LEN[*b] : *b == 12 && b + 1 < end ? 3u + b[1] : 0u;
+        if (!len || b + len > end)
+            return n;
+        if (*b == 12) {
+            for (k = 0; b + len + k < end; k++)
+                b[k] = b[len + k];
+            total -= len;
+            pk[4] = (uint8_t)total, pk[5] = (uint8_t)(total >> 8);
+            return total;
+        }
+        b += len;
+    }
+    return n;
+}
+
 int sfm_patch_wt_crcs(const uint8_t *in, uint32_t n, uint32_t crc[6])
 {
     const uint8_t *b = in, *end;
@@ -983,6 +1033,7 @@ int sfm_patch_wt_crcs(const uint8_t *in, uint32_t n, uint32_t crc[6])
         case 6: len = 7; break;
         case 10: len = 16; break;
         case 11: len = 18; break;
+        case 12: len = b + 1 < end ? 3 + b[1] : 1000; break;
         default: return k;
         }
         if (b + len > end)

@@ -58,19 +58,23 @@
 /* ================================================================ the patches */
 static sfm_patch_t stage PLAT_POOL;     /* the patch the render copies next (sfm_load): unchanged until it has */
 static sfm_fxp_t fxp PLAT_POOL;
-static const uint8_t *bank;             /* the factory bank (resource region), 0 without one */
+static const uint8_t *bank;             /* the imported bank (the librarian's, "the sent bank"), 0 none */
 static uint32_t bank_len;
-static uint32_t bank_n;
+static uint32_t bank_n;                 /* the list's: the built-in bank's (fb_n) then the imported one's (ib_n) */
+static uint32_t fb_n, ib_n;
 static char user_name[SFM_USER_N][32] PLAT_POOL;  /* "" empty */
 /* The browser shows one category at a time: ALL (the factory patches and the user patches saved), FAVOURITES (user
  * patches marked so), each factory category, USER (every user slot). Categories are numbered as first met; pcat holds
  * each patch's. */
-#define BANK_MAX 320
+#define BANK_MAX 384                    /* the built-in 64 and an imported bank's 320 */
 #define NCAT 48
 #define CAT_ALL 0xFFu
 #define CAT_NONE 0xFEu                  /* an empty user slot */
 #define CAT_FAV 0xFDu
 #define CAT_USER 0xFCu
+#define CAT_FACT 0xFBu                  /* the built-in bank */
+#define CAT_IMP 0xFAu                   /* the imported bank */
+#define CAT_SPECIAL(c) ((c) >= CAT_IMP && (c) != CAT_NONE)
 static char cat_name[NCAT][24] PLAT_POOL;
 static int ncat;
 static uint8_t pcat[BANK_MAX + SFM_USER_N] PLAT_POOL;
@@ -150,30 +154,30 @@ static const uint8_t *cb_bank(uint32_t *len)   /* the committed sent bank, 0 non
     return p;
 }
 
+static uint32_t bank_count(const uint8_t *p, uint32_t len)   /* a bank's patches, 0 not a bank */
+{
+    uint32_t n;
+    if (!p || len < 12u || p[0] != 'S' || p[1] != 'F' || p[2] != 'B' || p[3] != '1')
+        return 0;
+    n = (uint32_t)p[4] | (uint32_t)p[5] << 8;
+    return 8u + 4u * (n + 1u) > len || bank_rd32(p + 8u + 4u * n) > len ? 0 : n;
+}
+
+/* the list: the built-in bank, then the imported one (none while one comes) */
 static void bank_init(void)
 {
-    const uint8_t *p = factory_bank;
-    uint32_t len = sizeof factory_bank;
-    {
-        uint32_t cl;
-        const uint8_t *c = cb.on ? 0 : cb_bank(&cl);
-        bank_sent = c != 0;
-        if (c)
-            p = c, len = cl;
-    }
-    bank = 0;
-    bank_n = 0;
-    if (len < 12u || p[0] != 'S' || p[1] != 'F' || p[2] != 'B' || p[3] != '1')
-        return;
-    bank_n = (uint32_t)p[4] | (uint32_t)p[5] << 8;
-    if (bank_n > BANK_MAX)
-        bank_n = BANK_MAX;
-    if (8u + 4u * (bank_n + 1u) > len || bank_rd32(p + 8u + 4u * bank_n) > len) {
-        bank_n = 0;
-        return;
-    }
-    bank = p;
-    bank_len = len;
+    uint32_t cl = 0;
+    const uint8_t *c = cb.on ? 0 : cb_bank(&cl);
+    fb_n = bank_count(factory_bank, sizeof factory_bank);
+    ib_n = bank_count(c, cl);
+    if (fb_n > BANK_MAX)
+        fb_n = BANK_MAX;
+    if (fb_n + ib_n > BANK_MAX)
+        ib_n = BANK_MAX - fb_n;
+    bank_sent = ib_n != 0;
+    bank = ib_n ? c : 0;
+    bank_len = ib_n ? cl : 0;
+    bank_n = fb_n + ib_n;
 }
 
 /* ================================================================ wavetables
@@ -354,16 +358,25 @@ static uint8_t cat_id(const char *c)
     return (uint8_t)ncat++;
 }
 
-/* the factory patch i's packed bytes */
+/* the bank list patch i is in (the built-in or the imported), its length; 0 a user slot */
+static const uint8_t *bank_of(uint32_t i, uint32_t *len)
+{
+    *len = i < fb_n ? (uint32_t)sizeof factory_bank : i < bank_n ? bank_len : 0u;
+    return i < fb_n ? factory_bank : i < bank_n ? bank : 0;
+}
+
+/* the bank patch i's packed bytes (the built-in bank's, then the imported one's) */
 static const uint8_t *bank_patch(uint32_t i, uint32_t *n)
 {
-    uint32_t a, b;
-    if (!bank || i >= bank_n)
+    uint32_t a, b, len;
+    const uint8_t *k = bank_of(i, &len);
+    if (!k)
         return 0;
-    a = bank_rd32(bank + 8u + 4u * i);
-    b = bank_rd32(bank + 12u + 4u * i);
+    i -= i < fb_n ? 0u : fb_n;
+    a = bank_rd32(k + 8u + 4u * i);
+    b = bank_rd32(k + 12u + 4u * i);
     *n = b - a;
-    return bank + a;
+    return k + a;
 }
 
 /* a packed patch's name and category, read in place */
@@ -461,7 +474,8 @@ static struct {
     uint32_t enc_at[NE];                /* each knob's last detent (its speed sets the step) */
     int hold_btn;                       /* EDIT or SEQ pressed on its own page: held HOLD_MS, its long press; -1 */
     uint32_t hold_at;
-    int step_lfo, step_cur;             /* the step sequencer page: its LFO (0-11), its step */
+    int step_cur, lstep;                /* the note sequencer's step chosen; the LFO page's steps row's */
+    int hold_pg, hold_sub;              /* SEL pressed: the page and oscillator before (SEL held: back, scene A/B) */
     int mod_on;                         /* REC: K1-K4 set the armed source's depth, not the value */
     int mod_src;                        /* the armed source (MS_*) */
     int mod_cur;                        /* the routing list's line */
@@ -640,7 +654,18 @@ static void vc_learn(uint32_t pct, int v, int two)
     if (cap != vc.cap) {
         vc.cap = cap;
         sfm_voice_cap(cap);
+        if (ui.page == PG_PERF)
+            ui.dirty_main = 1;          /* (its voices line) */
     }
+}
+
+/* the voices a chord may have now (the Perform page): one in a mono mode, else the CPU's and the patch's limit */
+static int app_voices(void)
+{
+    int pl = (int)sfm_patch.v[G_POLYLIMIT];
+    if ((int)sfm_patch.v[SFM_SC(ui.scene) + S_POLYMODE] != PM_POLY)
+        return 1;
+    return pl >= 1 && pl < vc.cap ? pl : vc.cap;
 }
 
 static void dbg_cpu(uint32_t t0, uint32_t t1, uint32_t n)
@@ -797,11 +822,15 @@ typedef struct {
     int16_t patch, scene, oct, pad;
     int16_t arp[ARP_N];                 /* the arpeggiator's settings (ui.c arp_v) */
     uint32_t fav[2];                    /* the favourite user slots ("SFS3"; "SFS2" has none) */
+    uint8_t seq_note[SEQ_STEPS], seq_type[SEQ_STEPS];   /* the note sequencer ("SFS4"; "SFS3" has none) */
+    int8_t seq_len, seq_rate, pad2[2];
 } settings_t;
 #define SET_MAGIC1 0x31534653u
 #define SET_MAGIC2 0x32534653u
-#define SET_MAGIC 0x33534653u
+#define SET_MAGIC3 0x33534653u
+#define SET_MAGIC 0x34534653u
 #define SET_SIZE2 ((int)__builtin_offsetof(settings_t, fav))
+#define SET_SIZE3 ((int)__builtin_offsetof(settings_t, seq_note))
 #define SET_SIZE1 12
 
 static void settings_touch(void) { ui.set_dirty_at = plat_ms() + 3000u; }
@@ -818,6 +847,9 @@ static void settings_save(void)
     for (int i = 0; i < ARP_N; i++)
         s.arp[i] = (int16_t)(arp_v[i] * (i == ARP_GATE ? 100.0f : 1.0f) + 0.5f);
     s.fav[0] = ui.fav[0], s.fav[1] = ui.fav[1];
+    for (int i = 0; i < SEQ_STEPS; i++)
+        s.seq_note[i] = sfm_nseq.note[i], s.seq_type[i] = sfm_nseq.type[i];
+    s.seq_len = sfm_nseq.len, s.seq_rate = sfm_nseq.rate, s.pad2[0] = s.pad2[1] = 0;
     {
         uint32_t t0 = plat_ms(), h0 = plat_flash_held();
         int r = plat_store_save(OBJ_SETTINGS, &s, sizeof s);
@@ -913,7 +945,11 @@ static int load_now(int i)
     }
     if (n && sfm_patch_unpack(&stage, p, n))
         sfm_patch_init(&stage);
-    wt_resolve(&stage, i < (int)bank_n ? bank : 0, bank_len);
+    {
+        uint32_t fl;
+        const uint8_t *from = bank_of((uint32_t)i, &fl);
+        wt_resolve(&stage, from, fl);
+    }
     ui.scene = (int)stage.v[G_SCENE_ACTIVE] == 1;
     dbg_load(i);
     sfm_load(&stage);
@@ -944,12 +980,16 @@ static void view_build(void)
         int user = i >= (int)bank_n, keep;
         if (ui.cat == CAT_ALL)
             keep = !user || user_name[i - (int)bank_n][0];
+        else if (ui.cat == CAT_FACT)
+            keep = i < (int)fb_n;
+        else if (ui.cat == CAT_IMP)
+            keep = i >= (int)fb_n && !user;
         else if (ui.cat == CAT_FAV)
             keep = is_fav(i);
         else if (ui.cat == CAT_USER)
             keep = user;
         else
-            keep = !user && pcat[i] == ui.cat;
+            keep = pcat[i] == ui.cat && (!user || user_name[i - (int)bank_n][0]);
         if (keep)
             view[view_n++] = (uint16_t)i;
     }
@@ -969,7 +1009,7 @@ static int view_pos(void)                /* ui.patch's place in the list, -1 not
  * it, else its own (a user patch: USER) */
 static void view_sync(void)
 {
-    if (ui.cat != CAT_ALL && ui.cat != CAT_FAV && ui.cat != CAT_USER && ui.cat >= NCAT)
+    if (!CAT_SPECIAL(ui.cat) && ui.cat >= NCAT)
         ui.cat = CAT_ALL;
     view_build();
     if (view_pos() < 0) {
@@ -988,28 +1028,33 @@ static void browse(int d)
     choose(view[((k % view_n) + view_n) % view_n]);
 }
 
-/* the categories in order: ALL, FAVOURITES, the factory bank's, USER; their number */
+/* the categories in order: ALL, FACTORY, IMPORTED (with an imported bank), USER, FAVOURITES, then the sounds'
+ * (the banks' and the user patches', as first met); their number */
 static int bank_cats(uint8_t *out)
 {
-    int i, k, n = 0;
+    int i, k, n = 0, s;
     out[n++] = CAT_ALL;
+    out[n++] = CAT_FACT;
+    if (ib_n)
+        out[n++] = CAT_IMP;
+    out[n++] = CAT_USER;
     out[n++] = CAT_FAV;
-    for (i = 0; i < (int)bank_n; i++) {
-        if (pcat[i] >= NCAT)
+    s = n;
+    for (i = 0; i < npatches(); i++) {
+        if (pcat[i] >= NCAT || (i >= (int)bank_n && !user_name[i - (int)bank_n][0]))
             continue;
-        for (k = 2; k < n && out[k] != pcat[i]; k++)
+        for (k = s; k < n && out[k] != pcat[i]; k++)
             ;
-        if (k == n)
+        if (k == n && n < NCAT + 5)
             out[n++] = pcat[i];
     }
-    out[n++] = CAT_USER;
     return n;
 }
 
 /* ALGO on the browser: the next category, playing its first patch unless the patch playing is in it */
 static void browse_cat(int d)
 {
-    uint8_t c[NCAT + 3];
+    uint8_t c[NCAT + 5];
     int n = bank_cats(c), k;
     for (k = 0; k < n && c[k] != ui.cat; k++)
         ;
@@ -1056,8 +1101,18 @@ static int save_user(int slot)
         const uint8_t *src[2];
         if (!other)
             on = 0;
-        if (8u + n + on > sizeof ob)
+        if (8u + n + on > sizeof ob) {  /* too big together: both without their creators (the other copied to ob's end) */
+            uint8_t *o2 = ob + sizeof ob - on;
+            for (k = 0; k < on; k++)
+                o2[k] = other[k];
+            n = sfm_patch_no_author(pk, n);
+            on = on ? sfm_patch_no_author(o2, on) : 0;
+            other = o2;
+        }
+        if (!n || 8u + n + on > sizeof ob) {
+            dlog_put("save %d: %d B beside %d B, too big", slot, (int32_t)n, (int32_t)on, 0, 0);
             return -2;                  /* the two together do not fit an object */
+        }
         len[slot & 1] = n, src[slot & 1] = pk;
         len[(slot & 1) ^ 1] = on, src[(slot & 1) ^ 1] = other;
         ob[0] = 'S', ob[1] = 'F', ob[2] = 'U', ob[3] = '2';
@@ -1226,11 +1281,15 @@ static struct {
     uint32_t next;                      /* the chunk the writer is at */
 } ex;
 
+/* "the bank" of SysEx 09, 0E, 0F (the librarian's): the imported one when there is one, else the built-in */
+static uint32_t ex_bank_n(void) { return ib_n ? ib_n : fb_n; }
+static uint32_t ex_at(int idx) { return (uint32_t)idx + (ib_n ? fb_n : 0u); }
+
 static const uint8_t *ex_packed(int which, int idx, uint32_t *n)   /* patch idx's packed bytes, 0 none */
 {
     *n = 0;
     if (which == 0)
-        return idx >= 0 && (uint32_t)idx < bank_n ? bank_patch((uint32_t)idx, n) : 0;
+        return idx >= 0 && (uint32_t)idx < ex_bank_n() ? bank_patch(ex_at(idx), n) : 0;
     if (idx < 0 || idx >= SFM_USER_N || !user_obj(idx / 2))
         return 0;
     return user_half(idx, n);
@@ -1246,7 +1305,9 @@ static int ex_begin(int which, int idx)
         return -1;
     for (o = 0; o < 6; o++) {
         sfm_wt_t *w = &fxw.wt[o / 3][o % 3];
-        if (w->crc && !wt_find1(w, which == 0 ? bank : 0, bank_len))
+        uint32_t fl = 0;
+        const uint8_t *from = which == 0 ? bank_of(ex_at(idx), &fl) : 0;
+        if (w->crc && !wt_find1(w, from, fl))
             w->crc = 0;                 /* (not found: the .fxp goes without it) */
     }
     sfm_fxw_size(&fxw);
@@ -1494,7 +1555,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
             return 1;
         }
         banks_changed();
-        app_say(bank_sent ? "NEW FACTORY BANK" : "BANK NOT KEPT", bank_sent ? "FROM THE LIBRARIAN" : "IT DID NOT CHECK");
+        app_say(bank_sent ? "PATCHES IMPORTED" : "BANK NOT KEPT", bank_sent ? "CATEGORY: IMPORTED" : "IT DID NOT CHECK");
         sx_answer(7, bank_sent ? 0 : 6, 0, 0);
         return 1;
     }
@@ -1505,18 +1566,18 @@ int app_sysex(const uint8_t *p, uint32_t n)
         }
         (void)plat_data_erase(CB_BASE);
         banks_changed();
-        app_say("FACTORY BANK", "THE BUILT-IN ONE");
+        app_say("IMPORTED PATCHES", "REMOVED");
         sx_answer(8, 0, 0, 0);
         return 1;
     case 0x09: {                        /* the bank: count (two 7-bit bytes), 1 sent / 0 built-in */
         uint8_t a[3];
-        a[0] = (uint8_t)(bank_n & 0x7F), a[1] = (uint8_t)(bank_n >> 7), a[2] = (uint8_t)bank_sent;
+        a[0] = (uint8_t)(ex_bank_n() & 0x7F), a[1] = (uint8_t)(ex_bank_n() >> 7), a[2] = (uint8_t)bank_sent;
         sx_answer(9, 0, a, 3);
         return 1;
     }
     case 0x0E: {                        /* a patch's name: which, idx (two 7-bit bytes) */
         int which = n > 4u ? p[4] : 0, idx = n > 6u ? (int)(p[5] | p[6] << 7) : 0;
-        uint32_t len, cnt = which ? SFM_USER_N : bank_n;
+        uint32_t len, cnt = which ? SFM_USER_N : ex_bank_n();
         const uint8_t *pk = ex_packed(which, idx, &len);
         uint8_t a[4 + 32 + 24];
         uint32_t k = 4, i;
@@ -1640,13 +1701,14 @@ void app_init(void)
 }
 
 /* the bank changed (sent, or the built-in again): the browser at its first patch */
-static void banks_changed(void)
+static void banks_changed(void)         /* a bank imported (its first patch, IMPORTED) or removed (the first) */
 {
     banks_init();
     user_names();
-    ui.patch = 0;
+    ui.patch = ib_n ? (int)fb_n : 0;
+    ui.cat = ib_n ? CAT_IMP : CAT_ALL;
     view_sync();
-    choose(0);
+    choose(ui.patch);
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -1696,12 +1758,18 @@ void app_ui_init(void)
     user_names();
     i = plat_store_load(OBJ_SETTINGS, &s, sizeof s);
     ui.fav[0] = ui.fav[1] = 0;
-    if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE2 && s.magic == SET_MAGIC2) ||
-        (i == SET_SIZE1 && s.magic == SET_MAGIC1)) {
+    if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE3 && s.magic == SET_MAGIC3) ||
+        (i == SET_SIZE2 && s.magic == SET_MAGIC2) || (i == SET_SIZE1 && s.magic == SET_MAGIC1)) {
         ui.patch = s.patch;
         ui.oct = s.oct < -3 ? -3 : s.oct > 3 ? 3 : s.oct;
-        if (s.magic == SET_MAGIC)
+        if (s.magic == SET_MAGIC || s.magic == SET_MAGIC3)
             ui.fav[0] = s.fav[0], ui.fav[1] = s.fav[1] & ((1u << (SFM_USER_N - 32)) - 1u);
+        if (s.magic == SET_MAGIC) {
+            for (int k = 0; k < SEQ_STEPS; k++)
+                sfm_nseq.note[k] = s.seq_note[k] & 127u, sfm_nseq.type[k] = s.seq_type[k] % SEQ_NTYPES;
+            sfm_nseq.len = (int8_t)(s.seq_len < 1 ? 1 : s.seq_len > SEQ_STEPS ? SEQ_STEPS : s.seq_len);
+            sfm_nseq.rate = (int8_t)(s.seq_rate < 0 || s.seq_rate >= ARP_NRATES ? 5 : s.seq_rate);
+        }
         if (s.magic != SET_MAGIC1)
             for (int k = 0; k < ARP_N; k++) {
                 par_t p = par_arp(k);

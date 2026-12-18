@@ -49,6 +49,7 @@ static int pk_len(const uint8_t *b)     /* a record's bytes, 0 unknown */
     case 9: return 6;
     case 10: return 16;
     case 11: return 18;
+    case 12: return 3 + b[1];
     default: return 0;
     }
 }
@@ -389,7 +390,11 @@ static int item(sfm_fxw_t *w)
             c++;
         put(&o, "    <meta");
         attr_s(&o, "name", n, 31), attr_s(&o, "category", c + 1, 23);
-        put(&o, " comment=\"\" author=\"\" license=\"\" />\n    <parameters>\n");
+        {
+            const uint8_t *a = pk_next(w, 0, 12);   /* who made it */
+            put(&o, " comment=\"\""), attr_s(&o, "author", a ? (const char *)a + 2 : "", 23);
+        }
+        put(&o, " license=\"\" />\n    <parameters>\n");
         w->stage = W_PARAM, w->i = 0, w->k = 0;
         break;
     }

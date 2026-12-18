@@ -61,6 +61,17 @@ extern sfm_arp_t sfm_arp;
 int sfm_arp_held(uint8_t *keys, int max);   /* the notes it holds (for the screen) */
 int sfm_arp_playing(void);              /* the note it plays now, -1 none */
 
+/* the note sequencer (SurgeFM's own, the SEQ page): 16 steps, LEN of them looped at RATE (the arpeggiator's rates),
+ * on the arpeggiator's tempo or MIDI clock and its gate; the main loop sets single fields */
+enum { SEQ_REST, SEQ_ACCENT, SEQ_TIE, SEQ_NOTE, SEQ_NTYPES };
+#define SEQ_STEPS 16
+typedef struct {
+    volatile uint8_t note[SEQ_STEPS], type[SEQ_STEPS];
+    volatile int8_t on, len, rate;
+} sfm_nseq_t;
+extern sfm_nseq_t sfm_nseq;
+int sfm_nseq_step(void);                /* the step playing now, -1 stopped */
+
 /* n stereo frames into lr (interleaved, 24-bit as fm1-base wants), at gain (full scale) */
 void sfm_render(int32_t *lr, uint32_t n, float gain);
 /* the second core (fm1-base's plat_cpu2_run, plat_cpu2_wait): half the voices are rendered there, each block; 0, 0 for

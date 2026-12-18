@@ -77,7 +77,7 @@ sysex F07D534603F7
 wait 100
 expect rx_loaded 1
 expect user_saved 1
-expect patch 177
+expect patch 65
 shot sysex_loaded.png
 wav sysex_note.wav
 key 12 down

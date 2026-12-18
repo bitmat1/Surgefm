@@ -1,14 +1,15 @@
-# EDIT's routings page and SEQ's step sequencer (Bell Pad, patch 85): SELECT to "+ NEW", EDIT held adds a routing
-# (LFO 1 to filter 1's cutoff), K2 its target, K3 its source, K4 its depth, EDIT held again removes it; SEQ on an LFO
-# that is not a step sequence, SEQ held makes it one, K2 a step's value, K1 the next step, K4 the loop's end
+# EDIT's routings page (Fast Poly, patch 52): SELECT to "+ NEW", EDIT held adds a routing (LFO 1 to filter 1's
+# cutoff), K2 its target, K3 its source, K4 its depth, EDIT held again removes it. SEQ's note sequencer: a key enters
+# the step's note and moves on, K2 the step's type, K3 the length, PLAY starts and stops it. The LFO page: LFO 1 made
+# a step sequencer by its shape, its fifth row its steps (K2 a step's value, K1 the next step, K4 the loop's end).
 wait 600
-spin PRESET 85
+spin PRESET 52
 wait 400
-expect patch 85
+expect patch 52
 tap EDIT
 wait 60
 expect page 8
-expect nmod 14
+expect nmod 3
 turn SELECT -1
 wait 60
 expect mod_src -1
@@ -16,7 +17,7 @@ press EDIT
 wait 700
 release EDIT
 wait 60
-expect nmod 15
+expect nmod 4
 expect mod_src 17
 turn K2 3
 wait 60
@@ -30,17 +31,50 @@ press EDIT
 wait 700
 release EDIT
 wait 60
-expect nmod 14
+expect nmod 3
+# the note sequencer
 tap SEQ
 wait 60
 expect page 13
-expect step_seq 0
-shot step_not.png
-press SEQ
+expect seq_step 1
+key 7 down
+wait 40
+key 7 up
+wait 60
+expect seq_note 60
+expect seq_step 2
+expect seq_type 3
+turn K2 -1
+wait 60
+expect seq_type 2
+turn K2 -1
+wait 60
+expect seq_type 1
+turn K2 -1
+wait 60
+expect seq_type 0
+turn K3 -8 120
+wait 60
+expect seq_len 8
+tap PLAY
 wait 700
-release SEQ
+expect seq_on 1
+shot seq.png
+tap PLAY
+wait 60
+expect seq_on 0
+# the LFO page: LFO 1 a step sequencer, its steps on the fifth row
+tap LFO
+wait 60
+expect page 5
+turn K1 -12 120
+wait 60
+turn K1 7 120
 wait 60
 expect step_seq 1
+turn SELECT 4
+wait 60
+expect row 4
 turn K2 40 120
 wait 60
 expect step_val 20
@@ -52,4 +86,26 @@ expect step_val -10
 turn K4 -8
 wait 60
 expect loop_end 8
-shot step.png
+shot lfo_steps.png
+# Global's play mode Latch: a note sounds on after its key is let go, until the next note
+tap GLO
+wait 60
+tap GLO
+wait 60
+expect page 6
+turn K1 5 120
+wait 100
+key 7 down
+wait 200
+key 7 up
+wait 600
+expect voices 1
+key 9 down
+wait 200
+key 9 up
+wait 600
+expect voices 1
+shot latch.png
+turn K1 -5 120
+wait 100
+expect voices 0

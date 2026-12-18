@@ -1,23 +1,23 @@
-# The wavetable picker: a built-in wavetable patch (Bass 5, patch 5), its OSC page's last row (TABLE) turned to the
+# The wavetable picker: a built-in wavetable patch (Synth Brass 2, patch 9), its OSC page's last row (TABLE) turned to the
 # next table; loaded once the knob rests, played; saved to a user slot and after a restart its table found again
 wait 600
-turn PRESET 5
+turn PRESET 9
 wait 300
-expect patch 5
+expect patch 9
 tap SEL
 wait 100
 expect page 1
 turn SELECT 3
 wait 60
-expect wt_place 1
-expect wt_count 82
+expect wt_place 2
+expect wt_count 13
 shot wt_pick_before.png
 turn K1 1
 wait 60
 turn K1 1
 wait 400
 expect limited 0
-expect wt_place 3
+expect wt_place 4
 shot wt_pick.png
 wav wt_pick.wav
 key 0 down
@@ -31,14 +31,14 @@ wait 60
 tap SAVE
 wait 300
 expect user_saved 1
-expect patch 176
+expect patch 64
 reboot
 wait 800
-expect patch 176
+expect patch 64
 expect limited 0
 tap SEL
 wait 100
-expect wt_place 3
+expect wt_place 4
 shot wt_pick_saved.png
 wav wt_pick_saved.wav
 key 0 down

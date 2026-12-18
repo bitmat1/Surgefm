@@ -75,7 +75,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the
   classic waveshapers; both ADSR modes; 12 LFOs with the step sequencer; modulation routing. A streaming `.fxp`
-  loader, a 176-patch factory bank in the image (256 before Twist), 60 user slots, SysEx loading and a Surge-styled UI.
+  loader, a 64-patch factory bank in the image (chosen by `host/compare/bank_scores.sh` and `bank_pick.py`: the closest to Surge, cheap polysynths; 256 before Twist, then 176, 168), 60 user slots, SysEx loading and a Surge-styled UI.
   Every device check is `ok`, and the host tests pass on all 627 factory patches. **None of it has been tried on an
   FM-1 yet: the CPU load there is the first unknown.**
 
@@ -107,11 +107,19 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   HOME again Perform; the value overlay while a knob turns (one blit; the page under it waits); a button held, then
   OCT- or OCT+: its help card; buttons act when pressed; FX the effects then filters 1, 2 (the slot on PRESET and
   ALGO); GLO the mixer then global; EDIT the routings (`PG_MODS`: K1 or SELECT the row, K2 target, K3 source, K4
-  depth; EDIT held 600 ms adds on "+ NEW" or removes the row, `mods_hold`); SEQ the LFO step sequencer (`PG_STEP`:
-  ALGO the LFO, K1 or SELECT the step, K2 its value, K3/K4 the loop; SEQ held makes the LFO a step sequencer,
-  `step_hold`); ARP the arpeggiator; the knobs' step from their speed (`knob_speed`); SAVE again after a save: a
-  favourite (settings "SFS3"). `docs/UI_RESEARCH.md`, `host/tests/14_perform.txt`, `15_mods_step.txt`.
-  Flash: 672 B left in the 568 KB slot (the routing pages share one list, `mod_l`).
+  depth; EDIT held 600 ms adds on "+ NEW" or removes the row, `mods_hold`); SEQ the note sequencer (`PG_STEP`,
+  `sfm_nseq` and `seq_block` in `sfm.c`: 16 steps of REST, ACCENT, SUSTAIN (a tie) or NOTE; a key enters the step's
+  note; K1/SELECT the step, K2 its type, K3 the length, K4 the rate; the arpeggiator's tempo, clock and gate; kept in
+  the settings "SFS4", not the patch); PLAY starts and stops it; SEL held 600 ms: scene A/B (the page as it was); the
+  LFO page's fifth row, when the LFO is a step sequencer: its steps (`lsteps`); ARP the arpeggiator; the knobs' step
+  from their speed (`knob_speed`); SAVE again after a save: a favourite. Perform: the name and the macros' targets in
+  orange, the creator (packed record 12, `author`; a user pair too big for its object drops both,
+  `sfm_patch_no_author`) and the voices (`app_voices`). Global: POLY LIMIT in PITCH's place in poly mode.
+  `docs/UI_RESEARCH.md`, `host/tests/14_perform.txt`, `15_mods_step.txt`. Flash: 91.7 KB left in the 568 KB slot
+  (the built-in bank is now 64 patches).
+- **Play mode Latch** (Global): Surge's monophonic latch: each note a new attack, held after its key is let go until
+  the next; changing the play mode lets it go (`sfm_all_off`). The browser's categories: ALL, FACTORY, IMPORTED (with
+  an imported bank), USER, FAVOURITES, then the sounds' (built-in, imported and user patches together).
 - **MIDI:** program change with bank select (CC 0 or 32, their sum) picks patch bank * 128 + program (ui.c). USB name
   "SurgeFM1" with a serial (`usb_serial`); macOS's MIDI setup keeps a name it knows by serial (it showed "h1 FM-1").
 
@@ -157,14 +165,18 @@ host/compare/compare_preset.sh "Piano Bass"   # one preset against Surge XT (doc
 
 - With no `base/` here, `build.sh` uses `../FractalScope/base` and its toolchain. `FM1_BASE=...` overrides that.
 - The factory bank: `cc -O2 -std=c99 -I app/dsp host/mkbank.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/mkbank`,
-  then `build/mkbank --wt-max 256 --wt-first --skip Templates,MPE --list web/factory_bank.js app/res/factory.bin 176 SURGE/resources/data/patches_factory/*/*.fxp`
-  (176 patches, tables at 256 samples: what flash leaves beside Twist, 7.3 KB free; the host tests expect 176).
+  then `host/compare/bank_scores.sh` (every factory patch against Surge), `build/cost_test` on the same patches
+  `> build/compare/costs.tsv` (`host/cost_test.c`), `build/cmpenv/bin/python host/compare/bank_pick.py build/compare/costs.tsv 64
+  --list build/compare/bank64.txt`, `tr '\n' '\0' < build/compare/bank64.txt | xargs -0 build/mkbank --wt-max 512 --list
+  web/factory_bank.js app/res/factory.bin 64`, and the list's paths shortened to `patches_factory/...` (64 patches, 41 KB,
+  tables at 512 samples; 91.7 KB of flash free; the host tests expect 64 and 13 tables).
   Changing the stored form (or what the loader makes of a patch) means rebuilding it. `web/wt_index.js`: from
   `build/surge/resources/data`, the factory patches then the third-party ones, sorted, to
   `../../../fxw_test --index ../../../../web/wt_index.js` (rebuild it with the bank). `web/patch_sizes.js`: `host/sizes.c`
   on the same patches (rebuild it when the packed form or the sent bank's room changes; `ROOM` in the librarian is
   `CB_ROOM`). A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,
-  "the sent bank"), its commit record written last. (Not the resource region: the FM-1 showed no bank from it, installed with M-Flasher.)
+  "the sent bank"), its commit record written last; it is listed after the built-in 64 (`fb_n`, `ib_n`, `bank_of`;
+  category IMPORTED; SysEx 09/0E/0F/10 name it when there is one, else the built-in). (Not the resource region: the FM-1 showed no bank from it, installed with M-Flasher.)
 - Every device check must say `ok`. The owner installs `app/build/surgefm.fwsc` with M-Flasher. You can't test on
   hardware: give the owner a short list of what to try, and **never say something works on the FM-1 until they
   confirm it.**

@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SurgeFM's librarian: every Surge XT patch it can find online (Surge's own repository: the factory patches and the
      third-party ones), sorted and filtered by category, auditioned on the FM-1, and a factory bank built from them
-     sent to it in place of the built-in one (app/app.c's SysEx: 05, patches to 0x7F, 07; 08 the built-in bank again).
+     sent to it as its imported patches, listed after the built-in 64 (app/app.c's SysEx: 05, patches to 0x7F, 07; 08 removes them).
      Back from the FM-1: its bank's names into the bank list, matched to the repository's patches (0E), or its patches
      (the bank's or the user slots') as Surge .fxp files (0F, 10: app/dsp/sfm_fxw.c), their wavetables the original
      patches' again where wt_index.js (host/fxw_test.c --index) knows them, into the library and a .zip.
@@ -104,7 +104,7 @@
     </div>
     <div class="tools">
       <button id="send" class="go">Send bank to FM-1</button>
-      <button id="builtin" title="The FM-1 plays its built-in bank again">Restore built-in bank</button>
+      <button id="builtin" title="Removes the imported patches from the FM-1 (the built-in 64 and user patches stay)">Remove imported patches</button>
     </div>
     <div class="tools">
       <button id="rxnames" title="This list becomes the bank the FM-1 plays: its patches' names, found in Surge's repository">Get bank list from FM-1</button>

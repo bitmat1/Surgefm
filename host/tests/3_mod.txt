@@ -1,7 +1,7 @@
 # Modulation editing: REC arms the LFO on screen, K3 sets its depth on the filter's cutoff, SEQ lists it, K4 there
 # removes it; pages of four and their number
 wait 600
-expect nmod 2
+expect nmod 7
 tap LFO
 wait 60
 tap REC
@@ -13,13 +13,13 @@ tap FX
 wait 60
 turn K3 12
 wait 100
-expect nmod 3
+expect nmod 8
 shot mod_armed.png
 turn ALGO 1
 wait 60
 turn K4 -6
 wait 100
-expect nmod 4
+expect nmod 9
 tap REC
 wait 60
 expect mod_on 0
@@ -32,7 +32,7 @@ press EDIT
 wait 700
 release EDIT
 wait 60
-expect nmod 3
+expect nmod 8
 turn SELECT 1
 wait 60
 shot filter_page2.png

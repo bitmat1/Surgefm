@@ -602,7 +602,7 @@ static void scene_note_on(int sc, int key, int ch, int vel)
     scene_t *s = &scn[sc];
     int mode = (int)sv(sc)[S_POLYMODE];
     uint32_t i;
-    if (mode == PM_POLY || mode == PM_LATCH) {
+    if (mode == PM_POLY) {
         for (i = 0; piano && i < SFM_VOICES; i++)
             if (vo[i].on && !vo[i].steal && vo[i].sc == sc && vo[i].key == key && vo[i].ch == ch) {
                 voice_reclaim(&vo[i], vel);
@@ -611,10 +611,11 @@ static void scene_note_on(int sc, int key, int ch, int vel)
             }
         voice_start(voice_find(), sc, key, ch, vel, porta_start(sc, key));
     } else {
-        voice_t *v = 0;
-        int legato = s->nheld > 0, st = mode == PM_MONO_ST || mode == PM_MONO_ST_FP;
+        voice_t *v = 0;                 /* the mono modes; Latch (Surge's "Latch (Monophonic)"): each note a new attack,
+                                         * held after its key is let go until the next */
+        int latch = mode == PM_LATCH, legato = !latch && s->nheld > 0, st = mode == PM_MONO_ST || mode == PM_MONO_ST_FP;
         int fp = mode == PM_MONO_FP || mode == PM_MONO_ST_FP;
-        if (s->nheld < 16)
+        if (s->nheld < 16 && !latch)
             s->held[s->nheld++] = key;
         for (i = 0; i < SFM_VOICES; i++)
             if (vo[i].on && vo[i].sc == sc)
@@ -640,14 +641,16 @@ static void scene_note_off(int sc, int key, int ch, int vel)
     scene_t *s = &scn[sc];
     int mode = (int)sv(sc)[S_POLYMODE], i, k;
     for (i = 0; i < (int)SFM_VOICES; i++)   /* a note still waiting for its voice to fade */
-        if (vo[i].steal && vo[i].pend_key >= 0 && vo[i].pend_sc == sc && (mode == PM_POLY || mode == PM_LATCH)
+        if (vo[i].steal && vo[i].pend_key >= 0 && vo[i].pend_sc == sc && mode == PM_POLY
             && vo[i].pend_key == key && vo[i].pend_ch == ch) {
             if (g_sustain)
                 vo[i].pend_sus = 1;
             else
                 vo[i].pend_off = 1;
         }
-    if (mode == PM_POLY || mode == PM_LATCH) {
+    if (mode == PM_LATCH)               /* latched: the note plays on until the next (or all notes off) */
+        return;
+    if (mode == PM_POLY) {
         for (i = 0; i < (int)SFM_VOICES; i++)
             if (vo[i].on && vo[i].gate && vo[i].sc == sc && vo[i].key == key && vo[i].ch == ch) {
                 vo[i].relvel = (float)vel * (1.0f / 127.0f);
@@ -880,15 +883,21 @@ static void arp_block(void)
     }
 }
 
+static int s_step = -1, s_key = -1, s_ticks;   /* the note sequencer's (below) */
+static float s_acc, s_gate;
+static void seq_silence(void);
+
 /* MIDI clock (main loop's sfm_clock): 0 a tick, 1 start, 2 stop, 3 continue; the tick's length from their rate */
 static void arp_clock(int what)
 {
     switch (what) {
     case 0:
-        a_ticks++, a_clk_n++;
+        a_ticks++, a_clk_n++, s_ticks++;
         break;
     case 1:
         a_step = 0, a_ticks = 0, a_run = 1, a_acc = -1.0f;
+        if (s_step >= 0)                /* the sequencer from its first step */
+            seq_silence(), s_step = -1;
         break;
     case 2:
         a_run = 0;
@@ -909,6 +918,70 @@ int sfm_arp_held(uint8_t *keys, int max)
     return n;
 }
 int sfm_arp_playing(void) { return nac ? ac_key[0] : -1; }
+
+/* ================================================================ the note sequencer (SurgeFM's own: the SEQ page)
+ * Each step a note, an accent (the note louder), a tie (the note before goes on) or a rest; LEN steps looped at RATE,
+ * on the arpeggiator's tempo or MIDI clock, a note held for the arpeggiator's gate (to the next step when a tie
+ * follows). Run at each block's start, after the arpeggiator. */
+sfm_nseq_t sfm_nseq = {{60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60},
+                       {SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE,
+                        SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE, SEQ_NOTE}, 0, 16, 5};
+static void seq_silence(void)
+{
+    int sc;
+    if (s_key >= 0)
+        for (sc = 0; sc < 2; sc++)
+            scene_note_off(sc, s_key, 0, 0);
+    s_key = -1, s_gate = 0.0f;
+}
+
+static void seq_block(void)
+{
+    int rate = sfm_nseq.rate < 0 ? 0 : sfm_nseq.rate >= ARP_NRATES ? ARP_NRATES - 1 : sfm_nseq.rate;
+    int len = sfm_nseq.len < 1 ? 1 : sfm_nseq.len > SEQ_STEPS ? SEQ_STEPS : sfm_nseq.len, fire = 0, t, nx, m, sc;
+    float step;
+    if (!sfm_nseq.on) {
+        if (s_step >= 0)
+            seq_silence(), s_step = -1;
+        return;
+    }
+    if (s_key >= 0 && s_gate > 0.0f && (s_gate -= (float)BLK) <= 0.0f)
+        seq_silence();
+    if (sfm_arp.clock == ARP_MIDI) {
+        step = a_tick_len * (float)ARP_TICKS[rate];
+        if (s_step < 0)
+            fire = 1, s_ticks = 0;
+        else if (s_ticks >= ARP_TICKS[rate])
+            s_ticks -= ARP_TICKS[rate], fire = 1;
+    } else {
+        step = SFM_SR * 60.0f / f_clamp((float)sfm_arp.bpm, 20.0f, 300.0f) * ARP_BEATS[rate];
+        if (s_step < 0)
+            s_acc = step;
+        s_acc += (float)BLK;
+        if (s_acc >= step)
+            s_acc = s_acc - step >= step ? 0.0f : s_acc - step, fire = 1;
+    }
+    if (!fire)
+        return;
+    s_step = (s_step + 1) % len;
+    t = sfm_nseq.type[s_step];
+    nx = sfm_nseq.type[(s_step + 1) % len];
+    if (t == SEQ_TIE && s_key >= 0) {   /* the note goes on: to its gate in this step, or on through another tie */
+        s_gate = nx == SEQ_TIE ? 0.0f : f_max(step * (float)sfm_arp.gate * 0.01f, (float)BLK);
+        return;
+    }
+    seq_silence();
+    if (t != SEQ_NOTE && t != SEQ_ACCENT)
+        return;
+    s_key = sfm_nseq.note[s_step] & 127;
+    m = note_scenes(s_key, 0);
+    for (sc = 0; sc < 2; sc++)
+        if (m >> sc & 1)
+            scene_note_on(sc, s_key, 0, t == SEQ_ACCENT ? 127 : 90);
+    s_gate = nx == SEQ_TIE ? 0.0f : f_max(step * (float)sfm_arp.gate * 0.01f, (float)BLK);
+}
+
+int sfm_nseq_step(void) { return sfm_nseq.on ? s_step : -1; }
 
 static void events(void)
 {
@@ -935,6 +1008,7 @@ static void events(void)
             break;
         case EV_ALL:
             arp_clear();
+            seq_silence();
             all_off();
             break;
         case EV_CLOCK:
@@ -1848,6 +1922,7 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         float vol = sfm_patch.v[G_VOLUME], g, f0 = 1.0f, df = 0.0f, amp = 0.0f;
         int sc, used[2] = { 0, 0 };
         arp_block();
+        seq_block();
         for (i = 0; i < SFM_VOICES; i++)
             if (vo[i].on)
                 used[vo[i].sc] = 1;

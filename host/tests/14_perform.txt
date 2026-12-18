@@ -1,11 +1,11 @@
-# Phase 4's interface: the Perform page at power-on (Bell Pad, patch 85: its macros named), the knobs playing macros
+# Phase 4's interface: the Perform page at power-on (Fast Poly, patch 52: its macros named), the knobs playing macros
 # 1-4 (a slow turn: small steps; a quick one: large), SELECT for macros 5-8, the value overlay, SAVE held and OCT+: its
 # help card (and no octave); GLO: the mixer, again global; FX: the effects, again filter 1; a parameter's overlay on the filter page
 wait 600
 expect page 12
-spin PRESET 85
+spin PRESET 52
 wait 400
-expect patch 85
+expect patch 52
 expect overlay 0
 shot perform.png
 expect m_1 0
