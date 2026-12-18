@@ -2373,6 +2373,12 @@ void app_frame(void)
         if (k != ui.arp_shown)
             ui.arp_shown = k, ui.dirty_main = 1;
     }
+    {                                   /* the note sequencer's playing step (its green mark), as it plays */
+        static int seq_shown = -1;
+        int k = ui.page == PG_STEP ? sfm_nseq_step() : -1;
+        if (k != seq_shown)
+            seq_shown = k, ui.dirty_main = ui.page == PG_STEP ? 1 : ui.dirty_main;
+    }
     if (plat_ms() - cpu_at > 500u) {
         int c = (int)plat_cpu_pct();
         cpu_at = plat_ms();
