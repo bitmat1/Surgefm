@@ -104,7 +104,8 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   and reads `fx_disable` as a number, never a float's bits.
 - **Phase 4's interface (not yet tried on the FM-1):** the Perform page at power-on (`PG_PERF`: the name large by
   `big_text`, K1-K4 macros 1-4, SELECT 5-8); HOME the preset list (categories ALL, FAVOURITES, the factory's, USER),
-  HOME again Perform; the value overlay while a knob turns; buttons act on release, held 3 s a help card; the knobs'
+  HOME again Perform; the value overlay while a knob turns (one blit; the page under it waits); a button held, then
+  OCT- or OCT+: its help card; FX the effects, ARP the arpeggiator, EDIT the mixer then filters 1, 2; the knobs'
   step from their speed (`knob_speed`); SAVE again after a save: a favourite (settings "SFS3"). `docs/UI_RESEARCH.md`.
   Flash: 3.2 KB left in the 568 KB slot.
 - **MIDI:** program change with bank select (CC 0 or 32, their sum) picks patch bank * 128 + program (ui.c). USB name

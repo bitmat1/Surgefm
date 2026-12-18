@@ -14,7 +14,7 @@ typedef struct {
 } rows_t;
 
 /* each page's button (its LED); HOME has two: the preset list and the Perform page */
-static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_ARP, B_ARP, B_SAVE,
+static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_EDIT, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_FX, B_ARP, B_SAVE,
                                 B_HOME};
 
 /* the pages with no rows of four parameters */
@@ -31,7 +31,6 @@ static float knob_speed(int en, int32_t d)
     return per >= 100u ? 1.0f : per >= 60u ? 2.0f : per >= 40u ? 4.0f : per >= 25u ? 8.0f : per >= 15u ? 16.0f : 32.0f;
 }
 #define FINE_STEP (1.0f / 400.0f)       /* a slow detent: this much of a parameter's range */
-#define HELP_MS 3000u                   /* a button held this long: its help card */
 #define FAV_MS 4000u                    /* after a save, SAVE again within this: a favourite */
 
 static int page_subs(int pg)
@@ -928,6 +927,7 @@ static void go_page(int pg)
 {
     if (pg != ui.page) {
         ui.page = pg;
+        ui.ov_until = plat_ms();        /* (a new page: no overlay over it) */
         ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
     }
 }
@@ -958,25 +958,21 @@ static void set_scene(int sc)
 
 static void input(void)
 {
-    uint32_t b = plat_buttons(), down = b & ~ui.btn, press = ui.btn & ~b, now = plat_ms();
+    uint32_t b = plat_buttons(), press = b & ~ui.btn, now = plat_ms(), oct = 1u << B_OCTDN | 1u << B_OCTUP;
     int32_t d;
     int j, pg;
     key_input();
-    /* a button acts when let go; held 3 s it shows its help card instead (and does nothing) */
-    for (j = 0; j < NB; j++) {
-        if (down >> j & 1u)
-            ui.btn_at[j] = now, ui.helped &= ~(1u << j);
-        if ((b >> j & 1u) && !(ui.helped >> j & 1u) && now - ui.btn_at[j] >= HELP_MS) {
-            ui.helped |= 1u << j;
-            ui.help = j, ui.help_until = now + 4000u;
-            ui.dirty_main = 1;
-        }
-    }
-    press &= ~ui.helped;
     ui.btn = b;
     if (press && ui.help >= 0) {        /* another button: the card goes */
         ui.help = -1;
         ui.dirty_main = 1;
+    }
+    if (press & oct && b & ~oct) {      /* OCT- or OCT+ while a button is held: that button's help card, no octave */
+        for (j = 0; j < NB && !((b & ~oct) >> j & 1u); j++)
+            ;
+        ui.help = j, ui.help_until = now + 4000u;
+        ui.dirty_main = 1;
+        press &= ~oct;
     }
     if (press & 1u << B_OCTDN && ui.oct > -3)
         ui.oct--, ui.dirty_top = 1, pj_touch();
@@ -1035,9 +1031,14 @@ static void input(void)
         app_say("WAVETABLE NOT KEPT", "THE PATCH WILL PLAY A SAW");
         uwt_pend = -1;
     }
-    if (press & 1u << B_ARP) {          /* ARP: the arpeggiator; again, the effects; again, back */
-        go_page(ui.page == PG_ARP ? PG_FX : PG_ARP);
-        press &= ~(1u << B_ARP);
+    if (press & 1u << B_EDIT) {         /* EDIT: the mixer; again, filter 1; again, filter 2; again, the mixer */
+        if (ui.page == PG_FILT && ui.sub[PG_FILT] == 0)
+            ui.sub[PG_FILT] = 1, ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
+        else if (ui.page == PG_MIX)
+            ui.sub[PG_FILT] = 0, go_page(PG_FILT);
+        else
+            go_page(PG_MIX);
+        press &= ~(1u << B_EDIT);
     }
     if (press & 1u << B_HOME) {         /* HOME: the preset list; again, the Perform page */
         go_page(ui.page == PG_BROWSE ? PG_PERF : PG_BROWSE);
@@ -1566,29 +1567,40 @@ static void draw_overlay(void)
         } else
             fmt_val(v, &p, *pv(id));
     }
-    cv_begin(216, 80, S_PANEL);
+    /* one canvas, one blit (two showed the page through it): the value drawn at its size in the top rows, doubled
+     * into rows 38-71 (each source pixel above its copies), the top rows cleared, then the name */
+    {
+        uint16_t fg = ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_WHITE;
+        int32_t tw = text_w(&FONT_S, v), w2 = tw * 2, x0 = (216 - w2) / 2, i, j;
+        cv_begin(216, 80, S_PANEL);
+        if (w2 <= 200) {
+            text_in(0, 0, &FONT_S, v, 108, fg);
+            for (j = 0; j < 34; j++)
+                for (i = 0; i < w2; i++)
+                    cv_px[(38 + j) * 216 + x0 + i] = cv_px[(j >> 1) * 216 + (i >> 1)];
+            cv_rect(0, 0, 216, 20, S_PANEL);
+        } else
+            text_in(tw < 200 ? (216 - tw) / 2 : 8, 47, &FONT_S, v, 200, fg);
+    }
     cv_rect(0, 0, 216, 2, ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_ORANGE);
     text_in(8, 6, &FONT_XS, nm, 200, S_TEXT);
     cv_blit(12, (uint32_t)y);
-    big_text(16, y + 32, 208, v, ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_WHITE, S_PANEL, 1);
 }
 
-/* a button held 3 s: what it does */
+/* a button held, OCT- or OCT+ pressed: what it does */
 static const char *const HELP[NB][4] = {
-    [B_FX] = {"FILTERS", "FILTER 1; AGAIN FILTER 2.", "ALGO: THE OTHER ONE.", "SELECT: ITS NEXT FOUR."},
+    [B_FX] = {"EFFECTS", "THE 16 SLOTS: ALGO ACROSS,", "PRESET UP AND DOWN.", "AGAIN: THE NEXT SLOT."},
     [B_SEL] = {"OSCILLATORS", "OSC 1; AGAIN OSC 2, 3.", "K1-K4: THE FOUR SHOWN.", "SELECT: THE NEXT FOUR."},
     [B_ENV] = {"ENVELOPES", "AMP EG; AGAIN FILTER EG.", "K1-K4: THE FOUR SHOWN.", ""},
     [B_LFO] = {"LFOS", "LFO 1; AGAIN THE NEXT.", "6 LFOS, 6 SCENE LFOS.", "ALGO: ANOTHER LFO."},
-    [B_EDIT] = {"MIXER", "THE OSCILLATORS' LEVELS,", "RING MODULATION, NOISE.", ""},
+    [B_EDIT] = {"MIXER, FILTERS", "THE MIXER; AGAIN FILTER 1;", "AGAIN FILTER 2.", "SELECT: THE NEXT FOUR."},
     [B_GLO] = {"SCENE AND GLOBAL", "SCENE MODE, POLYPHONY,", "PORTAMENTO, VOLUME.", ""},
     [B_HOME] = {"PRESETS", "ALGO: CATEGORY (ALL,", "FAVOURITES ... USER).", "AGAIN: THE PERFORM PAGE."},
     [B_SAVE] = {"SAVE", "PRESET: A USER SLOT.", "SAVE: SAVE IT THERE.", "SAVE AGAIN: A FAVOURITE."},
-    [B_ARP] = {"ARPEGGIATOR", "AGAIN: THE 16 EFFECTS.", "AGAIN: THE ARPEGGIATOR.", ""},
+    [B_ARP] = {"ARPEGGIATOR", "PLAYS THE KEYS HELD IN", "TURN. ITS SETTINGS ARE", "KEPT, NOT IN THE PATCH."},
     [B_SEQ] = {"MOD ROUTINGS", "SELECT: A ROUTING.", "K1 DEPTH  K2 MUTE", "K4 REMOVE"},
     [B_PLAY] = {"SCENE A / B", "THE SCENE EDITED (AND", "PLAYED IN SINGLE MODE).", ""},
     [B_REC] = {"MODULATION", "ARMS THE SOURCE SHOWN:", "K1-K4 SET ITS DEPTH.", "ALGO: ANOTHER SOURCE."},
-    [B_OCTDN] = {"OCTAVE DOWN", "THE KEYS AN OCTAVE", "LOWER (TO -3).", ""},
-    [B_OCTUP] = {"OCTAVE UP", "THE KEYS AN OCTAVE", "HIGHER (TO +3).", ""},
 };
 
 static void draw_help(void)
@@ -1902,10 +1914,6 @@ static void draw_main(void)
         if (n > 1)
             big_text(4, MAIN_Y + HEAD_H + 44, 232, l[1], S_WHITE, S_BG, 0);
     }
-    if (ui.help >= 0)
-        draw_help();
-    else if ((int32_t)(ui.ov_until - plat_ms()) > 0)
-        draw_overlay();
 }
 
 /* the footer: the focused row's four, as Surge's sliders */
@@ -2119,9 +2127,15 @@ void app_frame(void)
         ui.dirty_top = 0;
         draw_top();
     }
-    if (ui.dirty_main) {
+    if (ui.dirty_main) {                /* under the help card or the value overlay the page waits (drawn, then
+                                         * covered, it showed through): only the card, its page once it goes */
         ui.dirty_main = 0;
-        draw_main();
+        if (ui.help >= 0)
+            draw_help();
+        else if ((int32_t)(ui.ov_until - plat_ms()) > 0)
+            draw_overlay();
+        else
+            draw_main();
     }
     if (ui.dirty_foot) {
         ui.dirty_foot = 0;

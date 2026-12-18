@@ -25,7 +25,7 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
   keeps what fits), "Get bank list from FM-1" and "Receive presets" (the SysEx under them was tried from a script).
 - **Phase 4's first build** (2026-12-18, host simulator only, not yet on the FM-1): the owner's six picks
   (`docs/UI_RESEARCH.md`, its end): the Perform page at power-on, HOME's categories (ALL, FAVOURITES, the factory's,
-  USER), the value overlay, help cards (a button held 3 s), knob speed, favourites. To try on the FM-1: the macros on
+  USER), the value overlay, help cards (a button held, then OCT- or OCT+), knob speed, favourites; FX the effects, EDIT the mixer then the filters. To try on the FM-1: the macros on
   a patch with named ones (Bell Pad, Ooh, Eyan, Flute 2), SELECT for 5-8, the knob speed on cutoff, holding buttons,
   SAVE twice. Flash now 3.2 KB free.
 

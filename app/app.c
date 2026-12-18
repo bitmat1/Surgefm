@@ -458,8 +458,6 @@ static struct {
     uint32_t ov_until;
     int help;                           /* the help card's button (B_*), -1 none */
     uint32_t help_until;
-    uint32_t btn_at[NB];                /* when each held button went down */
-    uint32_t helped;                    /* buttons held long enough for their card: no action on release */
     uint32_t enc_at[NE];                /* each knob's last detent (its speed sets the step) */
     int mod_on;                         /* REC: K1-K4 set the armed source's depth, not the value */
     int mod_src;                        /* the armed source (MS_*) */

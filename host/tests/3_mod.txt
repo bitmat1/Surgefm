@@ -7,7 +7,9 @@ wait 60
 tap REC
 wait 60
 expect mod_on 1
-tap FX
+tap EDIT
+wait 60
+tap EDIT
 wait 60
 turn K3 12
 wait 100
@@ -47,8 +49,8 @@ key 4 up
 key 7 up
 turn K1 -1
 wait 60
-# the effects page (ARP again): the FX grid, ALGO across and PRESET up and down, a type changed to Surge's defaults
-tap ARP
+# the effects page (FX): the FX grid, ALGO across and PRESET up and down, a type changed to Surge's defaults
+tap FX
 wait 60
 expect page 9
 shot fx.png

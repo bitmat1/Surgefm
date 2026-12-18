@@ -59,8 +59,9 @@ shot osc2.png
 tap EDIT
 wait 60
 shot mixer.png
-tap FX
+tap EDIT
 wait 60
+expect page 3
 shot filter1.png
 turn K3 -30
 wait 60

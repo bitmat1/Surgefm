@@ -72,8 +72,10 @@ Cost: flash (7.3 KB free), RAM (3.1 KB), CPU (UI only, main loop), screen time.
 
 How it was built (`ui.c`, `app.c`): `PG_PERF` (`draw_perf`, the name by `big_text`: FONT_S doubled in place, as
 FONT_M and FONT_L cost 12-20 KB of flash), `macro_edit` / `macro_targets`; the categories `CAT_ALL`, `CAT_FAV`,
-`CAT_USER` (`view_build`, `bank_cats`); `draw_overlay` (`ui.ov_*`, 1 s); buttons act on release, held 3 s their card
-(`HELP`, `draw_help`); `knob_speed` (1x a detent 100 ms or more apart up to 32x under 15 ms, 1/400 of a range at
+`CAT_USER` (`view_build`, `bank_cats`); `draw_overlay` (`ui.ov_*`, 1 s; one canvas, and the page under it waits: drawn then
+covered, it showed through on the FM-1); buttons act when pressed; a button held, then OCT- or OCT+, shows its card
+(`HELP`, `draw_help`); after the owner's first FM-1 test also FX the effects, ARP the arpeggiator alone, EDIT the
+mixer, again filter 1, again filter 2; `knob_speed` (1x a detent 100 ms or more apart up to 32x under 15 ms, 1/400 of a range at
 1x; whole-number parameters 1 a detent unless wide); favourites a bitmap of user slots in the settings ("SFS3",
 `ui.fav`, 4 s after a save, `FAV_MS`; SAVE again then takes it away). The cost: 4.1 KB of flash (3.2 KB left), 128 B of
 RAM. Host test `14_perform`; `1_smoke` checks the categories and a favourite across a reboot.
