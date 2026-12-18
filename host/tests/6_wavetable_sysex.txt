@@ -73,5 +73,7 @@ wait 800
 wavstop
 expect peak_db_min -40
 tap GLO
+wait 60
+tap GLO
 wait 100
 shot wavetable_sysex_glo.png

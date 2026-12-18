@@ -1,6 +1,6 @@
 # Phase 4's interface: the Perform page at power-on (Bell Pad, patch 85: its macros named), the knobs playing macros
 # 1-4 (a slow turn: small steps; a quick one: large), SELECT for macros 5-8, the value overlay, SAVE held and OCT+: its
-# help card (and no octave); EDIT: the mixer, again filter 1; a parameter's overlay on the filter page
+# help card (and no octave); GLO: the mixer, again global; FX: the effects, again filter 1; a parameter's overlay on the filter page
 wait 600
 expect page 12
 spin PRESET 85
@@ -40,10 +40,16 @@ tap HOME
 wait 60
 expect help -1
 expect page 0
-tap EDIT
+tap GLO
 wait 60
 expect page 2
-tap EDIT
+tap GLO
+wait 60
+expect page 6
+tap FX
+wait 60
+expect page 9
+tap FX
 wait 60
 expect page 3
 shot filter_by_edit.png

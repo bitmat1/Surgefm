@@ -56,10 +56,14 @@ shot osc1.png
 tap SEL
 wait 60
 shot osc2.png
-tap EDIT
+tap GLO
 wait 60
+expect page 2
 shot mixer.png
-tap EDIT
+tap FX
+wait 60
+expect page 9
+tap FX
 wait 60
 expect page 3
 shot filter1.png
@@ -78,6 +82,8 @@ shot filter_eg.png
 tap LFO
 wait 60
 shot lfo1.png
+tap GLO
+wait 60
 tap GLO
 wait 60
 shot global.png

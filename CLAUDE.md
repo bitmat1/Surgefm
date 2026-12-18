@@ -105,9 +105,13 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 - **Phase 4's interface (not yet tried on the FM-1):** the Perform page at power-on (`PG_PERF`: the name large by
   `big_text`, K1-K4 macros 1-4, SELECT 5-8); HOME the preset list (categories ALL, FAVOURITES, the factory's, USER),
   HOME again Perform; the value overlay while a knob turns (one blit; the page under it waits); a button held, then
-  OCT- or OCT+: its help card; FX the effects, ARP the arpeggiator, EDIT the mixer then filters 1, 2; the knobs'
-  step from their speed (`knob_speed`); SAVE again after a save: a favourite (settings "SFS3"). `docs/UI_RESEARCH.md`.
-  Flash: 3.2 KB left in the 568 KB slot.
+  OCT- or OCT+: its help card; buttons act when pressed; FX the effects then filters 1, 2 (the slot on PRESET and
+  ALGO); GLO the mixer then global; EDIT the routings (`PG_MODS`: K1 or SELECT the row, K2 target, K3 source, K4
+  depth; EDIT held 600 ms adds on "+ NEW" or removes the row, `mods_hold`); SEQ the LFO step sequencer (`PG_STEP`:
+  ALGO the LFO, K1 or SELECT the step, K2 its value, K3/K4 the loop; SEQ held makes the LFO a step sequencer,
+  `step_hold`); ARP the arpeggiator; the knobs' step from their speed (`knob_speed`); SAVE again after a save: a
+  favourite (settings "SFS3"). `docs/UI_RESEARCH.md`, `host/tests/14_perform.txt`, `15_mods_step.txt`.
+  Flash: 672 B left in the 568 KB slot (the routing pages share one list, `mod_l`).
 - **MIDI:** program change with bank select (CC 0 or 32, their sum) picks patch bank * 128 + program (ui.c). USB name
   "SurgeFM1" with a serial (`usb_serial`); macOS's MIDI setup keeps a name it knows by serial (it showed "h1 FM-1").
 
@@ -126,7 +130,8 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `app/dsp/fmath.h` | Freestanding float maths, from FractalScope (MPL-2.0) |
 | `app/res/factory.bin`, `app/tools/bank2h.py` | The factory bank (`host/mkbank.c`), compiled into the image by the build's `gen` step |
 | `app/dsp/sfm_fx.c` | Surge's effects: delay, reverb 1 and 2, phaser, rotary, distortion, EQ, graphic EQ, frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper, MS tool; the 16 slots and their routing |
-| `web/librarian.html`, `web/factory_bank.js`, `web/wt_index.js` | Surge's repository's patches (GitHub API), by category; builds and sends a factory bank (SysEx 05/07/08); reads the FM-1's bank list and its patches back as .fxp (0E/0F/10) |
+| `web/index.html`, `web/img/` | The web start page: the tools, a map of the buttons, the simulator's screens |
+| `web/librarian.html`, `web/factory_bank.js`, `web/wt_index.js`, `web/patch_sizes.js` | Surge's repository's patches (GitHub API), by category; builds a bank (it starts empty and takes only what fits: `patch_sizes.js` from `host/sizes.c`, the firmware's own packer) and sends it (SysEx 05/07/08); exports .fxp files for Surge; reads the FM-1's bank list and its patches back as .fxp (0E/0F/10) |
 | `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
 | `web/debug.html` | The live log, CPU and voices, the screen as text, crashes named from `symbols.json`, controls, "Compare preset with original" |
 | `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |
@@ -156,7 +161,9 @@ host/compare/compare_preset.sh "Piano Bass"   # one preset against Surge XT (doc
   (176 patches, tables at 256 samples: what flash leaves beside Twist, 7.3 KB free; the host tests expect 176).
   Changing the stored form (or what the loader makes of a patch) means rebuilding it. `web/wt_index.js`: from
   `build/surge/resources/data`, the factory patches then the third-party ones, sorted, to
-  `../../../fxw_test --index ../../../../web/wt_index.js` (rebuild it with the bank). A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,
+  `../../../fxw_test --index ../../../../web/wt_index.js` (rebuild it with the bank). `web/patch_sizes.js`: `host/sizes.c`
+  on the same patches (rebuild it when the packed form or the sent bank's room changes; `ROOM` in the librarian is
+  `CB_ROOM`). A bank sent from the librarian lives at 0xB7000..0xD3FFF (`app.c`,
   "the sent bank"), its commit record written last. (Not the resource region: the FM-1 showed no bank from it, installed with M-Flasher.)
 - Every device check must say `ok`. The owner installs `app/build/surgefm.fwsc` with M-Flasher. You can't test on
   hardware: give the owner a short list of what to try, and **never say something works on the FM-1 until they

@@ -442,7 +442,7 @@ static void user_names(void)
 
 /* ================================================================ the state */
 enum { PG_BROWSE, PG_OSC, PG_MIX, PG_FILT, PG_ENV, PG_LFO, PG_GLO, PG_SAVE, PG_MODS, PG_FX, PG_ARP, PG_WTS, PG_PERF,
-       NPG };
+       PG_STEP, NPG };
 
 static struct {
     int page, sub[NPG], row[NPG];
@@ -459,6 +459,9 @@ static struct {
     int help;                           /* the help card's button (B_*), -1 none */
     uint32_t help_until;
     uint32_t enc_at[NE];                /* each knob's last detent (its speed sets the step) */
+    int hold_btn;                       /* EDIT or SEQ pressed on its own page: held HOLD_MS, its long press; -1 */
+    uint32_t hold_at;
+    int step_lfo, step_cur;             /* the step sequencer page: its LFO (0-11), its step */
     int mod_on;                         /* REC: K1-K4 set the armed source's depth, not the value */
     int mod_src;                        /* the armed source (MS_*) */
     int mod_cur;                        /* the routing list's line */
@@ -1689,7 +1692,7 @@ void app_ui_init(void)
         ui.sub[i] = ui.row[i] = 0;
     ui.page = PG_PERF;                  /* the Perform page at power-on */
     ui.patch = 0;
-    ui.help = ui.ov_e = ui.ov_mac = ui.fav_slot = -1;
+    ui.help = ui.ov_e = ui.ov_mac = ui.fav_slot = ui.hold_btn = -1;
     user_names();
     i = plat_store_load(OBJ_SETTINGS, &s, sizeof s);
     ui.fav[0] = ui.fav[1] = 0;

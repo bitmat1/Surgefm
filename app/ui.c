@@ -14,13 +14,13 @@ typedef struct {
 } rows_t;
 
 /* each page's button (its LED); HOME has two: the preset list and the Perform page */
-static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_EDIT, B_EDIT, B_ENV, B_LFO, B_GLO, B_SAVE, B_SEQ, B_FX, B_ARP, B_SAVE,
-                                B_HOME};
+static const uint8_t PB[NPG] = {B_HOME, B_SEL, B_GLO, B_FX, B_ENV, B_LFO, B_GLO, B_SAVE, B_EDIT, B_FX, B_ARP, B_SAVE,
+                                B_HOME, B_SEQ};
 
 /* the pages with no rows of four parameters */
 static int list_page(int pg)
 {
-    return pg == PG_BROWSE || pg == PG_SAVE || pg == PG_MODS || pg == PG_WTS || pg == PG_PERF;
+    return pg == PG_BROWSE || pg == PG_SAVE || pg == PG_MODS || pg == PG_WTS || pg == PG_PERF || pg == PG_STEP;
 }
 
 /* a knob's speed: the time between its detents sets how far each one goes, from 1 (slow, the finest step) to 32 */
@@ -32,6 +32,7 @@ static float knob_speed(int en, int32_t d)
 }
 #define FINE_STEP (1.0f / 400.0f)       /* a slow detent: this much of a parameter's range */
 #define FAV_MS 4000u                    /* after a save, SAVE again within this: a favourite */
+#define HOLD_MS 600u                    /* EDIT or SEQ held this long on its own page: its long press */
 
 static int page_subs(int pg)
 {
@@ -787,6 +788,7 @@ static void mod_next_src(int d)
 }
 
 /* the routing list: this scene's targets and the globals */
+static int mod_l[SFM_NMOD];            /* the routings shown (mods_list's), shared by their users */
 static int mods_list(int *out)
 {
     int i, n = 0;
@@ -801,29 +803,129 @@ static int mods_list(int *out)
     return n;
 }
 
+/* EDIT's page: the routings of the scene shown, then "+ NEW". K1 (or SELECT) the row, K2 the destination, K3 the
+ * source, K4 the depth (a depth of 0 keeps the routing); EDIT held on "+ NEW" adds one, on a routing removes it. */
+static int mods_row(int *l, int d)      /* SELECT or K1: the row, "+ NEW" (n) included; the number of routings */
+{
+    int n = mods_list(l);
+    ui.mod_cur = ((ui.mod_cur + d) % (n + 1) + n + 1) % (n + 1);
+    ui.dirty_main = ui.dirty_foot = 1;
+    return n;
+}
+
+static int mod_dst_next(int id, int d)  /* the scene's next parameter that takes modulation, d of them on */
+{
+    int a = SFM_SC(ui.scene), n = S_N, k = id >= a && id < a + n ? id - a : 0, s = d > 0 ? 1 : -1, guard;
+    for (; d; d -= s)
+        for (guard = 0; guard < n; guard++) {
+            par_t p;
+            k = (k + s + n) % n;
+            p = par_of(a + k);
+            if (modable(a + k, &p) && p.name && p.name[0])
+                break;
+        }
+    return a + k;
+}
+
 static void mods_input(int j, int32_t d)
 {
-    static int l[SFM_NMOD];
-    int n = mods_list(l), i;
+    int *l = mod_l;
+    int n = mods_list(l), i, k;
     sfm_mod_t *m;
-    if (!n)
+    if (j == 0) {
+        mods_row(l, d);
         return;
-    if (ui.mod_cur >= n)
-        ui.mod_cur = n - 1;
+    }
+    if (ui.mod_cur > n)
+        ui.mod_cur = n;
+    if (ui.mod_cur == n) {
+        app_say("+ NEW: HOLD EDIT", "TO ADD A ROUTING");
+        return;
+    }
     i = l[ui.mod_cur];
     m = &sfm_patch.mod[i];
-    if (j == 0) {
+    if (j == 1) {
+        m->dst = (uint16_t)mod_dst_next(m->dst, d);
+        m->depth = 0.0f;                /* (its units are the new target's) */
+    } else if (j == 2) {
+        for (k = 0; k < (int)sizeof MSRC && MSRC[k] != m->src; k++)
+            ;
+        k = k == (int)sizeof MSRC ? 0 : ((k + d) % (int)sizeof MSRC + (int)sizeof MSRC) % (int)sizeof MSRC;
+        m->src = MSRC[k], m->src_index = 0, m->src_scene = (uint8_t)ui.scene;
+    } else {
         par_t p = par_of(m->dst);
-        float step = (p.hi - p.lo) * (1.0f / 200.0f) * (d > 1 || d < -1 ? 4.0f : 1.0f);
-        m->depth = f_clamp(m->depth + (float)d * step, p.lo - p.hi, p.hi - p.lo);
-    } else if (j == 1) {
-        m->muted = d > 0;
-    } else if (j == 3 && d > 0) {
-        mod_free(i);
-        app_say("ROUTING", "REMOVED");
+        m->depth = f_clamp(m->depth + (float)d * (p.hi - p.lo) * FINE_STEP * knob_speed(EN_K1 + j, d),
+                           p.lo - p.hi, p.hi - p.lo);
     }
     sfm_touch();
     ui.dirty_main = ui.dirty_foot = 1;
+}
+
+/* EDIT held: on "+ NEW" a routing (LFO 1 to filter 1's cutoff, depth 0), on a routing its removal */
+static void mods_hold(void)
+{
+    int *l = mod_l;
+    int n = mods_list(l), i, k;
+    if (ui.mod_cur < n) {
+        mod_free(l[ui.mod_cur]);
+        app_say("ROUTING", "REMOVED");
+    } else {
+        sfm_mod_t *m;
+        for (i = 0; i < sfm_patch.nmod && sfm_patch.mod[i].dst != MOD_FREE; i++)
+            ;
+        if (i >= SFM_NMOD) {
+            app_say("NO ROOM", "128 ROUTINGS ALREADY");
+            return;
+        }
+        m = &sfm_patch.mod[i];
+        m->src = MS_LFO1, m->src_index = 0, m->src_scene = (uint8_t)ui.scene, m->muted = 0, m->depth = 0.0f;
+        m->dst = (uint16_t)(SFM_SC(ui.scene) + S_FILT + F_CUTOFF);
+        if (i == sfm_patch.nmod)
+            sfm_patch.nmod++;
+        n = mods_list(l);
+        for (k = 0; k < n && l[k] != i; k++)
+            ;
+        ui.mod_cur = k;
+        app_say("ROUTING ADDED", "K2 TARGET K3 SOURCE K4 DEPTH");
+    }
+    sfm_touch();
+    ui.dirty_main = ui.dirty_foot = 1;
+}
+
+/* SEQ's page: an LFO's step sequence (ALGO the LFO, K1 or SELECT the step, K2 its value, K3 and K4 the loop); an LFO
+ * of another shape: SEQ held makes it a step sequencer */
+static float *step_shape(void) { return &sfm_patch.v[SFM_SC(ui.scene) + S_LFO + ui.step_lfo * L_N + L_SHAPE]; }
+
+static void step_input(int j, int32_t d)
+{
+    sfm_seq_t *q = &sfm_patch.seq[ui.scene][ui.step_lfo];
+    if ((int)*step_shape() != LT_STEPSEQ) {
+        app_say("NOT A STEP SEQUENCE", "HOLD SEQ TO MAKE IT ONE");
+        return;
+    }
+    if (j == 0)
+        ui.step_cur = ((ui.step_cur + d) % 16 + 16) % 16;
+    else if (j == 1)
+        q->steps[ui.step_cur] = f_clamp(q->steps[ui.step_cur] + (float)d * 2.0f * FINE_STEP * knob_speed(EN_K2, d),
+                                        -1.0f, 1.0f);
+    else if (j == 2)
+        q->loop_start = (int8_t)(q->loop_start + d < 0 ? 0 : q->loop_start + d > q->loop_end ? q->loop_end
+                                                                                           : q->loop_start + d);
+    else
+        q->loop_end = (int8_t)(q->loop_end + d > 15 ? 15 : q->loop_end + d < q->loop_start ? q->loop_start
+                                                                                          : q->loop_end + d);
+    ui.dirty_main = ui.dirty_foot = 1;
+}
+
+static void step_hold(void)             /* SEQ held: the LFO shown a step sequencer */
+{
+    if ((int)*step_shape() == LT_STEPSEQ)
+        return;
+    *step_shape() = (float)LT_STEPSEQ;
+    sfm_edited();
+    sfm_touch();
+    app_say("NOW A STEP SEQUENCE", "K1 STEP  K2 VALUE");
+    ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
 }
 
 /* ================================================================ input */
@@ -1031,14 +1133,36 @@ static void input(void)
         app_say("WAVETABLE NOT KEPT", "THE PATCH WILL PLAY A SAW");
         uwt_pend = -1;
     }
-    if (press & 1u << B_EDIT) {         /* EDIT: the mixer; again, filter 1; again, filter 2; again, the mixer */
+    if (press & 1u << B_FX) {           /* FX: the effects; again, filter 1; again, filter 2; again, the effects */
         if (ui.page == PG_FILT && ui.sub[PG_FILT] == 0)
             ui.sub[PG_FILT] = 1, ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
-        else if (ui.page == PG_MIX)
+        else if (ui.page == PG_FX)
             ui.sub[PG_FILT] = 0, go_page(PG_FILT);
         else
-            go_page(PG_MIX);
-        press &= ~(1u << B_EDIT);
+            go_page(PG_FX);
+        press &= ~(1u << B_FX);
+    }
+    if (press & 1u << B_GLO) {          /* GLO: the mixer; again, scene and global */
+        go_page(ui.page == PG_MIX ? PG_GLO : PG_MIX);
+        press &= ~(1u << B_GLO);
+    }
+    if (press & (1u << B_EDIT | 1u << B_SEQ)) {   /* EDIT: the routings; SEQ: the step sequencer; on its own page
+                                                   * a long press (mods_hold, step_hold) */
+        int bt = press & 1u << B_EDIT ? B_EDIT : B_SEQ, pg = bt == B_EDIT ? PG_MODS : PG_STEP;
+        ui.hold_btn = ui.page == pg ? bt : -1, ui.hold_at = now;
+        go_page(pg);
+        press &= ~(1u << B_EDIT | 1u << B_SEQ);
+    }
+    if (ui.hold_btn >= 0) {
+        if (!(b >> ui.hold_btn & 1u))
+            ui.hold_btn = -1;
+        else if (now - ui.hold_at >= HOLD_MS) {
+            if (ui.hold_btn == B_EDIT && ui.page == PG_MODS)
+                mods_hold();
+            else if (ui.hold_btn == B_SEQ && ui.page == PG_STEP)
+                step_hold();
+            ui.hold_btn = -1;
+        }
     }
     if (press & 1u << B_HOME) {         /* HOME: the preset list; again, the Perform page */
         go_page(ui.page == PG_BROWSE ? PG_PERF : PG_BROWSE);
@@ -1084,6 +1208,9 @@ static void input(void)
             mod_next_src(d > 0 ? 1 : -1);
         } else if (ui.page == PG_BROWSE || ui.page == PG_PERF) {
             browse_cat(d > 0 ? 1 : -1);
+        } else if (ui.page == PG_STEP) {
+            ui.step_lfo = ((ui.step_lfo + d) % 12 + 12) % 12;
+            ui.dirty_main = ui.dirty_foot = ui.dirty_top = 1;
         } else if (ui.page == PG_FX) {  /* the FX grid: across */
             fx_move(d > 0 ? 1 : -1, 0);
         } else if (page_subs(ui.page) > 1) {
@@ -1100,11 +1227,10 @@ static void input(void)
             ui.mbank ^= 1;
             ui.dirty_main = ui.dirty_foot = 1;
         } else if (ui.page == PG_MODS) {
-            static int l[SFM_NMOD];
-            int n = mods_list(l);
-            if (n)
-                ui.mod_cur = ((ui.mod_cur + d) % n + n) % n;
-            ui.dirty_main = ui.dirty_foot = 1;
+            int *l = mod_l;
+            mods_row(l, d);
+        } else if (ui.page == PG_STEP) {
+            step_input(0, d);
         } else if (ui.page != PG_SAVE && ui.page != PG_WTS) {
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             ui.row[ui.page] = ((ui.row[ui.page] + d) % r.rows + r.rows) % r.rows;
@@ -1132,6 +1258,8 @@ static void input(void)
             }
         } else if (ui.page == PG_MODS) {
             mods_input(j, d);
+        } else if (ui.page == PG_STEP) {
+            step_input(j, d);
         } else {
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             int row = ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0;
@@ -1413,6 +1541,7 @@ static void page_title(char *t)
     case PG_SAVE: put(t, "SAVE PATCH"); break;
     case PG_WTS: put(t, "WAVETABLES: THE STORE IS FULL"); break;
     case PG_MODS: put(put(t, ui.scene ? "SCENE B" : "SCENE A"), " MOD ROUTINGS"); break;
+    case PG_STEP: put(put(put(t, "STEP SEQ  "), LN[ui.step_lfo]), (int)*step_shape() == LT_STEPSEQ ? "" : "  (NOT ONE)"); break;
     case PG_ARP: put(t, "ARPEGGIATOR"); break;
     case PG_FX: put(put(put(t, "FX "), FXSLOT[s]), sfm_fx_played((int)sfm_patch.v[G_FX + s * FX_N]) ||
                     !(int)sfm_patch.v[G_FX + s * FX_N] ? "" : " (NOT PLAYED)"); break;
@@ -1589,16 +1718,16 @@ static void draw_overlay(void)
 
 /* a button held, OCT- or OCT+ pressed: what it does */
 static const char *const HELP[NB][4] = {
-    [B_FX] = {"EFFECTS", "THE 16 SLOTS: ALGO ACROSS,", "PRESET UP AND DOWN.", "AGAIN: THE NEXT SLOT."},
+    [B_FX] = {"EFFECTS, FILTERS", "EFFECTS (ALGO AND PRESET", "PICK THE SLOT); AGAIN", "FILTER 1; AGAIN FILTER 2."},
     [B_SEL] = {"OSCILLATORS", "OSC 1; AGAIN OSC 2, 3.", "K1-K4: THE FOUR SHOWN.", "SELECT: THE NEXT FOUR."},
     [B_ENV] = {"ENVELOPES", "AMP EG; AGAIN FILTER EG.", "K1-K4: THE FOUR SHOWN.", ""},
     [B_LFO] = {"LFOS", "LFO 1; AGAIN THE NEXT.", "6 LFOS, 6 SCENE LFOS.", "ALGO: ANOTHER LFO."},
-    [B_EDIT] = {"MIXER, FILTERS", "THE MIXER; AGAIN FILTER 1;", "AGAIN FILTER 2.", "SELECT: THE NEXT FOUR."},
-    [B_GLO] = {"SCENE AND GLOBAL", "SCENE MODE, POLYPHONY,", "PORTAMENTO, VOLUME.", ""},
+    [B_EDIT] = {"MOD ROUTINGS", "K1/SELECT ROW  K2 TARGET", "K3 SOURCE  K4 DEPTH", "HOLD: ADD (+NEW) / REMOVE"},
+    [B_GLO] = {"MIXER, GLOBAL", "THE MIXER; AGAIN SCENE", "AND GLOBAL: SCENE MODE,", "POLYPHONY, VOLUME."},
     [B_HOME] = {"PRESETS", "ALGO: CATEGORY (ALL,", "FAVOURITES ... USER).", "AGAIN: THE PERFORM PAGE."},
     [B_SAVE] = {"SAVE", "PRESET: A USER SLOT.", "SAVE: SAVE IT THERE.", "SAVE AGAIN: A FAVOURITE."},
     [B_ARP] = {"ARPEGGIATOR", "PLAYS THE KEYS HELD IN", "TURN. ITS SETTINGS ARE", "KEPT, NOT IN THE PATCH."},
-    [B_SEQ] = {"MOD ROUTINGS", "SELECT: A ROUTING.", "K1 DEPTH  K2 MUTE", "K4 REMOVE"},
+    [B_SEQ] = {"STEP SEQUENCER", "ALGO: THE LFO. K1 STEP", "K2 VALUE  K3/K4 THE LOOP", "HOLD: MAKE IT A STEP SEQ"},
     [B_PLAY] = {"SCENE A / B", "THE SCENE EDITED (AND", "PLAYED IN SINGLE MODE).", ""},
     [B_REC] = {"MODULATION", "ARMS THE SOURCE SHOWN:", "K1-K4 SET ITS DEPTH.", "ALGO: ANOTHER SOURCE."},
 };
@@ -1727,36 +1856,67 @@ static void draw_arp(void)
 
 static void draw_mods(void)
 {
-    static int l[SFM_NMOD];
+    int *l = mod_l;
     int n = mods_list(l), first, line;
-    if (!n) {
-        cv_text(8, HEAD_H + 20, &FONT_XS, "NO ROUTINGS IN THIS SCENE", S_LABEL);
-        cv_text(8, HEAD_H + 44, &FONT_T, "REC ON A PAGE ARMS A SOURCE (ALGO", S_LABEL);
-        cv_text(8, HEAD_H + 58, &FONT_T, "PICKS ANOTHER), THEN K1-K4 SET DEPTH", S_LABEL);
-        return;
-    }
-    if (ui.mod_cur >= n)
-        ui.mod_cur = n - 1;
+    if (ui.mod_cur > n)
+        ui.mod_cur = n;
     first = ui.mod_cur - 4;
-    if (first > n - 9)
-        first = n - 9;
+    if (first > n + 1 - 9)
+        first = n + 1 - 9;
     if (first < 0)
         first = 0;
-    for (line = 0; line < 9 && first + line < n; line++) {
-        const sfm_mod_t *m = &sfm_patch.mod[l[first + line]];
+    for (line = 0; line < 9 && first + line <= n; line++) {
         int y = HEAD_H + 2 + line * 16, cur = first + line == ui.mod_cur;
-        uint16_t c = cur ? S_BLACK : m->muted ? S_LABEL : S_TEXT;
-        char a[24], b[40], dp[16];
-        par_t p = par_of(m->dst);
-        src_name(a, m->src);
-        dst_name(b, m->dst);
-        fmt_depth(dp, &p, m->depth);
         if (cur)
             cv_rect(0, y, 240, 16, S_MOD);
-        text_in(4, y + 2, &FONT_T, a, 62, c);
-        text_in(68, y + 2, &FONT_T, b, 110, c);
-        text_in(180, y + 2, &FONT_T, m->muted ? "MUTED" : dp, 58, c);
+        if (first + line == n) {        /* the last row: a new routing */
+            text_in(4, y + 2, &FONT_T, n ? "+ NEW  (HOLD EDIT)" : "+ NEW  (HOLD EDIT: NO ROUTINGS YET)", 232,
+                    cur ? S_BLACK : S_LABEL);
+            continue;
+        }
+        {
+            const sfm_mod_t *m = &sfm_patch.mod[l[first + line]];
+            uint16_t c = cur ? S_BLACK : m->muted ? S_LABEL : S_TEXT;
+            char a[24], b[40], dp[16];
+            par_t p = par_of(m->dst);
+            src_name(a, m->src);
+            dst_name(b, m->dst);
+            fmt_depth(dp, &p, m->depth);
+            text_in(4, y + 2, &FONT_T, a, 62, c);
+            text_in(68, y + 2, &FONT_T, b, 110, c);
+            text_in(180, y + 2, &FONT_T, m->muted ? "MUTED" : dp, 58, c);
+        }
     }
+}
+
+/* SEQ's page: the 16 steps as bars from the middle (the loop's in orange, the step chosen in white) */
+static void draw_step(void)
+{
+    const sfm_seq_t *q = &sfm_patch.seq[ui.scene][ui.step_lfo];
+    int sh = (int)*step_shape(), k, mid = HEAD_H + 62;
+    char t[40];
+    if (sh != LT_STEPSEQ) {
+        put(put(t, "THIS LFO IS "), sh >= 0 && sh < 10 ? N_LFO[sh] : "?");
+        cv_text(8, HEAD_H + 40, &FONT_XS, t, S_TEXT);
+        cv_text(8, HEAD_H + 64, &FONT_XS, "HOLD SEQ TO MAKE IT", S_ORANGE);
+        cv_text(8, HEAD_H + 82, &FONT_XS, "A STEP SEQUENCER", S_ORANGE);
+        cv_text(8, HEAD_H + 120, &FONT_T, "ALGO: ANOTHER LFO", S_LABEL);
+        return;
+    }
+    cv_rect(8, mid, 224, 1, S_LINE);
+    for (k = 0; k < 16; k++) {
+        int x = 8 + k * 14, h = (int)(f_clamp(q->steps[k], -1.0f, 1.0f) * 56.0f);
+        uint16_t c = k == ui.step_cur ? S_WHITE : k >= q->loop_start && k <= q->loop_end ? S_ORANGE : S_PANEL;
+        if (h >= 0)
+            cv_rect(x, mid - h, 12, h + 1, c);
+        else
+            cv_rect(x, mid, 12, 1 - h, c);
+        if (k == ui.step_cur)
+            cv_rect(x, mid + 60, 12, 2, S_WHITE);
+    }
+    put_int(put(put_int(put(t, "LOOP "), q->loop_start + 1), "-"), q->loop_end + 1);
+    cv_text(8, HEAD_H + 128, &FONT_T, t, S_LABEL);
+    cv_text(120, HEAD_H + 128, &FONT_T, "ALGO: LFO", S_LABEL);
 }
 
 static void draw_mix(void)
@@ -1870,6 +2030,7 @@ static void draw_main(void)
         case PG_SAVE: draw_save(); break;
         case PG_WTS: draw_wts(); break;
         case PG_MODS: draw_mods(); break;
+        case PG_STEP: draw_step(); break;
         case PG_FX: draw_fx(); break;
         case PG_MIX: draw_mix(); break;
         case PG_GLO: draw_glo(); break;
@@ -1947,6 +2108,41 @@ static void draw_foot(void)
                 cv_rect(x0, 32, x1 - x0 + 1, 3, S_ORANGE);
                 cv_rect(x + 2 + (int)(a * 54.0f), 30, 3, 7, S_TEXT);
             }
+        }
+        cv_blit(0, FOOT_Y);
+        return;
+    }
+    if (ui.page == PG_MODS || ui.page == PG_STEP) {   /* four columns: a name over its value */
+        int *l = mod_l;
+        char v[4][40];
+        static const char *const MN[4] = {"ROUTING", "TARGET", "SOURCE", "DEPTH"};
+        static const char *const SN[4] = {"STEP", "VALUE", "LOOP START", "LOOP END"};
+        const char *const *nm = ui.page == PG_MODS ? MN : SN;
+        int n = mods_list(l);
+        for (j = 0; j < 4; j++)
+            put(v[j], "-");
+        if (ui.page == PG_MODS) {
+            put_int(put(put_int(v[0], ui.mod_cur + 1), "/"), n + 1);
+            if (ui.mod_cur < n) {
+                const sfm_mod_t *m = &sfm_patch.mod[l[ui.mod_cur]];
+                par_t p = par_of(m->dst);
+                dst_name(v[1], m->dst);
+                src_name(v[2], m->src);
+                fmt_depth(v[3], &p, m->depth);
+            } else
+                put(v[0], "+ NEW");
+        } else if ((int)*step_shape() == LT_STEPSEQ) {
+            const sfm_seq_t *q = &sfm_patch.seq[ui.scene][ui.step_lfo];
+            put_int(v[0], ui.step_cur + 1);
+            put_fix(v[1], q->steps[ui.step_cur], 2);
+            put_int(v[2], q->loop_start + 1);
+            put_int(v[3], q->loop_end + 1);
+        }
+        for (j = 0; j < 4; j++) {
+            if (j)
+                cv_rect(j * 60, 1, 1, FOOT_H - 1, S_LINE);
+            text_in(j * 60 + 3, 2, &FONT_T, nm[j], 54, S_LABEL);
+            text_in(j * 60 + 3, 15, &FONT_T, v[j], 56, ui.page == PG_MODS && j == 3 ? S_MOD : S_TEXT);
         }
         cv_blit(0, FOOT_Y);
         return;
@@ -2189,6 +2385,17 @@ int app_expect(const char *what, int *got)
         for (i = 0; i < SFM_USER_N; i++)
             n += ui.fav[i >> 5] >> (i & 31) & 1u;
         *got = n;
+    } else if (ui_eq(what, "step_seq")) {   /* the step page's LFO: a step sequencer */
+        *got = (int)*step_shape() == LT_STEPSEQ;
+    } else if (ui_eq(what, "step_val")) {   /* its step chosen, x 100 */
+        float v = sfm_patch.seq[ui.scene][ui.step_lfo].steps[ui.step_cur];
+        *got = (int)(v * 100.0f + (v < 0.0f ? -0.5f : 0.5f));
+    } else if (ui_eq(what, "loop_end")) {
+        *got = sfm_patch.seq[ui.scene][ui.step_lfo].loop_end + 1;
+    } else if (ui_eq(what, "mod_src")) {    /* the routing chosen: its source (MS_*), -1 none */
+        int *l = mod_l;
+        int n = mods_list(l);
+        *got = ui.mod_cur < n ? sfm_patch.mod[l[ui.mod_cur]].src : -1;
     } else if (ui_eq(what, "mbank")) {
         *got = ui.mbank;
     } else if (what[0] == 'm' && what[1] == '_') {   /* m_N: macro N (1..8), x 1000 */

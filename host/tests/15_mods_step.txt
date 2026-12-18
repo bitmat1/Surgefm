@@ -1,0 +1,55 @@
+# EDIT's routings page and SEQ's step sequencer (Bell Pad, patch 85): SELECT to "+ NEW", EDIT held adds a routing
+# (LFO 1 to filter 1's cutoff), K2 its target, K3 its source, K4 its depth, EDIT held again removes it; SEQ on an LFO
+# that is not a step sequence, SEQ held makes it one, K2 a step's value, K1 the next step, K4 the loop's end
+wait 600
+spin PRESET 85
+wait 400
+expect patch 85
+tap EDIT
+wait 60
+expect page 8
+expect nmod 14
+turn SELECT -1
+wait 60
+expect mod_src -1
+press EDIT
+wait 700
+release EDIT
+wait 60
+expect nmod 15
+expect mod_src 17
+turn K2 3
+wait 60
+turn K3 1
+wait 60
+expect mod_src 18
+turn K4 12 120
+wait 60
+shot mods_new.png
+press EDIT
+wait 700
+release EDIT
+wait 60
+expect nmod 14
+tap SEQ
+wait 60
+expect page 13
+expect step_seq 0
+shot step_not.png
+press SEQ
+wait 700
+release SEQ
+wait 60
+expect step_seq 1
+turn K2 40 120
+wait 60
+expect step_val 20
+turn K1 1
+wait 60
+turn K2 -20 120
+wait 60
+expect step_val -10
+turn K4 -8
+wait 60
+expect loop_end 8
+shot step.png

@@ -7,9 +7,9 @@ wait 60
 tap REC
 wait 60
 expect mod_on 1
-tap EDIT
+tap FX
 wait 60
-tap EDIT
+tap FX
 wait 60
 turn K3 12
 wait 100
@@ -24,10 +24,13 @@ tap REC
 wait 60
 expect mod_on 0
 shot mod_bars.png
-tap SEQ
+tap EDIT
 wait 60
+expect page 8
 shot mod_list.png
-turn K4 1
+press EDIT
+wait 700
+release EDIT
 wait 60
 expect nmod 3
 turn SELECT 1

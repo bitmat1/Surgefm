@@ -6,7 +6,9 @@
      Back from the FM-1: its bank's names into the bank list, matched to the repository's patches (0E), or its patches
      (the bank's or the user slots') as Surge .fxp files (0F, 10: app/dsp/sfm_fxw.c), their wavetables the original
      patches' again where wt_index.js (host/fxw_test.c --index) knows them, into the library and a .zip.
-     Open it in Chrome or Edge with the FM-1 on USB. factory_bank.js (host/mkbank.c --list) is the built-in bank. -->
+     Open it in Chrome or Edge with the FM-1 on USB. factory_bank.js (host/mkbank.c --list) is the built-in bank.
+     patch_sizes.js (host/sizes.c) is what each repository patch takes in a sent bank: the bank takes only what fits
+     (app/app.c CB_ROOM, CB_TABLES). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -14,6 +16,7 @@
 <title>SurgeFM librarian</title>
 <script src="factory_bank.js"></script>
 <script src="wt_index.js"></script>
+<script src="patch_sizes.js"></script>
 <style>
   :root { --bg: #151515; --panel: #393b45; --row: #1e1f24; --label: #979797; --text: #cdced4; --orange: #ff9000;
           --green: #2bd96b; --red: #ff4a4a; }
@@ -28,6 +31,9 @@
   section h2 { font-size: 14px; margin: 0; padding: 8px 10px; background: var(--panel); color: var(--orange);
                display: flex; justify-content: space-between; }
   section h2 span { color: var(--label); font-weight: 400; }
+  .fit { position: relative; height: 22px; background: var(--row); border-bottom: 1px solid var(--panel); }
+  .fit div { position: absolute; left: 0; top: 0; bottom: 0; background: var(--orange); opacity: .55; }
+  .fit span { position: relative; padding: 0 10px; line-height: 22px; font-size: 12px; color: var(--text); }
   .tools { display: flex; gap: 6px; padding: 8px 10px; flex-wrap: wrap; align-items: center; }
   .list { flex: 1; overflow: auto; min-height: 0; }
   table { border-collapse: collapse; width: 100%; table-layout: fixed; }
@@ -79,18 +85,22 @@
       <button id="add" title="Adds the selected patches to the end of the bank">Add to bank</button>
       <button id="rep" title="Puts the selected patches in place of the bank's selected slots, in order">Replace selected slots</button>
       <label class="file" title="Your own .fxp files, into the library">Add files… <input id="files" type="file" accept=".fxp" multiple></label>
+      <button id="export" title="Downloads the selected patches as Surge .fxp files (several: a .zip), for Surge XT">Export .fxp</button>
     </div>
     <div class="list"><table id="lib"><thead><tr>
       <th data-k="name">Name</th><th data-k="cat">Category</th><th data-k="src">Source</th></tr></thead><tbody></tbody></table></div>
   </section>
   <section>
     <h2>Factory bank for the FM-1 <span id="bankcount"></span></h2>
+    <div class="fit" title="What the bank takes of the FM-1's room for a sent bank"><div id="fitbar"></div><span id="fittext"></span></div>
     <div class="tools">
       <button id="up" title="Moves the selected slots up">▲</button>
       <button id="down" title="Moves the selected slots down">▼</button>
       <button id="del" title="Takes the selected slots out of the bank">Remove</button>
       <button id="bysort" title="Sorts the bank by category, then name">Sort by category</button>
-      <button id="reset" title="Starts again from the built-in bank">Start from built-in</button>
+      <button id="reset" title="Starts again from the built-in bank (as much of it as fits)">Start from built-in</button>
+      <button id="clear" title="Empties the bank">Clear</button>
+      <button id="bexport" title="Downloads the bank's patches as Surge .fxp files in a .zip">Export bank</button>
     </div>
     <div class="tools">
       <button id="send" class="go">Send bank to FM-1</button>
@@ -213,8 +223,8 @@ $("lib").tBodies[0].addEventListener("mousedown", (ev) => {
   pick(ev, i, shown.map((e) => e.path), libSel, anchorLib);
   if (!ev.shiftKey) anchorLib = i;
   drawLib();
+  if (ev.detail === 2) play(shown[i].path);        /* a double click (mousedown redraws the rows: no dblclick comes) */
 });
-$("lib").tBodies[0].addEventListener("dblclick", () => play());
 document.querySelectorAll("#lib th").forEach((th) => th.addEventListener("click", () => {
   if (sortKey === th.dataset.k) sortDir = -sortDir; else sortKey = th.dataset.k, sortDir = 1;
   drawLib();
@@ -222,8 +232,53 @@ document.querySelectorAll("#lib th").forEach((th) => th.addEventListener("click"
 ["q", "fcat", "fsrc"].forEach((id) => $(id).addEventListener("input", drawLib));
 
 /* ---------------------------------------------------------------- the bank */
-const BANK_KEY = "surgefm.bank.v1";
+const BANK_KEY = "surgefm.bank.v2";                     /* (v1 started as the built-in bank: v2 starts empty) */
 function saveBank() { try { localStorage.setItem(BANK_KEY, JSON.stringify(bank.filter((p) => !p.startsWith("file:")))); } catch (e) { /* not kept */ } }
+
+/* ---------------------------------------------------------------- what fits (app/app.c: the sent bank)
+ * Its room: CB_ROOM bytes for the header (8 + 4 a patch + 4), the patches packed, and their wavetables (each once, at
+ * a multiple of 4 bytes); CB_TABLES tables at most. A patch's size: patch_sizes.js (host/sizes.c, the firmware's own
+ * packer); one it does not know (your files, a repository patch newer than it): the largest packed size, and for a
+ * file its wavetables from what follows the XML (Surge's floats, the FM-1 keeps 16 bits: half). */
+const ROOM = 29 * 4096 - 16 - 8 - 16 * 96 - 4, TABLES = 96;
+const SIZES = typeof PATCH_SIZES !== "undefined" ? PATCH_SIZES : {};
+const MAXPK = Math.max(3072, ...Object.values(SIZES).map((v) => v[0]));
+const guessed = new Map();                               /* a file's guessed [packed, refused, key, bytes] */
+function sizeOf(path) {
+  if (SIZES[path]) return SIZES[path];
+  if (guessed.has(path)) return guessed.get(path);
+  const b = local.get(path);
+  let t = 0;
+  if (b) {
+    const x = new TextDecoder("latin1").decode(b), end = x.lastIndexOf("</patch>");
+    t = end > 0 ? Math.max(0, Math.floor((b.length - end - 8) / 2)) : 0;
+  }
+  const g = t > 64 ? [MAXPK, 0, "guess:" + path, t] : [MAXPK, 0];
+  if (b) guessed.set(path, g);
+  return g;
+}
+function fit(list) {                                     /* {bytes, tables, guessed} of a bank */
+  let bytes = 8 + 4 * (list.length + 1), g = 0;
+  const seen = new Set();
+  for (const p of list) {
+    const z = sizeOf(p);
+    if (!SIZES[p]) g++;
+    for (let k = 2; k + 1 < z.length; k += 2)
+      if (!seen.has(z[k])) seen.add(z[k]), bytes = ((bytes + 3) & ~3) + ((z[k + 1] + 3) & ~3);
+    bytes += z[0];
+  }
+  return { bytes, tables: seen.size, guessed: g };
+}
+function fits(list) { const f = fit(list); return list.length <= BANKMAX && f.bytes <= ROOM && f.tables <= TABLES; }
+/* the patches of add that fit after (or in place of) the bank's, in order; the others' names */
+function admit(base, add) {
+  const ok = [], out = [];
+  for (const p of add) {
+    if (sizeOf(p)[1]) { out.push(`${entry(p).name} (needs an audio input)`); continue; }
+    if (fits(base.concat(ok, [p]))) ok.push(p); else out.push(entry(p).name);
+  }
+  return { ok, out };
+}
 
 function drawBank() {
   const tb = $("bank").tBodies[0], rows = [];
@@ -233,7 +288,14 @@ function drawBank() {
       `<td${fresh ? ' class="new" title="not in the built-in bank"' : ""}>${esc(e.name)}</td><td>${esc(e.cat)}</td></tr>`);
   });
   tb.innerHTML = rows.join("");
-  $("bankcount").textContent = `${bank.length} / ${BANKMAX}` + (bankSel.size ? `, ${bankSel.size} selected` : "");
+  $("bankcount").textContent = `${bank.length} patches` + (bankSel.size ? `, ${bankSel.size} selected` : "");
+  {
+    const f = fit(bank), pc = Math.min(100, (100 * f.bytes) / ROOM);
+    $("fitbar").style.width = pc + "%";
+    $("fitbar").style.background = f.bytes > ROOM || f.tables > TABLES ? "var(--red)" : "";
+    $("fittext").textContent = `${(f.bytes / 1024).toFixed(1)} of ${(ROOM / 1024).toFixed(1)} KB, ${f.tables} of ` +
+      `${TABLES} wavetables` + (f.guessed ? ` (${f.guessed} estimated)` : "");
+  }
   saveBank();
   buttons();
 }
@@ -246,10 +308,7 @@ $("bank").tBodies[0].addEventListener("mousedown", (ev) => {
   pick(ev, i, bank.map((_, k) => k), bankSel, anchorBank);
   if (!ev.shiftKey) anchorBank = i;
   drawBank();
-});
-$("bank").tBodies[0].addEventListener("dblclick", (ev) => {
-  const tr = ev.target.closest("tr");
-  if (tr) play(bank[Number(tr.dataset.i)]);
+  if (ev.detail === 2) play(bank[i]);
 });
 
 function chosen() {                                       /* the library's selection, in the table's order */
@@ -258,23 +317,31 @@ function chosen() {                                       /* the library's selec
 }
 
 $("add").onclick = () => {
-  const add = chosen().slice(0, BANKMAX - bank.length);
+  const { ok, out } = admit(bank, chosen().filter((p) => !bank.includes(p)));
   const from = bank.length;
-  bank.push(...add);
-  bankSel = new Set(add.map((_, k) => from + k));
+  bank.push(...ok);
+  bankSel = new Set(ok.map((_, k) => from + k));
   drawBank();
-  log(add.length < libSel.size ? `The bank holds ${BANKMAX}: ${add.length} added.` : `${add.length} added to the bank.`);
+  log(`${ok.length} added to the bank.` + (out.length ? ` Not added (no room on the FM-1): ${out.join(", ")}` : ""),
+      out.length > 0);
 };
 $("rep").onclick = () => {
-  const slots = [...bankSel].sort((a, b) => a - b), src = chosen();
+  const slots = [...bankSel].sort((a, b) => a - b), src = chosen(), out = [];
   let n = 0;
-  slots.forEach((s, k) => { if (k < src.length) bank[s] = src[k], n++; });
-  /* more patches than slots: the rest go after the last slot */
-  const rest = src.slice(slots.length, slots.length + BANKMAX - bank.length);
-  if (rest.length) bank.splice(slots[slots.length - 1] + 1, 0, ...rest);
+  slots.forEach((s, k) => {
+    if (k >= src.length) return;
+    const was = bank[s];
+    bank[s] = src[k];
+    if (sizeOf(src[k])[1] || !fits(bank)) bank[s] = was, out.push(entry(src[k]).name); else n++;
+  });
+  /* more patches than slots: the rest go after the last slot, as many as fit */
+  const at = slots[slots.length - 1] + 1, more = admit(bank, src.slice(slots.length));
+  if (more.ok.length) bank.splice(at, 0, ...more.ok);
+  out.push(...more.out);
   bankSel = new Set();
   drawBank();
-  log(`${n} slot${n === 1 ? "" : "s"} replaced` + (rest.length ? `, ${rest.length} more inserted after them.` : "."));
+  log(`${n} slot${n === 1 ? "" : "s"} replaced` + (more.ok.length ? `, ${more.ok.length} more inserted after them.` : ".") +
+      (out.length ? ` Not taken (no room on the FM-1): ${out.join(", ")}` : ""), out.length > 0);
 };
 $("del").onclick = () => {
   bank = bank.filter((_, i) => !bankSel.has(i));
@@ -297,10 +364,54 @@ $("bysort").onclick = () => {
 };
 $("reset").onclick = () => {
   if (bank.length && !confirm("Start the bank again from the built-in one? Your changes to it go.")) return;
-  bank = typeof FACTORY_BANK !== "undefined" ? FACTORY_BANK.slice() : [];
+  const { ok, out } = admit([], typeof FACTORY_BANK !== "undefined" ? FACTORY_BANK : []);
+  bank = ok;
+  bankSel = new Set();
+  drawBank();
+  log(`The built-in bank's ${ok.length} patches that fit` + (out.length ? ` (${out.length} left out: its wavetables ` +
+      "are stored at 256 samples in the firmware, a sent bank's at 512)." : "."), out.length > 0);
+};
+$("clear").onclick = () => {
+  if (bank.length && !confirm("Empty the bank?")) return;
+  bank = [];
   bankSel = new Set();
   drawBank();
 };
+
+/* ---------------------------------------------------------------- export: Surge .fxp files */
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+async function exportFxp(paths, zipName) {
+  if (!paths.length || busy) return;
+  busy = true;
+  buttons();
+  const files = [], used = new Set(), bad = [];
+  const safe = (t) => t.replace(/[\\/:*?"<>|]/g, "_");
+  for (let i = 0; i < paths.length; i++) {
+    const e = entry(paths[i]);
+    log(`Fetching ${i + 1} / ${paths.length}: ${e.name}`);
+    try {
+      const b = await bytesOf(paths[i]);
+      let fn = `${safe(e.cat || "Other")}/${safe(e.name)}.fxp`;
+      for (let k = 2; used.has(fn); k++) fn = `${safe(e.cat || "Other")}/${safe(e.name)} (${k}).fxp`;
+      used.add(fn);
+      files.push([fn, b]);
+    } catch (err) { bad.push(e.name); }
+  }
+  if (files.length === 1) download(new Blob([files[0][1]]), files[0][0].split("/").pop());
+  else if (files.length) download(zip(files), zipName);
+  log(`${files.length} patch${files.length === 1 ? "" : "es"} exported as .fxp` +
+      (bad.length ? `; not fetched: ${bad.join(", ")}` : "."), bad.length > 0);
+  busy = false;
+  buttons();
+}
+$("export").onclick = () => exportFxp(chosen(), "SurgeFM library patches.zip");
+$("bexport").onclick = () => exportFxp(bank.slice(), "SurgeFM bank.zip");
 
 /* your own files */
 $("files").onchange = async () => {
@@ -645,9 +756,12 @@ function buttons() {
   const o = !!out() && !busy;
   $("play").disabled = !o || !libSel.size;
   $("add").disabled = !libSel.size || bank.length >= BANKMAX;
+  $("export").disabled = busy || !libSel.size;
+  $("bexport").disabled = busy || !bank.length;
+  $("clear").disabled = !bank.length;
   $("rep").disabled = !libSel.size || !bankSel.size;
   $("del").disabled = $("up").disabled = $("down").disabled = !bankSel.size;
-  $("send").disabled = !o || !bank.length;
+  $("send").disabled = !o || !bank.length || !fits(bank);
   $("builtin").disabled = $("rxnames").disabled = $("rxpresets").disabled = !o;
 }
 
@@ -665,7 +779,7 @@ $("out").onchange = () => { buttons(); ask(); };
 
 /* ---------------------------------------------------------------- start */
 try { bank = JSON.parse(localStorage.getItem(BANK_KEY) || "null"); } catch (e) { bank = null; }
-if (!Array.isArray(bank)) bank = typeof FACTORY_BANK !== "undefined" ? FACTORY_BANK.slice() : [];
+if (!Array.isArray(bank)) bank = [];
 if (navigator.requestMIDIAccess)
   navigator.requestMIDIAccess({ sysex: true }).then((m) => {
     midi = m;

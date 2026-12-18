@@ -36,5 +36,7 @@ tap SEL
 wait 100
 shot wavetable_user_osc.png
 tap GLO
+wait 60
+tap GLO
 wait 100
 shot wavetable_user_glo.png

@@ -231,6 +231,8 @@ wait 800
 wavstop
 expect peak_db_min -40
 tap GLO
+wait 60
+tap GLO
 wait 100
 shot bank_wt_glo.png
 tap HOME
@@ -239,6 +241,8 @@ shot bank_wt_browse.png
 turn ALGO 4
 wait 300
 expect patch 2
+tap GLO
+wait 60
 tap GLO
 wait 100
 shot bank_wt_glo3.png

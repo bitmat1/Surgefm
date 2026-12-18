@@ -1694,5 +1694,7 @@ wait 800
 expect patch 184
 expect limited 0
 tap GLO
+wait 60
+tap GLO
 wait 100
 shot wavetable_store_glo.png

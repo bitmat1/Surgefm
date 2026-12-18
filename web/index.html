@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SurgeFM's web start page: what the firmware looks like on the FM-1 (the host simulator's screenshots, img/), what
+     each button does, and the three tools: the librarian, the loader, the debug page. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SurgeFM</title>
+<style>
+  :root { --bg: #151515; --panel: #393b45; --card: #1e1f24; --label: #979797; --text: #cdced4; --orange: #ff9000;
+          --green: #adff6b; }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; margin: 0; }
+  a { color: inherit; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  header h1 { color: var(--orange); font-size: 34px; margin: 0; letter-spacing: .5px; }
+  header p { margin: 0; color: var(--label); max-width: 560px; }
+  h2 { color: var(--orange); font-size: 17px; font-weight: 600; margin: 36px 0 12px; }
+  .screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
+  figure { margin: 0; background: var(--card); border: 1px solid var(--panel); border-radius: 10px; padding: 10px; }
+  figure img { width: 100%; image-rendering: pixelated; border-radius: 4px; display: block; }
+  figcaption { font-size: 13px; color: var(--label); margin-top: 8px; }
+  figcaption b { color: var(--text); font-weight: 600; }
+  .tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .tool { display: flex; gap: 14px; align-items: flex-start; background: var(--card); border: 1px solid var(--panel);
+          border-radius: 10px; padding: 16px; text-decoration: none; transition: border-color .15s; }
+  .tool:hover { border-color: var(--orange); }
+  .tool svg { flex: none; }
+  .tool h3 { margin: 0 0 4px; font-size: 16px; color: var(--text); }
+  .tool p { margin: 0; font-size: 13px; color: var(--label); }
+  .panel { background: var(--card); border: 1px solid var(--panel); border-radius: 10px; padding: 14px; overflow-x: auto; }
+  .note { font-size: 13px; color: var(--label); margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+    <rect x="2" y="10" width="60" height="44" rx="8" fill="#393b45"/>
+    <rect x="8" y="16" width="22" height="22" rx="2" fill="#151515"/>
+    <path d="M10 32 L14 22 L18 32 L22 22 L26 32" stroke="#ff9000" stroke-width="2.2" fill="none"/>
+    <circle cx="40" cy="22" r="4" fill="#cdced4"/><circle cx="52" cy="22" r="4" fill="#cdced4"/>
+    <circle cx="40" cy="34" r="4" fill="#cdced4"/><circle cx="52" cy="34" r="4" fill="#cdced4"/>
+    <rect x="8" y="44" width="48" height="6" rx="1" fill="#cdced4"/>
+  </svg>
+  <div>
+    <h1>SurgeFM</h1>
+    <p>Surge XT's synth engine on the M-VAVE FM-1: two scenes, its oscillators, filters, LFOs, modulation and
+       effects, played on the FM-1's keys and knobs. Free software (GPL-3.0).</p>
+  </div>
+</header>
+
+<h2>The tools</h2>
+<div class="tools">
+  <a class="tool" href="librarian.html">
+    <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><rect x="4" y="6" width="9" height="32" rx="2" fill="#ff9000"/>
+      <rect x="15" y="10" width="9" height="28" rx="2" fill="#cdced4"/><rect x="26" y="4" width="9" height="34" rx="2" fill="#979797"/>
+      <rect x="2" y="38" width="40" height="3" rx="1" fill="#393b45"/></svg>
+    <div><h3>Librarian</h3><p>Every Surge XT patch in Surge's repository: audition them on the FM-1 (double-click),
+      build a bank that fits its flash and send it, receive its patches back, export .fxp files for Surge.</p></div>
+  </a>
+  <a class="tool" href="loader.html">
+    <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><rect x="8" y="4" width="22" height="30" rx="3" fill="#cdced4"/>
+      <path d="M24 4 v8 h6" fill="#979797"/><path d="M22 24 v14 M15 31 l7 7 7-7" stroke="#ff9000" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>
+    <div><h3>Loader</h3><p>Send one .fxp file from your computer to the FM-1 to play it, or into a user slot.</p></div>
+  </a>
+  <a class="tool" href="debug.html">
+    <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><rect x="3" y="6" width="38" height="30" rx="3" fill="#393b45"/>
+      <path d="M7 28 L14 18 L20 24 L28 12 L37 22" stroke="#adff6b" stroke-width="3" fill="none" stroke-linejoin="round"/></svg>
+    <div><h3>Debug</h3><p>The FM-1's log, its CPU and voices live, its screen as text, crashes named, and a preset
+      compared with Surge's own sound.</p></div>
+  </a>
+</div>
+
+<h2>The buttons</h2>
+<div class="panel">
+<svg viewBox="0 0 980 300" width="100%" style="min-width: 720px" role="img" aria-label="What each FM-1 button does in SurgeFM">
+  <style>
+    .b { fill: #393b45; } .bt { fill: #ff9000; font: 600 15px system-ui; } .bd { fill: #cdced4; font: 11.5px system-ui; }
+    .k { fill: #cdced4; } .kt { fill: #979797; font: 12.5px system-ui; } .kn { fill: #151515; stroke: #979797; stroke-width: 2; }
+  </style>
+  <g id="row1">
+    <g transform="translate(10,10)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">HOME</text><text class="bd" x="12" y="44">presets; again: Perform</text></g>
+    <g transform="translate(170,10)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">SEL</text><text class="bd" x="12" y="44">oscillators 1, 2, 3</text></g>
+    <g transform="translate(330,10)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">FX</text><text class="bd" x="12" y="44">effects; filter 1; filter 2</text></g>
+    <g transform="translate(490,10)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">ENV</text><text class="bd" x="12" y="44">amp EG; filter EG</text></g>
+    <g transform="translate(650,10)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">LFO</text><text class="bd" x="12" y="44">the 12 LFOs</text></g>
+    <g transform="translate(810,10)"><rect class="b" width="160" height="64" rx="8"/><text class="bt" x="12" y="24">GLO</text><text class="bd" x="12" y="44">mixer; scene / global</text></g>
+  </g>
+  <g>
+    <g transform="translate(10,84)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">EDIT</text><text class="bd" x="12" y="44">mod routings</text></g>
+    <g transform="translate(170,84)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">SEQ</text><text class="bd" x="12" y="44">LFO step sequencer</text></g>
+    <g transform="translate(330,84)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">ARP</text><text class="bd" x="12" y="44">arpeggiator</text></g>
+    <g transform="translate(490,84)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">SAVE</text><text class="bd" x="12" y="44">user slot; again: favourite</text></g>
+    <g transform="translate(650,84)"><rect class="b" width="150" height="64" rx="8"/><text class="bt" x="12" y="24">PLAY · REC</text><text class="bd" x="12" y="44">scene A/B · modulate</text></g>
+    <g transform="translate(810,84)"><rect class="b" width="160" height="64" rx="8"/><text class="bt" x="12" y="24">OCT− OCT+</text><text class="bd" x="12" y="44">octave; with a button: help</text></g>
+  </g>
+  <g transform="translate(10,176)">
+    <circle class="kn" cx="34" cy="34" r="26"/><line x1="34" y1="34" x2="34" y2="12" stroke="#ff9000" stroke-width="3"/>
+    <text class="bt" x="74" y="28">PRESET</text><text class="kt" x="74" y="48">the patch</text>
+    <circle class="kn" cx="234" cy="34" r="26"/><line x1="234" y1="34" x2="252" y2="20" stroke="#ff9000" stroke-width="3"/>
+    <text class="bt" x="274" y="28">ALGO</text><text class="kt" x="274" y="48">category · which LFO, osc …</text>
+    <circle class="kn" cx="494" cy="34" r="26"/><line x1="494" y1="34" x2="474" y2="20" stroke="#ff9000" stroke-width="3"/>
+    <text class="bt" x="534" y="28">SELECT</text><text class="kt" x="534" y="48">the next four · macros 5-8</text>
+    <g transform="translate(730,4)">
+      <circle class="k" cx="22" cy="30" r="18"/><circle class="k" cx="78" cy="30" r="18"/><circle class="k" cx="134" cy="30" r="18"/><circle class="k" cx="190" cy="30" r="18"/>
+      <text class="bt" x="0" y="80">K1–K4</text><text class="kt" x="56" y="80">the four shown · macros</text>
+    </g>
+  </g>
+</svg>
+<p class="note">A knob turned quickly takes big steps, slowly small ones; its value shows large while it turns.</p>
+</div>
+
+<h2>On the FM-1's screen</h2>
+<div class="screens">
+  <figure><img src="img/perform.png" alt="The Perform page: the patch's name large, its macros on the knobs"><figcaption><b>Perform</b>: the patch's macros on K1–K4</figcaption></figure>
+  <figure><img src="img/browser.png" alt="The preset list"><figcaption><b>Presets</b>: all, favourites, categories, user</figcaption></figure>
+  <figure><img src="img/osc1.png" alt="An oscillator page with its wave drawn"><figcaption><b>Oscillators</b>: each wave drawn</figcaption></figure>
+  <figure><img src="img/filter1.png" alt="A filter page with its response drawn"><figcaption><b>Filters</b>: the response drawn</figcaption></figure>
+  <figure><img src="img/fx.png" alt="The effects grid"><figcaption><b>Effects</b>: Surge's 16 slots</figcaption></figure>
+  <figure><img src="img/mods_new.png" alt="The modulation routings list"><figcaption><b>Mod routings</b>: target, source, depth</figcaption></figure>
+  <figure><img src="img/step.png" alt="The LFO step sequencer"><figcaption><b>Step sequencer</b>: an LFO's 16 steps</figcaption></figure>
+  <figure><img src="img/help_save.png" alt="A help card over the save page"><figcaption><b>Help</b>: hold a button, press OCT</figcaption></figure>
+</div>
+<p class="note">Screens from SurgeFM's host simulator, at the FM-1's 240 × 240.</p>
+</div>
+</body>
+</html>
