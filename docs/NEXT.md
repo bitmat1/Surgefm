@@ -92,13 +92,14 @@ For each one:
 
 1. **Alias:** done on the host and the FM-1 (2.3-3.3 % a voice): 8 test presets (`osc_alias_*`) within 0.5 dB of
    Surge, the waves within about 2 dB of log-mel but Sine's aliasing (1x). Its "memory" waves read SurgeFM's own
-   state. The owner's listening still to come.
+   state. Heard by the owner (2026-12-18): sounds great.
 2. **Window:** done (2026-12-17): Surge's 8-tap sinc kept, its window table in flash; about 6 % of a block per unison
-   voice on the FM-1. Its patches are in the rebuilt factory bank. Waiting for the owner's ears.
+   voice on the FM-1. Its patches are in the rebuilt factory bank. Heard by the owner (2026-12-18): sounds great.
 3. **String:** done on the host (2026-12-17): int16 lines of 2,048 samples from the arena at 1x, Surge's 12-tap sinc
    at 2x resampled to 1x as its interpolator (PLAN.md S2's table). 8 test presets (`osc_string_*`) within Surge's own
    spread; Harp, Clavichord, Koto close; host simulator test `11_string`. Its RAM code is 2.0 KB (31.9 of 32 KB
-   used). Not yet measured on the FM-1 (its guess in `sfm_voice_guess`: 3072, as one Window voice), not yet heard.
+   used). On the FM-1: about 10 % of a block per String oscillator a voice (its note start spread over blocks: 8
+   voices of the test preset at 60 %); heard by the owner (2026-12-18): sounds great.
    The factory bank is unchanged: Surge's factory patches have one String patch (07 The Prelude, LIMITED by its
    LFOs); the 131 others are third-party (the librarian can send them).
 4. **Twist:** Plaits (MIT), from flash, with a small 48 to 44.1 kHz resampler in place of Surge's Lanczos. Its
