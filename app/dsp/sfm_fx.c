@@ -1959,7 +1959,7 @@ static void wshape_run(int s, wshape_t *w, float *L, float *R)
 typedef struct {
     const sfm_aw_t *a;
     float lag[FX_N - 2];
-    float hd[2][30], hu[2][15];         /* a half-rate algorithm's half-band filters (Galactic) */
+    float hd[2][30], hu[2][15];         /* a half-rate algorithm's half-band filters (Galactic, Chamber, Verbity) */
 } airwin_t;
 
 static void *airwin_new(int s)
@@ -2005,7 +2005,15 @@ static void airwin_run(int s, airwin_t *t, float *L, float *R)
         }
         hb_up(t->hu[0], wL, oL);
         hb_up(t->hu[1], wR, oR);
-        e = 1.0f - t->lag[a->half - 1];
+        e = t->lag[a->half - 1];
+        if (a->mix == 1) {              /* (Chamber, Verbity: "both at full volume", wet 2W and dry 2 - 2W, at most 1) */
+            float dry = f_clamp(2.0f - 2.0f * e, 0.0f, 1.0f);
+            wet = f_clamp(2.0f * e, 0.0f, 1.0f);
+            for (k = 0; k < BLK; k++)
+                L[k] = L[k] * dry + oL[k] * wet, R[k] = R[k] * dry + oR[k] * wet;
+            return;
+        }
+        e = 1.0f - e;
         wet = 1.0f - e * e * e;         /* (Galactic's: 1 - (1 - E)^3) */
         for (k = 0; k < BLK; k++)
             L[k] += (oL[k] - L[k]) * wet, R[k] += (oR[k] - R[k]) * wet;

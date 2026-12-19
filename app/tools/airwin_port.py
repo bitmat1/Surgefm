@@ -17,12 +17,13 @@ FAST = ["Logical4", "ToTape6"]   # (Surge's patches use them most: 115 and 54; m
 ALGOS = ["Logical4", "Capacitor", "ToTape6", "Mojo", "NCSeventeen", "Drive", "DeRez2", "IronOxide5", "Air",
          "DrumSlam", "BitGlitter", "Point", "Pressure4", "ButterComp2", "Density", "ToVinyl4", "GrooveWear",
          "Focus", "Compresaturator", "Pop", "ADClip7",   # (the last three: 80-180 KB of buffers, in the arena)
-         "Galactic"]
+         "Galactic", "Chamber", "Verbity", "Melt"]
 # Cut down: run at 22.05 kHz between the slot's half-band filters (sfm_fx.c airwin_run), the dry mixed there at the full
 # rate by the wet parameter ("wet": its index, Galactic's 1 - (1 - E)^3); the arrays of `half_from` values or more
 # halved and int16 at 1/q (the arena's zeroing their start: the constructor's loops over them dropped); `edits`: text
 # changes to processReplacing first (the lengths and the vibrato in samples halved, the lowpass's per-sample
 # coefficient for the same time constant, the dry mix taken out).
+DRY = [('if (wet < 1.0) {inputSampleL *= wet; inputSampleR *= wet;}', ''), ('if (dry < 1.0) {drySampleL *= dry; drySampleR *= dry;}', ''), ('inputSampleL += drySampleL;', '(void)drySampleL;'), ('inputSampleR += drySampleR;', '(void)drySampleR;')]  # (the algorithm's own dry mix taken out: the slot mixes)
 HALF = {
     "Galactic": dict(wet=4, q=2048.0, half_from=600, edits=[
         ("double size = (D*1.77)+0.1;", "double size = ((D*1.77)+0.1)*0.5;"),
@@ -32,6 +33,27 @@ HALF = {
         ("double lowpass = pow(1.00001-(1.0-B),2.0)/sqrt(overallscale);",
          "double lowpass = pow(1.00001-(1.0-B),2.0); lowpass = 1.0-((1.0-lowpass)*(1.0-lowpass));"),
         ("if (wet < 1.0) {", "if (0) {")]),
+    # Chamber, Verbity: Surge's "both at full volume" mix (mix 1: wet 2W, dry 2 - 2W, each at most 1)
+    "Chamber": dict(wet=4, mix=1, q=2048.0, half_from=600, edits=[
+        ("delayE = 19900*size;", "delayE = 9950*size;"),
+        ("double highpass = (pow(C,2.0))/sqrt(overallscale);",
+         "double highpass = pow(C,2.0); highpass = 1.0-((1.0-highpass)*(1.0-highpass));"),
+        ("double lowpass = (1.0-pow(D,2.0))/sqrt(overallscale);",
+         "double lowpass = 1.0-pow(D,2.0); lowpass = 1.0-((1.0-lowpass)*(1.0-lowpass));"),
+        ("double interpolate = size*0.381966011250105;",
+         "double interpolate = size*0.381966011250105; interpolate *= interpolate;")] + DRY),
+    "Verbity": dict(wet=3, mix=1, q=2048.0, half_from=600, edits=[
+        ("double size = (A*1.77)+0.1;", "double size = ((A*1.77)+0.1)*0.5;"),
+        ("double lowpass = (1.0-pow(C,2.0))/sqrt(overallscale);",
+         "double lowpass = 1.0-pow(C,2.0); lowpass = 1.0-((1.0-lowpass)*(1.0-lowpass));"),
+        ("double interpolate = pow(C,2.0)*0.618033988749894848204586;",
+         "double interpolate = pow(C,2.0)*0.618033988749894848204586; interpolate *= interpolate;"),
+        ("thunderL = (thunderL*0.99)", "thunderL = (thunderL*0.9801)"),
+        ("thunderR = (thunderR*0.99)", "thunderR = (thunderR*0.9801)")] + DRY),
+    # Melt at the full rate, its lines int16 (128 KB; "full": not halved, its own dry mix)
+    "Melt": dict(full=True, q=2048.0, half_from=600, edits=[
+        ("dL[gcount+16000] = dL[gcount] = inputSampleL;", "dL[gcount+16000] = inputSampleL; dL[gcount] = inputSampleL;"),
+        ("dR[gcount+16000] = dR[gcount] = inputSampleR;", "dR[gcount+16000] = inputSampleR; dR[gcount] = inputSampleR;")]),
 }
 # Left out: BussColors4 (9 patches): its convolutions are 20 KB of code, more than the flash has room for
 
@@ -174,10 +196,11 @@ def translate(code, mem, cs, locals_ok=True):
 
 def q16(s, small, q=0.0):
     """the int16 arrays' writes rounded at q, their reads back to float"""
+    ix = r"(\[(?:[^\[\]]|\[[^\[\]]*\])*\])"   # (an index, one level of brackets inside: Melt's position[29])
     for n in small:
-        s = re.sub(r"w->%s(\[[^\]]*\])\s*=\s*([^;]*);" % n,
+        s = re.sub(r"w->%s%s\s*=\s*([^;]*);" % (n, ix),
                    lambda m: "@@%s%s = aw_q16(%s, %.1ff);" % (n, m.group(1), m.group(2), q), s)
-        s = re.sub(r"w->%s(\[[^\]]*\])" % n, lambda m: "((float)w->%s%s * %.9ff)" % (n, m.group(1), 1.0 / q), s)
+        s = re.sub(r"w->%s%s" % (n, ix), lambda m: "((float)w->%s%s * %.9ff)" % (n, m.group(1), 1.0 / q), s)
         s = s.replace("@@%s[" % n, "w->%s[" % n)
     return s
 
@@ -224,7 +247,8 @@ def algo(name, sid):
             assert a in body, (name, a)
             body = body.replace(a, b)
         small = {n for _, n, d in mem if d and int(d[0]) >= hf["half_from"]}
-        mem = [(("int16_t" if n in small else t), n, ([str(int(d[0]) // 2 + 2)] + d[1:] if n in small else d))
+        cut = 1 if hf.get("full") else 2
+        mem = [(("int16_t" if n in small else t), n, ([str(int(d[0]) // cut + 2)] + d[1:] if n in small else d))
                for t, n, d in mem]
     # (the denormal guard's noise, 1e-17 x fpd: as float it would be audible; zero instead)
     out = []
@@ -269,8 +293,9 @@ def algo(name, sid):
     names_c = ", ".join('"%s"' % pn.get(i, "-")[:13] for i in range(np_))
     defs_c = ", ".join(("%.6g" % dv.get(i, 0.5)).rstrip(".") + ("" if "." in "%.6g" % dv.get(i, 0.5) else ".0") + "f"
                        for i in range(np_))
-    entry = "    {%d, sizeof(aw_%s_t), %d, %d, %d, %d, aw_%s_init, aw_%s_set, aw_%s_run, {%s}, {%s}}," % (
-        sid, name, np_, integ[0] if integ else -1, integ[1] if integ else 0, hf["wet"] + 1 if hf else 0,
+    entry = "    {%d, sizeof(aw_%s_t), %d, %d, %d, %d, %d, aw_%s_init, aw_%s_set, aw_%s_run, {%s}, {%s}}," % (
+        sid, name, np_, integ[0] if integ else -1, integ[1] if integ else 0,
+        hf["wet"] + 1 if hf and not hf.get("full") else 0, hf.get("mix", 0) if hf else 0,
         name, name, name, names_c, defs_c)
     return "\n".join(out), entry
 
@@ -355,6 +380,7 @@ typedef struct {
     uint32_t size;                      /* the state's bytes */
     int8_t np, int_p, int_max;          /* parameters; the one that is whole (-1: none), its largest value */
     int8_t half;                        /* 1 + its wet parameter: run at half the rate, the dry mixed by the slot */
+    int8_t mix;                         /* how the slot mixes it: 0 Galactic's 1 - (1 - W)^3, 1 "both full" (2W, 2 - 2W) */
     void (*init)(void *st);             /* the state's start values (on zeroed memory) */
     void (*set)(void *st, int i, float v);   /* parameter i, 0..1 */
     void (*run)(void *st, float *in1, float *in2, float *out1, float *out2, int32_t n);

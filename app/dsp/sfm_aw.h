@@ -10,6 +10,7 @@ typedef struct {
     uint32_t size;                      /* the state's bytes */
     int8_t np, int_p, int_max;          /* parameters; the one that is whole (-1: none), its largest value */
     int8_t half;                        /* 1 + its wet parameter: run at half the rate, the dry mixed by the slot */
+    int8_t mix;                         /* how the slot mixes it: 0 Galactic's 1 - (1 - W)^3, 1 "both full" (2W, 2 - 2W) */
     void (*init)(void *st);             /* the state's start values (on zeroed memory) */
     void (*set)(void *st, int i, float v);   /* parameter i, 0..1 */
     void (*run)(void *st, float *in1, float *in2, float *out1, float *out2, int32_t n);
@@ -38,6 +39,7 @@ static inline int sfm_aw_known(int id)
     case 13: /* BitGlitter */
     case 15: /* DeRez2 */
     case 18: /* GrooveWear */
+    case 23: /* Melt */
     case 29: /* Density */
     case 30: /* Drive */
     case 31: /* Focus */
@@ -48,6 +50,8 @@ static inline int sfm_aw_known(int id)
     case 45: /* DrumSlam */
     case 46: /* Capacitor */
     case 49: /* Galactic */
+    case 52: /* Verbity */
+    case 54: /* Chamber */
     case 68: /* ToVinyl4 */
         return 1;
     default:

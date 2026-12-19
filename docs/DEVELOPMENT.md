@@ -152,6 +152,20 @@ the store or the interface, so you don't repeat these mistakes. [`CLAUDE.md`](..
   plain rounding left quiet strings ringing. Random rounding (dither) fixed both.
 - **Noise loses power at 1x.** Surge's noise spreads over twice the band at 2x, so a direct port of a noise exciter is
   3 dB louder; scale it by 1/sqrt 2.
+- **Recurrences run per step, not per sample.** Neuron's gated unit is a one-pole filter a step; at 1x it was 9 dB dull
+  above 1.6 kHz. Running it 4 times a sample, as Surge's 4x does, matched within 0.2 dB. Distortion's feedback likewise
+  needed its 4 steps (5.6 dB loud at 1x). Where Surge oversamples a nonlinearity cheaply, a threshold scaled instead
+  (CHOW) can be enough: try the cheap way, measure, then decide.
+- **Halving a reverb's rate means more than halving its lines.** Every per-sample coefficient must change too: a
+  one-pole's pole p becomes p squared (the lowpass, the feedback's interpolation, Verbity's 0.99 thunder), vibrato
+  depth and speed move, and the algorithm's own dry mix is taken out so the slot mixes the dry at the full rate (else
+  the dry loses its top octave too).
+- **Compare a reverb's low end with Surge's spread, not Surge alone.** Chamber looked 23 dB too loud at 40 Hz; Surge's
+  own two renders differed by 18 dB there, 40 dB under the sound. A band where Surge disagrees with itself says nothing.
+- **Generated code needs its translator tested on every new source.** The int16 rewrite matched `x[...]` with a
+  bracket-free pattern and broke on Melt's `dL[gcount+position[29]]`; ADClip7's integral parameter was written
+  `index == 3`, not `kParamD`; Melt wrote two lines in one chained assignment. Each needed the tool changed, never the
+  output.
 - **Know your reference's own bugs.** Plaits' FM engine never initialises two filters' state, so its first samples
   depend on leftover memory; the port test skips the first 4 samples. Surge's swarm engine renders silence the first
   time. For random engines (swarm, noise, particles) compare against two Surge renders of the same preset: a
@@ -175,6 +189,15 @@ the store or the interface, so you don't repeat these mistakes. [`CLAUDE.md`](..
   comes from the bank.
 - **Fonts are expensive.** Larger fonts for the Perform page would have cost 12-20 KB of flash. Drawing the existing
   16 px font at double size cost almost nothing.
+- **Cold code can be built for size without touching the source.** JieLi's clang ignores `#pragma GCC optimize` and
+  `#pragma clang attribute`, but honours the `minsize` attribute; an IR pass (`app/tools/size_fns.py`, fm1.toml's
+  `ir_pass`) adds it to every function of the loader, writer and patch code: 26 KB of flash. Keep it off hot code:
+  minsize made ToTape6 23 % to 30 % of a block (`FAST` in `airwin_port.py` exempts the heavy ones).
+- **Arena-sized effects compete with wavetables.** Effects of 80-180 KB fit only when a patch's wavetables leave room;
+  `ar_take` returns 0 and the slot is off. Store long lines as int16 (half the memory) and say in `CLAUDE.md` which
+  effects may not fit.
+- **Only one app may hold the FM-1's MIDI port during an install.** With M-Flasher or the librarian open,
+  `./build.sh --install` stopped after 3 reads; with them closed it installs.
 - **Choose a built-in bank by measurement.** The 64 patches were picked by rendering every factory patch in SurgeFM
   and in Surge (`bank_scores.sh`) and timing each (`cost_test`). Three things went wrong on the way: timing while the
   comparisons ran in parallel skewed the costs (time alone); a mono patch's cost divided by 8 voices looked cheap

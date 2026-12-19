@@ -7596,29 +7596,1116 @@ AW_OS static void aw_Galactic_run(void *st, float *in1, float *in2, float *out1,
     }
 }
 
+/* ---------------------------------------------------------------- Chamber (id 54, Chamber.h, ChamberProc.cpp) */
+typedef struct {
+    float iirAL;
+    float iirBL;
+    float iirCL;
+    int16_t aEL[10002];
+    int16_t aFL[6182];
+    int16_t aGL[3822];
+    int16_t aHL[2363];
+    int16_t aAL[1460];
+    int16_t aBL[904];
+    int16_t aCL[559];
+    int16_t aDL[346];
+    float aIL[426];
+    float aJL[264];
+    float aKL[163];
+    float aLL[101];
+    float feedbackAL;
+    float feedbackBL;
+    float feedbackCL;
+    float feedbackDL;
+    float previousAL;
+    float previousBL;
+    float previousCL;
+    float previousDL;
+    float lastRefL[10];
+    float iirAR;
+    float iirBR;
+    float iirCR;
+    int16_t aER[10002];
+    int16_t aFR[6182];
+    int16_t aGR[3822];
+    int16_t aHR[2363];
+    int16_t aAR[1460];
+    int16_t aBR[904];
+    int16_t aCR[559];
+    int16_t aDR[346];
+    float aIR[426];
+    float aJR[264];
+    float aKR[163];
+    float aLR[101];
+    float feedbackAR;
+    float feedbackBR;
+    float feedbackCR;
+    float feedbackDR;
+    float previousAR;
+    float previousBR;
+    float previousCR;
+    float previousDR;
+    float lastRefR[10];
+    int countA;
+    int delayA;
+    int countB;
+    int delayB;
+    int countC;
+    int delayC;
+    int countD;
+    int delayD;
+    int countE;
+    int delayE;
+    int countF;
+    int delayF;
+    int countG;
+    int delayG;
+    int countH;
+    int delayH;
+    int countI;
+    int delayI;
+    int countJ;
+    int delayJ;
+    int countK;
+    int delayK;
+    int countL;
+    int delayL;
+    int cycle;
+    uint32_t fpdL;
+    uint32_t fpdR;
+    float A;
+    float B;
+    float C;
+    float D;
+    float E;
+} aw_Chamber_t;
+
+AW_OS static void aw_Chamber_init(void *st)
+{
+    aw_Chamber_t *w = (aw_Chamber_t *)st;
+
+	w->A = 0.35f;
+	w->B = 0.35f;
+	w->C = 0.35f;
+	w->D = 0.35f;
+	w->E = 0.35f;
+	
+	w->iirAL = 0.0f; w->iirAR = 0.0f;
+	w->iirBL = 0.0f; w->iirBR = 0.0f;
+	w->iirCL = 0.0f; w->iirCR = 0.0f;
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	for(int count = 0; count < 425; count++) {w->aIL[count] = 0.0f;w->aIR[count] = 0.0f;}
+	for(int count = 0; count < 263; count++) {w->aJL[count] = 0.0f;w->aJR[count] = 0.0f;}
+	for(int count = 0; count < 162; count++) {w->aKL[count] = 0.0f;w->aKR[count] = 0.0f;}
+	for(int count = 0; count < 100; count++) {w->aLL[count] = 0.0f;w->aLR[count] = 0.0f;}
+	
+	w->feedbackAL = 0.0f; w->feedbackAR = 0.0f;
+	w->feedbackBL = 0.0f; w->feedbackBR = 0.0f;
+	w->feedbackCL = 0.0f; w->feedbackCR = 0.0f;
+	w->feedbackDL = 0.0f; w->feedbackDR = 0.0f;
+	w->previousAL = 0.0f; w->previousAR = 0.0f;
+	w->previousBL = 0.0f; w->previousBR = 0.0f;
+	w->previousCL = 0.0f; w->previousCR = 0.0f;
+	w->previousDL = 0.0f; w->previousDR = 0.0f;
+	
+	for(int count = 0; count < 9; count++) {w->lastRefL[count] = 0.0f;w->lastRefR[count] = 0.0f;}
+	
+	w->countI = 1;
+	w->countJ = 1;
+	w->countK = 1;
+	w->countL = 1;
+	
+	w->countA = 1;
+	w->countB = 1;
+	w->countC = 1;
+	w->countD = 1;	
+	
+	w->countE = 1;
+	w->countF = 1;
+	w->countG = 1;
+	w->countH = 1;
+	w->cycle = 0;
+	
+	w->fpdL = 1.0f; while (w->fpdL < 16386) w->fpdL = aw_rand32();
+	w->fpdR = 1.0f; while (w->fpdR < 16386) w->fpdR = aw_rand32();
+}
+
+AW_OS static void aw_Chamber_set(void *st, int i, float v)
+{
+    aw_Chamber_t *w = (aw_Chamber_t *)st;
+    switch (i) {
+    case 0: w->A = v; break;
+    case 1: w->B = v; break;
+    case 2: w->C = v; break;
+    case 3: w->D = v; break;
+    case 4: w->E = v; break;
+    default: break;
+    }
+}
+
+AW_OS static void aw_Chamber_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+{
+    aw_Chamber_t *w = (aw_Chamber_t *)st;
+
+    
+    
+    
+    
+
+	float overallscale = 1.0f;
+	overallscale /= 44100.0f;
+	overallscale *= 44100.0f;
+	int cycleEnd = f_floor(overallscale);
+	if (cycleEnd < 1) cycleEnd = 1;
+	if (cycleEnd > 4) cycleEnd = 4;
+	
+	if (w->cycle > cycleEnd-1) w->cycle = cycleEnd-1; 
+		
+	float size = (aw_pow(w->A,2)*0.9f)+0.1f;
+	float regen = (1.0f-(aw_pow(1.0f-w->B,6)))*0.123f;
+	float highpass = aw_pow(w->C,2.0f); highpass = 1.0f-((1.0f-highpass)*(1.0f-highpass));
+	float lowpass = 1.0f-aw_pow(w->D,2.0f); lowpass = 1.0f-((1.0f-lowpass)*(1.0f-lowpass));
+	float interpolate = size*0.381966011250105f; interpolate *= interpolate;
+	float wet = w->E*2.0f;
+	float dry = 2.0f - wet;
+	if (wet > 1.0f) wet = 1.0f;
+	if (wet < 0.0f) wet = 0.0f;
+	if (dry > 1.0f) dry = 1.0f;
+	if (dry < 0.0f) dry = 0.0f;
+	
+	
+	
+	
+	w->delayE = 9950*size;
+	w->delayF = w->delayE*0.618033988749894848204586f; 
+	w->delayG = w->delayF*0.618033988749894848204586f;
+	w->delayH = w->delayG*0.618033988749894848204586f;
+	w->delayA = w->delayH*0.618033988749894848204586f;
+	w->delayB = w->delayA*0.618033988749894848204586f;
+	w->delayC = w->delayB*0.618033988749894848204586f;
+	w->delayD = w->delayC*0.618033988749894848204586f;
+	w->delayI = w->delayD*0.618033988749894848204586f;
+	w->delayJ = w->delayI*0.618033988749894848204586f;
+	w->delayK = w->delayJ*0.618033988749894848204586f;
+	w->delayL = w->delayK*0.618033988749894848204586f;
+	
+	
+	
+	
+	
+    
+    while (--sampleFrames >= 0)
+    {
+		float inputSampleL = *in1;
+		float inputSampleR = *in2;
+		float drySampleL = inputSampleL;
+		float drySampleR = inputSampleR;
+		
+		if (f_abs(w->iirCL)<1.18e-37f) w->iirCL = 0.0f;
+		w->iirCL = (w->iirCL*(1.0f-highpass))+(inputSampleL*highpass); inputSampleL -= w->iirCL;
+		if (f_abs(w->iirCR)<1.18e-37f) w->iirCR = 0.0f;
+		w->iirCR = (w->iirCR*(1.0f-highpass))+(inputSampleR*highpass); inputSampleR -= w->iirCR;
+		
+		
+		if (f_abs(w->iirAL)<1.18e-37f) w->iirAL = 0.0f;
+		w->iirAL = (w->iirAL*(1.0f-lowpass))+(inputSampleL*lowpass); inputSampleL = w->iirAL;
+		if (f_abs(w->iirAR)<1.18e-37f) w->iirAR = 0.0f;
+		w->iirAR = (w->iirAR*(1.0f-lowpass))+(inputSampleR*lowpass); inputSampleR = w->iirAR;
+		
+		
+		w->cycle++;
+		if (w->cycle == cycleEnd) { 
+			w->feedbackAL = (w->feedbackAL*(1.0f-interpolate))+(w->previousAL*interpolate); w->previousAL = w->feedbackAL;
+			w->feedbackBL = (w->feedbackBL*(1.0f-interpolate))+(w->previousBL*interpolate); w->previousBL = w->feedbackBL;
+			w->feedbackCL = (w->feedbackCL*(1.0f-interpolate))+(w->previousCL*interpolate); w->previousCL = w->feedbackCL;
+			w->feedbackDL = (w->feedbackDL*(1.0f-interpolate))+(w->previousDL*interpolate); w->previousDL = w->feedbackDL;
+			w->feedbackAR = (w->feedbackAR*(1.0f-interpolate))+(w->previousAR*interpolate); w->previousAR = w->feedbackAR;
+			w->feedbackBR = (w->feedbackBR*(1.0f-interpolate))+(w->previousBR*interpolate); w->previousBR = w->feedbackBR;
+			w->feedbackCR = (w->feedbackCR*(1.0f-interpolate))+(w->previousCR*interpolate); w->previousCR = w->feedbackCR;
+			w->feedbackDR = (w->feedbackDR*(1.0f-interpolate))+(w->previousDR*interpolate); w->previousDR = w->feedbackDR;
+						
+			w->aIL[w->countI] = inputSampleL + (w->feedbackAL * regen);
+			w->aJL[w->countJ] = inputSampleL + (w->feedbackBL * regen);
+			w->aKL[w->countK] = inputSampleL + (w->feedbackCL * regen);
+			w->aLL[w->countL] = inputSampleL + (w->feedbackDL * regen);
+			w->aIR[w->countI] = inputSampleR + (w->feedbackAR * regen);
+			w->aJR[w->countJ] = inputSampleR + (w->feedbackBR * regen);
+			w->aKR[w->countK] = inputSampleR + (w->feedbackCR * regen);
+			w->aLR[w->countL] = inputSampleR + (w->feedbackDR * regen);
+			
+			w->countI++; if (w->countI < 0 || w->countI > w->delayI) w->countI = 0;
+			w->countJ++; if (w->countJ < 0 || w->countJ > w->delayJ) w->countJ = 0;
+			w->countK++; if (w->countK < 0 || w->countK > w->delayK) w->countK = 0;
+			w->countL++; if (w->countL < 0 || w->countL > w->delayL) w->countL = 0;
+			
+			float outIL = w->aIL[w->countI-((w->countI > w->delayI)?w->delayI+1:0)];
+			float outJL = w->aJL[w->countJ-((w->countJ > w->delayJ)?w->delayJ+1:0)];
+			float outKL = w->aKL[w->countK-((w->countK > w->delayK)?w->delayK+1:0)];
+			float outLL = w->aLL[w->countL-((w->countL > w->delayL)?w->delayL+1:0)];
+			float outIR = w->aIR[w->countI-((w->countI > w->delayI)?w->delayI+1:0)];
+			float outJR = w->aJR[w->countJ-((w->countJ > w->delayJ)?w->delayJ+1:0)];
+			float outKR = w->aKR[w->countK-((w->countK > w->delayK)?w->delayK+1:0)];
+			float outLR = w->aLR[w->countL-((w->countL > w->delayL)?w->delayL+1:0)];
+			
+			
+			w->aAL[w->countA] = aw_q16((outIL - (outJL + outKL + outLL)), 2048.0f);
+			w->aBL[w->countB] = aw_q16((outJL - (outIL + outKL + outLL)), 2048.0f);
+			w->aCL[w->countC] = aw_q16((outKL - (outIL + outJL + outLL)), 2048.0f);
+			w->aDL[w->countD] = aw_q16((outLL - (outIL + outJL + outKL)), 2048.0f);
+			w->aAR[w->countA] = aw_q16((outIR - (outJR + outKR + outLR)), 2048.0f);
+			w->aBR[w->countB] = aw_q16((outJR - (outIR + outKR + outLR)), 2048.0f);
+			w->aCR[w->countC] = aw_q16((outKR - (outIR + outJR + outLR)), 2048.0f);
+			w->aDR[w->countD] = aw_q16((outLR - (outIR + outJR + outKR)), 2048.0f);
+			
+			w->countA++; if (w->countA < 0 || w->countA > w->delayA) w->countA = 0;
+			w->countB++; if (w->countB < 0 || w->countB > w->delayB) w->countB = 0;
+			w->countC++; if (w->countC < 0 || w->countC > w->delayC) w->countC = 0;
+			w->countD++; if (w->countD < 0 || w->countD > w->delayD) w->countD = 0;
+			
+			float outAL = ((float)w->aAL[w->countA-((w->countA > w->delayA)?w->delayA+1:0)] * 0.000488281f);
+			float outBL = ((float)w->aBL[w->countB-((w->countB > w->delayB)?w->delayB+1:0)] * 0.000488281f);
+			float outCL = ((float)w->aCL[w->countC-((w->countC > w->delayC)?w->delayC+1:0)] * 0.000488281f);
+			float outDL = ((float)w->aDL[w->countD-((w->countD > w->delayD)?w->delayD+1:0)] * 0.000488281f);
+			float outAR = ((float)w->aAR[w->countA-((w->countA > w->delayA)?w->delayA+1:0)] * 0.000488281f);
+			float outBR = ((float)w->aBR[w->countB-((w->countB > w->delayB)?w->delayB+1:0)] * 0.000488281f);
+			float outCR = ((float)w->aCR[w->countC-((w->countC > w->delayC)?w->delayC+1:0)] * 0.000488281f);
+			float outDR = ((float)w->aDR[w->countD-((w->countD > w->delayD)?w->delayD+1:0)] * 0.000488281f);
+			
+			
+			w->aEL[w->countE] = aw_q16((outAL - (outBL + outCL + outDL)), 2048.0f);
+			w->aFL[w->countF] = aw_q16((outBL - (outAL + outCL + outDL)), 2048.0f);
+			w->aGL[w->countG] = aw_q16((outCL - (outAL + outBL + outDL)), 2048.0f);
+			w->aHL[w->countH] = aw_q16((outDL - (outAL + outBL + outCL)), 2048.0f);
+			w->aER[w->countE] = aw_q16((outAR - (outBR + outCR + outDR)), 2048.0f);
+			w->aFR[w->countF] = aw_q16((outBR - (outAR + outCR + outDR)), 2048.0f);
+			w->aGR[w->countG] = aw_q16((outCR - (outAR + outBR + outDR)), 2048.0f);
+			w->aHR[w->countH] = aw_q16((outDR - (outAR + outBR + outCR)), 2048.0f);
+			
+			w->countE++; if (w->countE < 0 || w->countE > w->delayE) w->countE = 0;
+			w->countF++; if (w->countF < 0 || w->countF > w->delayF) w->countF = 0;
+			w->countG++; if (w->countG < 0 || w->countG > w->delayG) w->countG = 0;
+			w->countH++; if (w->countH < 0 || w->countH > w->delayH) w->countH = 0;
+			
+			float outEL = ((float)w->aEL[w->countE-((w->countE > w->delayE)?w->delayE+1:0)] * 0.000488281f);
+			float outFL = ((float)w->aFL[w->countF-((w->countF > w->delayF)?w->delayF+1:0)] * 0.000488281f);
+			float outGL = ((float)w->aGL[w->countG-((w->countG > w->delayG)?w->delayG+1:0)] * 0.000488281f);
+			float outHL = ((float)w->aHL[w->countH-((w->countH > w->delayH)?w->delayH+1:0)] * 0.000488281f);
+			float outER = ((float)w->aER[w->countE-((w->countE > w->delayE)?w->delayE+1:0)] * 0.000488281f);
+			float outFR = ((float)w->aFR[w->countF-((w->countF > w->delayF)?w->delayF+1:0)] * 0.000488281f);
+			float outGR = ((float)w->aGR[w->countG-((w->countG > w->delayG)?w->delayG+1:0)] * 0.000488281f);
+			float outHR = ((float)w->aHR[w->countH-((w->countH > w->delayH)?w->delayH+1:0)] * 0.000488281f);
+			
+			
+			w->feedbackAL = (outEL - (outFL + outGL + outHL));
+			w->feedbackBL = (outFL - (outEL + outGL + outHL));
+			w->feedbackCL = (outGL - (outEL + outFL + outHL));
+			w->feedbackDL = (outHL - (outEL + outFL + outGL));
+			w->feedbackAR = (outER - (outFR + outGR + outHR));
+			w->feedbackBR = (outFR - (outER + outGR + outHR));
+			w->feedbackCR = (outGR - (outER + outFR + outHR));
+			w->feedbackDR = (outHR - (outER + outFR + outGR));
+			
+			
+			inputSampleL = (outEL + outFL + outGL + outHL)/8.0f;
+			inputSampleR = (outER + outFR + outGR + outHR)/8.0f;
+			
+			if (cycleEnd == 4) {
+				w->lastRefL[0] = w->lastRefL[4]; 
+				w->lastRefL[2] = (w->lastRefL[0] + inputSampleL)/2; 
+				w->lastRefL[1] = (w->lastRefL[0] + w->lastRefL[2])/2; 
+				w->lastRefL[3] = (w->lastRefL[2] + inputSampleL)/2; 
+				w->lastRefL[4] = inputSampleL; 
+				w->lastRefR[0] = w->lastRefR[4]; 
+				w->lastRefR[2] = (w->lastRefR[0] + inputSampleR)/2; 
+				w->lastRefR[1] = (w->lastRefR[0] + w->lastRefR[2])/2; 
+				w->lastRefR[3] = (w->lastRefR[2] + inputSampleR)/2; 
+				w->lastRefR[4] = inputSampleR; 
+			}
+			if (cycleEnd == 3) {
+				w->lastRefL[0] = w->lastRefL[3]; 
+				w->lastRefL[2] = (w->lastRefL[0]+w->lastRefL[0]+inputSampleL)/3; 
+				w->lastRefL[1] = (w->lastRefL[0]+inputSampleL+inputSampleL)/3; 
+				w->lastRefL[3] = inputSampleL; 
+				w->lastRefR[0] = w->lastRefR[3]; 
+				w->lastRefR[2] = (w->lastRefR[0]+w->lastRefR[0]+inputSampleR)/3; 
+				w->lastRefR[1] = (w->lastRefR[0]+inputSampleR+inputSampleR)/3; 
+				w->lastRefR[3] = inputSampleR; 
+			}
+			if (cycleEnd == 2) {
+				w->lastRefL[0] = w->lastRefL[2]; 
+				w->lastRefL[1] = (w->lastRefL[0] + inputSampleL)/2; 
+				w->lastRefL[2] = inputSampleL; 
+				w->lastRefR[0] = w->lastRefR[2]; 
+				w->lastRefR[1] = (w->lastRefR[0] + inputSampleR)/2; 
+				w->lastRefR[2] = inputSampleR; 
+			}
+			if (cycleEnd == 1) {
+				w->lastRefL[0] = inputSampleL;
+				w->lastRefR[0] = inputSampleR;
+			}
+			w->cycle = 0; 
+			inputSampleL = w->lastRefL[w->cycle];
+			inputSampleR = w->lastRefR[w->cycle];
+		} else {
+			inputSampleL = w->lastRefL[w->cycle];
+			inputSampleR = w->lastRefR[w->cycle];
+			
+		}
+		
+		switch (cycleEnd) 
+		{
+			case 4:;
+				w->lastRefL[8] = inputSampleL; inputSampleL = (inputSampleL+w->lastRefL[7])*0.5f;
+				w->lastRefL[7] = w->lastRefL[8]; 
+				w->lastRefR[8] = inputSampleR; inputSampleR = (inputSampleR+w->lastRefR[7])*0.5f;
+				w->lastRefR[7] = w->lastRefR[8]; 
+			case 3:;
+				w->lastRefL[8] = inputSampleL; inputSampleL = (inputSampleL+w->lastRefL[6])*0.5f;
+				w->lastRefL[6] = w->lastRefL[8]; 
+				w->lastRefR[8] = inputSampleR; inputSampleR = (inputSampleR+w->lastRefR[6])*0.5f;
+				w->lastRefR[6] = w->lastRefR[8]; 
+			case 2:;
+				w->lastRefL[8] = inputSampleL; inputSampleL = (inputSampleL+w->lastRefL[5])*0.5f;
+				w->lastRefL[5] = w->lastRefL[8]; 
+				w->lastRefR[8] = inputSampleR; inputSampleR = (inputSampleR+w->lastRefR[5])*0.5f;
+				w->lastRefR[5] = w->lastRefR[8]; 
+			case 1:;
+				break; 
+		}
+		
+		if (f_abs(w->iirBL)<1.18e-37f) w->iirBL = 0.0f;
+		w->iirBL = (w->iirBL*(1.0f-lowpass))+(inputSampleL*lowpass); inputSampleL = w->iirBL;
+		if (f_abs(w->iirBR)<1.18e-37f) w->iirBR = 0.0f;
+		w->iirBR = (w->iirBR*(1.0f-lowpass))+(inputSampleR*lowpass); inputSampleR = w->iirBR;
+		
+		
+		
+		
+		(void)drySampleL;
+		(void)drySampleR;
+		
+		
+		
+		
+		*out1 = inputSampleL;
+		*out2 = inputSampleR;
+
+		in1++;
+		in2++;
+		out1++;
+		out2++;
+    }
+}
+
+/* ---------------------------------------------------------------- Verbity (id 52, Verbity.h, VerbityProc.cpp) */
+typedef struct {
+    float iirAL;
+    float iirBL;
+    int16_t aIL[3242];
+    int16_t aJL[1832];
+    int16_t aKL[862];
+    int16_t aLL[342];
+    int16_t aAL[4852];
+    int16_t aBL[3002];
+    int16_t aCL[1162];
+    int16_t aDL[472];
+    int16_t aEL[7612];
+    int16_t aFL[4232];
+    int16_t aGL[2272];
+    int16_t aHL[1602];
+    float feedbackAL;
+    float feedbackBL;
+    float feedbackCL;
+    float feedbackDL;
+    float previousAL;
+    float previousBL;
+    float previousCL;
+    float previousDL;
+    float lastRefL[7];
+    float thunderL;
+    float iirAR;
+    float iirBR;
+    int16_t aIR[3242];
+    int16_t aJR[1832];
+    int16_t aKR[862];
+    int16_t aLR[342];
+    int16_t aAR[4852];
+    int16_t aBR[3002];
+    int16_t aCR[1162];
+    int16_t aDR[472];
+    int16_t aER[7612];
+    int16_t aFR[4232];
+    int16_t aGR[2272];
+    int16_t aHR[1602];
+    float feedbackAR;
+    float feedbackBR;
+    float feedbackCR;
+    float feedbackDR;
+    float previousAR;
+    float previousBR;
+    float previousCR;
+    float previousDR;
+    float lastRefR[7];
+    float thunderR;
+    int countA;
+    int delayA;
+    int countB;
+    int delayB;
+    int countC;
+    int delayC;
+    int countD;
+    int delayD;
+    int countE;
+    int delayE;
+    int countF;
+    int delayF;
+    int countG;
+    int delayG;
+    int countH;
+    int delayH;
+    int countI;
+    int delayI;
+    int countJ;
+    int delayJ;
+    int countK;
+    int delayK;
+    int countL;
+    int delayL;
+    int cycle;
+    uint32_t fpdL;
+    uint32_t fpdR;
+    float A;
+    float B;
+    float C;
+    float D;
+} aw_Verbity_t;
+
+AW_OS static void aw_Verbity_init(void *st)
+{
+    aw_Verbity_t *w = (aw_Verbity_t *)st;
+
+	w->A = 0.25f;
+	w->B = 0.0f;
+	w->C = 0.25f;
+	w->D = 0.25f;
+	
+	w->iirAL = 0.0f; w->iirAR = 0.0f;
+	w->iirBL = 0.0f; w->iirBR = 0.0f;
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	w->feedbackAL = 0.0f; w->feedbackAR = 0.0f;
+	w->feedbackBL = 0.0f; w->feedbackBR = 0.0f;
+	w->feedbackCL = 0.0f; w->feedbackCR = 0.0f;
+	w->feedbackDL = 0.0f; w->feedbackDR = 0.0f;
+	w->previousAL = 0.0f; w->previousAR = 0.0f;
+	w->previousBL = 0.0f; w->previousBR = 0.0f;
+	w->previousCL = 0.0f; w->previousCR = 0.0f;
+	w->previousDL = 0.0f; w->previousDR = 0.0f;
+	
+	for(int count = 0; count < 6; count++) {w->lastRefL[count] = 0.0f;w->lastRefR[count] = 0.0f;}
+	
+	w->thunderL = 0; w->thunderR = 0;
+	
+	w->countI = 1;
+	w->countJ = 1;
+	w->countK = 1;
+	w->countL = 1;
+	
+	w->countA = 1;
+	w->countB = 1;
+	w->countC = 1;
+	w->countD = 1;	
+
+	w->countE = 1;
+	w->countF = 1;
+	w->countG = 1;
+	w->countH = 1;
+	w->cycle = 0;
+	
+	w->fpdL = 1.0f; while (w->fpdL < 16386) w->fpdL = aw_rand32();
+	w->fpdR = 1.0f; while (w->fpdR < 16386) w->fpdR = aw_rand32();
+}
+
+AW_OS static void aw_Verbity_set(void *st, int i, float v)
+{
+    aw_Verbity_t *w = (aw_Verbity_t *)st;
+    switch (i) {
+    case 0: w->A = v; break;
+    case 1: w->B = v; break;
+    case 2: w->C = v; break;
+    case 3: w->D = v; break;
+    default: break;
+    }
+}
+
+AW_OS static void aw_Verbity_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+{
+    aw_Verbity_t *w = (aw_Verbity_t *)st;
+
+    
+    
+    
+    
+
+	float overallscale = 1.0f;
+	overallscale /= 44100.0f;
+	overallscale *= 44100.0f;
+	
+	int cycleEnd = f_floor(overallscale);
+	if (cycleEnd < 1) cycleEnd = 1;
+	if (cycleEnd > 4) cycleEnd = 4;
+	
+	if (w->cycle > cycleEnd-1) w->cycle = cycleEnd-1; 
+	
+	float size = ((w->A*1.77f)+0.1f)*0.5f;
+	float regen = 0.0625f+(w->B*0.03125f); 
+	float lowpass = 1.0f-aw_pow(w->C,2.0f); lowpass = 1.0f-((1.0f-lowpass)*(1.0f-lowpass));
+	float interpolate = aw_pow(w->C,2.0f)*0.618033988749894848204586f; interpolate *= interpolate; 
+	float thunderAmount = (0.3f-(w->B*0.22f))*w->C*0.1f;
+	float wet = w->D*2.0f;
+	float dry = 2.0f - wet;
+	if (wet > 1.0f) wet = 1.0f;
+	if (wet < 0.0f) wet = 0.0f;
+	if (dry > 1.0f) dry = 1.0f;
+	if (dry < 0.0f) dry = 0.0f;
+	
+	
+	
+	
+	w->delayI = 3407.0f*size;
+	w->delayJ = 1823.0f*size;
+	w->delayK = 859.0f*size;
+	w->delayL = 331.0f*size;
+	
+	w->delayA = 4801.0f*size;
+	w->delayB = 2909.0f*size;
+	w->delayC = 1153.0f*size;
+	w->delayD = 461.0f*size;
+	
+	w->delayE = 7607.0f*size;
+	w->delayF = 4217.0f*size;
+	w->delayG = 2269.0f*size;
+	w->delayH = 1597.0f*size;
+    
+    while (--sampleFrames >= 0)
+    {
+		float inputSampleL = *in1;
+		float inputSampleR = *in2;
+		float drySampleL = inputSampleL;
+		float drySampleR = inputSampleR;
+		
+		if (f_abs(w->iirAL)<1.18e-37f) w->iirAL = 0.0f;
+		w->iirAL = (w->iirAL*(1.0f-lowpass))+(inputSampleL*lowpass); inputSampleL = w->iirAL;
+		if (f_abs(w->iirAR)<1.18e-37f) w->iirAR = 0.0f;
+		w->iirAR = (w->iirAR*(1.0f-lowpass))+(inputSampleR*lowpass); inputSampleR = w->iirAR;
+		
+		
+		w->cycle++;
+		if (w->cycle == cycleEnd) { 
+			w->feedbackAL = (w->feedbackAL*(1.0f-interpolate))+(w->previousAL*interpolate); w->previousAL = w->feedbackAL;
+			w->feedbackBL = (w->feedbackBL*(1.0f-interpolate))+(w->previousBL*interpolate); w->previousBL = w->feedbackBL;
+			w->feedbackCL = (w->feedbackCL*(1.0f-interpolate))+(w->previousCL*interpolate); w->previousCL = w->feedbackCL;
+			w->feedbackDL = (w->feedbackDL*(1.0f-interpolate))+(w->previousDL*interpolate); w->previousDL = w->feedbackDL;
+			w->feedbackAR = (w->feedbackAR*(1.0f-interpolate))+(w->previousAR*interpolate); w->previousAR = w->feedbackAR;
+			w->feedbackBR = (w->feedbackBR*(1.0f-interpolate))+(w->previousBR*interpolate); w->previousBR = w->feedbackBR;
+			w->feedbackCR = (w->feedbackCR*(1.0f-interpolate))+(w->previousCR*interpolate); w->previousCR = w->feedbackCR;
+			w->feedbackDR = (w->feedbackDR*(1.0f-interpolate))+(w->previousDR*interpolate); w->previousDR = w->feedbackDR;
+			
+			w->thunderL = (w->thunderL*0.9801f)-(w->feedbackAL*thunderAmount);
+			w->thunderR = (w->thunderR*0.9801f)-(w->feedbackAR*thunderAmount);
+			
+			w->aIL[w->countI] = aw_q16(inputSampleL + ((w->feedbackAL+w->thunderL) * regen), 2048.0f);
+			w->aJL[w->countJ] = aw_q16(inputSampleL + (w->feedbackBL * regen), 2048.0f);
+			w->aKL[w->countK] = aw_q16(inputSampleL + (w->feedbackCL * regen), 2048.0f);
+			w->aLL[w->countL] = aw_q16(inputSampleL + (w->feedbackDL * regen), 2048.0f);
+			w->aIR[w->countI] = aw_q16(inputSampleR + ((w->feedbackAR+w->thunderR) * regen), 2048.0f);
+			w->aJR[w->countJ] = aw_q16(inputSampleR + (w->feedbackBR * regen), 2048.0f);
+			w->aKR[w->countK] = aw_q16(inputSampleR + (w->feedbackCR * regen), 2048.0f);
+			w->aLR[w->countL] = aw_q16(inputSampleR + (w->feedbackDR * regen), 2048.0f);
+			
+			w->countI++; if (w->countI < 0 || w->countI > w->delayI) w->countI = 0;
+			w->countJ++; if (w->countJ < 0 || w->countJ > w->delayJ) w->countJ = 0;
+			w->countK++; if (w->countK < 0 || w->countK > w->delayK) w->countK = 0;
+			w->countL++; if (w->countL < 0 || w->countL > w->delayL) w->countL = 0;
+			
+			float outIL = ((float)w->aIL[w->countI-((w->countI > w->delayI)?w->delayI+1:0)] * 0.000488281f);
+			float outJL = ((float)w->aJL[w->countJ-((w->countJ > w->delayJ)?w->delayJ+1:0)] * 0.000488281f);
+			float outKL = ((float)w->aKL[w->countK-((w->countK > w->delayK)?w->delayK+1:0)] * 0.000488281f);
+			float outLL = ((float)w->aLL[w->countL-((w->countL > w->delayL)?w->delayL+1:0)] * 0.000488281f);
+			float outIR = ((float)w->aIR[w->countI-((w->countI > w->delayI)?w->delayI+1:0)] * 0.000488281f);
+			float outJR = ((float)w->aJR[w->countJ-((w->countJ > w->delayJ)?w->delayJ+1:0)] * 0.000488281f);
+			float outKR = ((float)w->aKR[w->countK-((w->countK > w->delayK)?w->delayK+1:0)] * 0.000488281f);
+			float outLR = ((float)w->aLR[w->countL-((w->countL > w->delayL)?w->delayL+1:0)] * 0.000488281f);
+			
+			
+			w->aAL[w->countA] = aw_q16((outIL - (outJL + outKL + outLL)), 2048.0f);
+			w->aBL[w->countB] = aw_q16((outJL - (outIL + outKL + outLL)), 2048.0f);
+			w->aCL[w->countC] = aw_q16((outKL - (outIL + outJL + outLL)), 2048.0f);
+			w->aDL[w->countD] = aw_q16((outLL - (outIL + outJL + outKL)), 2048.0f);
+			w->aAR[w->countA] = aw_q16((outIR - (outJR + outKR + outLR)), 2048.0f);
+			w->aBR[w->countB] = aw_q16((outJR - (outIR + outKR + outLR)), 2048.0f);
+			w->aCR[w->countC] = aw_q16((outKR - (outIR + outJR + outLR)), 2048.0f);
+			w->aDR[w->countD] = aw_q16((outLR - (outIR + outJR + outKR)), 2048.0f);
+			
+			w->countA++; if (w->countA < 0 || w->countA > w->delayA) w->countA = 0;
+			w->countB++; if (w->countB < 0 || w->countB > w->delayB) w->countB = 0;
+			w->countC++; if (w->countC < 0 || w->countC > w->delayC) w->countC = 0;
+			w->countD++; if (w->countD < 0 || w->countD > w->delayD) w->countD = 0;
+			
+			float outAL = ((float)w->aAL[w->countA-((w->countA > w->delayA)?w->delayA+1:0)] * 0.000488281f);
+			float outBL = ((float)w->aBL[w->countB-((w->countB > w->delayB)?w->delayB+1:0)] * 0.000488281f);
+			float outCL = ((float)w->aCL[w->countC-((w->countC > w->delayC)?w->delayC+1:0)] * 0.000488281f);
+			float outDL = ((float)w->aDL[w->countD-((w->countD > w->delayD)?w->delayD+1:0)] * 0.000488281f);
+			float outAR = ((float)w->aAR[w->countA-((w->countA > w->delayA)?w->delayA+1:0)] * 0.000488281f);
+			float outBR = ((float)w->aBR[w->countB-((w->countB > w->delayB)?w->delayB+1:0)] * 0.000488281f);
+			float outCR = ((float)w->aCR[w->countC-((w->countC > w->delayC)?w->delayC+1:0)] * 0.000488281f);
+			float outDR = ((float)w->aDR[w->countD-((w->countD > w->delayD)?w->delayD+1:0)] * 0.000488281f);
+			
+			
+			w->aEL[w->countE] = aw_q16((outAL - (outBL + outCL + outDL)), 2048.0f);
+			w->aFL[w->countF] = aw_q16((outBL - (outAL + outCL + outDL)), 2048.0f);
+			w->aGL[w->countG] = aw_q16((outCL - (outAL + outBL + outDL)), 2048.0f);
+			w->aHL[w->countH] = aw_q16((outDL - (outAL + outBL + outCL)), 2048.0f);
+			w->aER[w->countE] = aw_q16((outAR - (outBR + outCR + outDR)), 2048.0f);
+			w->aFR[w->countF] = aw_q16((outBR - (outAR + outCR + outDR)), 2048.0f);
+			w->aGR[w->countG] = aw_q16((outCR - (outAR + outBR + outDR)), 2048.0f);
+			w->aHR[w->countH] = aw_q16((outDR - (outAR + outBR + outCR)), 2048.0f);
+			
+			w->countE++; if (w->countE < 0 || w->countE > w->delayE) w->countE = 0;
+			w->countF++; if (w->countF < 0 || w->countF > w->delayF) w->countF = 0;
+			w->countG++; if (w->countG < 0 || w->countG > w->delayG) w->countG = 0;
+			w->countH++; if (w->countH < 0 || w->countH > w->delayH) w->countH = 0;
+			
+			float outEL = ((float)w->aEL[w->countE-((w->countE > w->delayE)?w->delayE+1:0)] * 0.000488281f);
+			float outFL = ((float)w->aFL[w->countF-((w->countF > w->delayF)?w->delayF+1:0)] * 0.000488281f);
+			float outGL = ((float)w->aGL[w->countG-((w->countG > w->delayG)?w->delayG+1:0)] * 0.000488281f);
+			float outHL = ((float)w->aHL[w->countH-((w->countH > w->delayH)?w->delayH+1:0)] * 0.000488281f);
+			float outER = ((float)w->aER[w->countE-((w->countE > w->delayE)?w->delayE+1:0)] * 0.000488281f);
+			float outFR = ((float)w->aFR[w->countF-((w->countF > w->delayF)?w->delayF+1:0)] * 0.000488281f);
+			float outGR = ((float)w->aGR[w->countG-((w->countG > w->delayG)?w->delayG+1:0)] * 0.000488281f);
+			float outHR = ((float)w->aHR[w->countH-((w->countH > w->delayH)?w->delayH+1:0)] * 0.000488281f);
+			
+			
+			w->feedbackAL = (outEL - (outFL + outGL + outHL));
+			w->feedbackBL = (outFL - (outEL + outGL + outHL));
+			w->feedbackCL = (outGL - (outEL + outFL + outHL));
+			w->feedbackDL = (outHL - (outEL + outFL + outGL));
+			w->feedbackAR = (outER - (outFR + outGR + outHR));
+			w->feedbackBR = (outFR - (outER + outGR + outHR));
+			w->feedbackCR = (outGR - (outER + outFR + outHR));
+			w->feedbackDR = (outHR - (outER + outFR + outGR));
+			
+			
+			inputSampleL = (outEL + outFL + outGL + outHL)/8.0f;
+			inputSampleR = (outER + outFR + outGR + outHR)/8.0f;
+			
+			if (cycleEnd == 4) {
+				w->lastRefL[0] = w->lastRefL[4]; 
+				w->lastRefL[2] = (w->lastRefL[0] + inputSampleL)/2; 
+				w->lastRefL[1] = (w->lastRefL[0] + w->lastRefL[2])/2; 
+				w->lastRefL[3] = (w->lastRefL[2] + inputSampleL)/2; 
+				w->lastRefL[4] = inputSampleL; 
+				w->lastRefR[0] = w->lastRefR[4]; 
+				w->lastRefR[2] = (w->lastRefR[0] + inputSampleR)/2; 
+				w->lastRefR[1] = (w->lastRefR[0] + w->lastRefR[2])/2; 
+				w->lastRefR[3] = (w->lastRefR[2] + inputSampleR)/2; 
+				w->lastRefR[4] = inputSampleR; 
+			}
+			if (cycleEnd == 3) {
+				w->lastRefL[0] = w->lastRefL[3]; 
+				w->lastRefL[2] = (w->lastRefL[0]+w->lastRefL[0]+inputSampleL)/3; 
+				w->lastRefL[1] = (w->lastRefL[0]+inputSampleL+inputSampleL)/3; 
+				w->lastRefL[3] = inputSampleL; 
+				w->lastRefR[0] = w->lastRefR[3]; 
+				w->lastRefR[2] = (w->lastRefR[0]+w->lastRefR[0]+inputSampleR)/3; 
+				w->lastRefR[1] = (w->lastRefR[0]+inputSampleR+inputSampleR)/3; 
+				w->lastRefR[3] = inputSampleR; 
+			}
+			if (cycleEnd == 2) {
+				w->lastRefL[0] = w->lastRefL[2]; 
+				w->lastRefL[1] = (w->lastRefL[0] + inputSampleL)/2; 
+				w->lastRefL[2] = inputSampleL; 
+				w->lastRefR[0] = w->lastRefR[2]; 
+				w->lastRefR[1] = (w->lastRefR[0] + inputSampleR)/2; 
+				w->lastRefR[2] = inputSampleR; 
+			}
+			if (cycleEnd == 1) {
+				w->lastRefL[0] = inputSampleL;
+				w->lastRefR[0] = inputSampleR;
+			}
+			w->cycle = 0; 
+			inputSampleL = w->lastRefL[w->cycle];
+			inputSampleR = w->lastRefR[w->cycle];
+		} else {
+			inputSampleL = w->lastRefL[w->cycle];
+			inputSampleR = w->lastRefR[w->cycle];
+			
+		}
+		
+		if (f_abs(w->iirBL)<1.18e-37f) w->iirBL = 0.0f;
+		w->iirBL = (w->iirBL*(1.0f-lowpass))+(inputSampleL*lowpass); inputSampleL = w->iirBL;
+		if (f_abs(w->iirBR)<1.18e-37f) w->iirBR = 0.0f;
+		w->iirBR = (w->iirBR*(1.0f-lowpass))+(inputSampleR*lowpass); inputSampleR = w->iirBR;
+		
+		
+		
+		
+		(void)drySampleL;
+		(void)drySampleR;
+		
+		
+		
+		
+		*out1 = inputSampleL;
+		*out2 = inputSampleR;
+
+		in1++;
+		in2++;
+		out1++;
+		out2++;
+    }
+}
+
+/* ---------------------------------------------------------------- Melt (id 23, Melt.h, MeltProc.cpp) */
+typedef struct {
+    int16_t dL[32004];
+    int16_t dR[32004];
+    float combineL;
+    float combineR;
+    float scalefactorL;
+    float scalefactorR;
+    int minTap[32];
+    int maxTap[32];
+    int position[32];
+    int stepTap[32];
+    int stepCount;
+    int slowCount;
+    int gcount;
+    float fpNShapeL;
+    float fpNShapeR;
+    float A;
+    float B;
+    float C;
+    float D;
+} aw_Melt_t;
+
+AW_OS static void aw_Melt_init(void *st)
+{
+    aw_Melt_t *w = (aw_Melt_t *)st;
+
+	w->A = 0.25f;
+	w->B = 0.75f;
+	w->C = 1.0f;
+	w->D = 1.0f;
+
+	
+	w->combineL = 0; w->combineR = 0;
+	w->scalefactorL = 0.999f; w->scalefactorR = 0.999f;
+
+	for(int count = 0; count < 31; count++) {w->minTap[count] = 0; w->maxTap[count] = 0; w->position[count] = 1; w->stepTap[count] = 1;}
+	w->stepCount = 0;
+	w->slowCount = 0;
+	w->gcount = 0;
+	
+	w->fpNShapeL = 0.0f;
+	w->fpNShapeR = 0.0f;
+}
+
+AW_OS static void aw_Melt_set(void *st, int i, float v)
+{
+    aw_Melt_t *w = (aw_Melt_t *)st;
+    switch (i) {
+    case 0: w->A = v; break;
+    case 1: w->B = v; break;
+    case 2: w->C = v; break;
+    case 3: w->D = v; break;
+    default: break;
+    }
+}
+
+AW_OS static void aw_Melt_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+{
+    aw_Melt_t *w = (aw_Melt_t *)st;
+
+    
+    
+    
+    
+	
+	float rate = 1 / (aw_pow(w->A,2) + 0.001f);
+	float depthB = (w->B * 139.5f)+2;
+	float depthA = depthB * (1.0f - w->A);
+	float output = w->C * 0.05f;
+	float wet = w->D;
+	float dry = 1.0f-wet;	
+
+
+	float inputSampleL;
+	float inputSampleR;
+	float drySampleL;
+	float drySampleR;
+	
+	w->minTap[0] = f_floor(2 * depthA); w->maxTap[0] = f_floor(2 * depthB);
+	w->minTap[1] = f_floor(3 * depthA); w->maxTap[1] = f_floor(3 * depthB);
+	w->minTap[2] = f_floor(5 * depthA); w->maxTap[2] = f_floor(5 * depthB);
+	w->minTap[3] = f_floor(7 * depthA); w->maxTap[3] = f_floor(7 * depthB);
+	w->minTap[4] = f_floor(11 * depthA); w->maxTap[4] = f_floor(11 * depthB);
+	w->minTap[5] = f_floor(13 * depthA); w->maxTap[5] = f_floor(13 * depthB);
+	w->minTap[6] = f_floor(17 * depthA); w->maxTap[6] = f_floor(17 * depthB);
+	w->minTap[7] = f_floor(19 * depthA); w->maxTap[7] = f_floor(19 * depthB);
+	w->minTap[8] = f_floor(23 * depthA); w->maxTap[8] = f_floor(23 * depthB);
+	w->minTap[9] = f_floor(29 * depthA); w->maxTap[9] = f_floor(29 * depthB);
+	w->minTap[10] = f_floor(31 * depthA); w->maxTap[10] = f_floor(31 * depthB);
+	w->minTap[11] = f_floor(37 * depthA); w->maxTap[11] = f_floor(37 * depthB);
+	w->minTap[12] = f_floor(41 * depthA); w->maxTap[12] = f_floor(41 * depthB);
+	w->minTap[13] = f_floor(43 * depthA); w->maxTap[13] = f_floor(43 * depthB);
+	w->minTap[14] = f_floor(47 * depthA); w->maxTap[14] = f_floor(47 * depthB);
+	w->minTap[15] = f_floor(53 * depthA); w->maxTap[15] = f_floor(53 * depthB);
+	w->minTap[16] = f_floor(59 * depthA); w->maxTap[16] = f_floor(59 * depthB);
+	w->minTap[17] = f_floor(61 * depthA); w->maxTap[17] = f_floor(61 * depthB);
+	w->minTap[18] = f_floor(67 * depthA); w->maxTap[18] = f_floor(67 * depthB);
+	w->minTap[19] = f_floor(71 * depthA); w->maxTap[19] = f_floor(71 * depthB);
+	w->minTap[20] = f_floor(73 * depthA); w->maxTap[20] = f_floor(73 * depthB);
+	w->minTap[21] = f_floor(79 * depthA); w->maxTap[21] = f_floor(79 * depthB);
+	w->minTap[22] = f_floor(83 * depthA); w->maxTap[22] = f_floor(83 * depthB);
+	w->minTap[23] = f_floor(89 * depthA); w->maxTap[23] = f_floor(89 * depthB);
+	w->minTap[24] = f_floor(97 * depthA); w->maxTap[24] = f_floor(97 * depthB);
+	w->minTap[25] = f_floor(101 * depthA); w->maxTap[25] = f_floor(101 * depthB);
+	w->minTap[26] = f_floor(103 * depthA); w->maxTap[26] = f_floor(103 * depthB);
+	w->minTap[27] = f_floor(107 * depthA); w->maxTap[27] = f_floor(107 * depthB);
+	w->minTap[28] = f_floor(109 * depthA); w->maxTap[28] = f_floor(109 * depthB);
+	w->minTap[29] = f_floor(113 * depthA); w->maxTap[29] = f_floor(113 * depthB);
+	w->minTap[30] = f_floor(117 * depthA); w->maxTap[30] = f_floor(117 * depthB);	
+    
+    while (--sampleFrames >= 0)
+    {
+		inputSampleL = *in1;
+		inputSampleR = *in2;
+		drySampleL = inputSampleL;
+		drySampleR = inputSampleR;
+
+		if (w->gcount < 0 || w->gcount > 16000) {w->gcount = 16000;}
+		w->dL[w->gcount+16000] = aw_q16(inputSampleL, 2048.0f); w->dL[w->gcount] = aw_q16(inputSampleL, 2048.0f);
+		w->dR[w->gcount+16000] = aw_q16(inputSampleR, 2048.0f); w->dR[w->gcount] = aw_q16(inputSampleR, 2048.0f);
+		
+		if (w->slowCount > rate || w->slowCount < 0) {
+			w->slowCount = 0;
+			w->stepCount++;
+			if (w->stepCount > 29 || w->stepCount < 0) {w->stepCount = 0;}
+			w->position[w->stepCount] += w->stepTap[w->stepCount];
+			if (w->position[w->stepCount] < w->minTap[w->stepCount]) {
+				w->position[w->stepCount] = w->minTap[w->stepCount];
+				w->stepTap[w->stepCount] = 1;
+			}
+			if (w->position[w->stepCount] > w->maxTap[w->stepCount]) {
+				w->position[w->stepCount] = w->maxTap[w->stepCount];
+				w->stepTap[w->stepCount] = -1;
+			}
+		}
+		
+		
+		w->scalefactorL *= 0.9999f;
+		w->scalefactorL += (100.0f - f_abs(w->combineL)) * 0.000001f;
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[29]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[28]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[27]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[26]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[25]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[24]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[23]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[22]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[21]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[20]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[19]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[18]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[17]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[16]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[15]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[14]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[13]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[12]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[11]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[10]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[9]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[8]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[7]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[6]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[5]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[4]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[3]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[2]] * 0.000488281f));
+		
+		w->combineL *= w->scalefactorL;
+		w->combineL -= (((float)w->dL[w->gcount+w->position[1]] * 0.000488281f));
+		w->combineL += (((float)w->dL[w->gcount+w->position[0]] * 0.000488281f));
+		
+		inputSampleL = w->combineL;
+		
+		
+		
+		w->scalefactorR *= 0.9999f;
+		w->scalefactorR += (100.0f - f_abs(w->combineR)) * 0.000001f;
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[29]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[28]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[27]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[26]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[25]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[24]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[23]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[22]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[21]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[20]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[19]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[18]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[17]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[16]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[15]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[14]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[13]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[12]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[11]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[10]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[9]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[8]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[7]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[6]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[5]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[4]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[3]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[2]] * 0.000488281f));
+		
+		w->combineR *= w->scalefactorR;
+		w->combineR -= (((float)w->dR[w->gcount+w->position[1]] * 0.000488281f));
+		w->combineR += (((float)w->dR[w->gcount+w->position[0]] * 0.000488281f));
+		
+		inputSampleR = w->combineR;
+		
+		
+		w->gcount--;
+		w->slowCount++;
+
+		if (output < 1.0f) {inputSampleL *= output; inputSampleR *= output;}
+		if (wet < 1.0f) {
+			inputSampleL = (drySampleL * dry)+(inputSampleL*wet);
+			inputSampleR = (drySampleR * dry)+(inputSampleR*wet);
+		}
+		
+		
+				
+		*out1 = inputSampleL;
+		*out2 = inputSampleR;
+
+		in1++;
+		in2++;
+		out1++;
+		out2++;
+    }
+}
+
 const sfm_aw_t sfm_aw_algos[] = {
-    {4, sizeof(aw_Logical4_t), 5, -1, 0, 0, aw_Logical4_init, aw_Logical4_set, aw_Logical4_run, {"THRESHOLD", "RATIO", "ATTACK", "MAKEUP GAIN", "MIX"}, {0.5f, 0.2f, 0.19202f, 0.5f, 1.0f}},
-    {46, sizeof(aw_Capacitor_t), 3, -1, 0, 0, aw_Capacitor_init, aw_Capacitor_set, aw_Capacitor_run, {"LOWPASS", "HIGHPASS", "MIX"}, {1.0f, 0.0f, 1.0f}},
-    {42, sizeof(aw_ToTape6_t), 6, -1, 0, 0, aw_ToTape6_init, aw_ToTape6_set, aw_ToTape6_run, {"INPUT GAIN", "SOFTEN", "HEAD BUMP", "FLUTTER", "OUTPUT GAIN", "MIX"}, {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f}},
-    {5, sizeof(aw_Mojo_t), 1, -1, 0, 0, aw_Mojo_init, aw_Mojo_set, aw_Mojo_run, {"-"}, {0.5f}},
-    {35, sizeof(aw_NCSeventeen_t), 2, -1, 0, 0, aw_NCSeventeen_init, aw_NCSeventeen_set, aw_NCSeventeen_run, {"LOUDER", "OUTPUT"}, {0.0f, 1.0f}},
-    {30, sizeof(aw_Drive_t), 4, -1, 0, 0, aw_Drive_init, aw_Drive_set, aw_Drive_run, {"DRIVE", "HIGHPASS", "OUTPUT", "MIX"}, {0.0f, 0.0f, 1.0f, 1.0f}},
-    {15, sizeof(aw_DeRez2_t), 4, -1, 0, 0, aw_DeRez2_init, aw_DeRez2_set, aw_DeRez2_run, {"SAMPLE RATE", "RESOLUTION", "HARDNESS", "MIX"}, {1.0f, 1.0f, 1.0f, 1.0f}},
-    {41, sizeof(aw_IronOxide5_t), 7, -1, 0, 0, aw_IronOxide5_init, aw_IronOxide5_set, aw_IronOxide5_run, {"INPUT GAIN", "TAPE HIGH", "TAPE LOW", "FLUTTER", "NOISE", "OUTPUT GAIN", "MIX"}, {0.5f, 0.562341f, 0.562341f, 0.5f, 0.5f, 0.5f, 1.0f}},
-    {43, sizeof(aw_Air_t), 6, -1, 0, 0, aw_Air_init, aw_Air_set, aw_Air_run, {"22 KHZ", "15 KHZ", "11 KHZ", "RESONANCE", "OUTPUT", "MIX"}, {0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 1.0f}},
-    {45, sizeof(aw_DrumSlam_t), 3, -1, 0, 0, aw_DrumSlam_init, aw_DrumSlam_set, aw_DrumSlam_run, {"DRIVE", "OUTPUT", "MIX"}, {0.0f, 1.0f, 1.0f}},
-    {13, sizeof(aw_BitGlitter_t), 4, -1, 0, 0, aw_BitGlitter_init, aw_BitGlitter_set, aw_BitGlitter_run, {"INPUT GAIN", "GLITTER", "MAKEUP GAIN", "MIX"}, {0.5f, 0.0f, 0.5f, 1.0f}},
-    {7, sizeof(aw_Point_t), 3, -1, 0, 0, aw_Point_init, aw_Point_set, aw_Point_run, {"INPUT GAIN", "TRANSIENT SHA", "REACTION SPEE"}, {0.5f, 0.5f, 0.5f}},
-    {9, sizeof(aw_Pressure4_t), 4, -1, 0, 0, aw_Pressure4_init, aw_Pressure4_set, aw_Pressure4_run, {"AMOUNT", "REACTION SPEE", "MEWINESS", "OUTPUT"}, {0.0f, 0.2f, 1.0f, 1.0f}},
-    {2, sizeof(aw_ButterComp2_t), 3, -1, 0, 0, aw_ButterComp2_init, aw_ButterComp2_set, aw_ButterComp2_run, {"COMPRESS", "OUTPUT", "MIX"}, {0.0f, 0.5f, 1.0f}},
-    {29, sizeof(aw_Density_t), 4, -1, 0, 0, aw_Density_init, aw_Density_set, aw_Density_run, {"DENSITY", "HIGHPASS", "OUTPUT", "MIX"}, {0.2f, 0.0f, 1.0f, 1.0f}},
-    {68, sizeof(aw_ToVinyl4_t), 4, -1, 0, 0, aw_ToVinyl4_init, aw_ToVinyl4_set, aw_ToVinyl4_run, {"MID HIGHPASS", "SIDE HIGHPASS", "HF LIMITER", "GROOVE WEAR"}, {0.203419f, 0.342405f, 0.33f, 0.1f}},
-    {18, sizeof(aw_GrooveWear_t), 2, -1, 0, 0, aw_GrooveWear_init, aw_GrooveWear_set, aw_GrooveWear_run, {"AMOUNT", "MIX"}, {0.064f, 1.0f}},
-    {31, sizeof(aw_Focus_t), 5, 2, 4, 0, aw_Focus_init, aw_Focus_set, aw_Focus_run, {"BOOST", "FOCUS", "MODE", "BOOST OUTPUT", "MIX"}, {0.0f, 0.5f, 0.0f, 1.0f, 1.0f}},
-    {3, sizeof(aw_Compresaturator_t), 5, -1, 0, 0, aw_Compresaturator_init, aw_Compresaturator_set, aw_Compresaturator_run, {"DRIVE", "CLAMP", "EXPAND", "OUTPUT", "MIX"}, {0.5f, 0.5f, 0.5f, 1.0f, 1.0f}},
-    {8, sizeof(aw_Pop_t), 3, -1, 0, 0, aw_Pop_init, aw_Pop_set, aw_Pop_run, {"AMOUNT", "OUTPUT", "MIX"}, {0.3f, 1.0f, 1.0f}},
-    {0, sizeof(aw_ADClip7_t), 4, 3, 2, 0, aw_ADClip7_init, aw_ADClip7_set, aw_ADClip7_run, {"BOOST", "SOFTEN", "ENHANCE", "MODE"}, {0.0f, 0.5f, 0.5f, 0.0f}},
-    {49, sizeof(aw_Galactic_t), 5, -1, 0, 5, aw_Galactic_init, aw_Galactic_set, aw_Galactic_run, {"REPLACE", "BRIGHTNESS", "MODULATION", "SIZE", "MIX"}, {0.5f, 0.5f, 0.5f, 1.0f, 1.0f}},
+    {4, sizeof(aw_Logical4_t), 5, -1, 0, 0, 0, aw_Logical4_init, aw_Logical4_set, aw_Logical4_run, {"THRESHOLD", "RATIO", "ATTACK", "MAKEUP GAIN", "MIX"}, {0.5f, 0.2f, 0.19202f, 0.5f, 1.0f}},
+    {46, sizeof(aw_Capacitor_t), 3, -1, 0, 0, 0, aw_Capacitor_init, aw_Capacitor_set, aw_Capacitor_run, {"LOWPASS", "HIGHPASS", "MIX"}, {1.0f, 0.0f, 1.0f}},
+    {42, sizeof(aw_ToTape6_t), 6, -1, 0, 0, 0, aw_ToTape6_init, aw_ToTape6_set, aw_ToTape6_run, {"INPUT GAIN", "SOFTEN", "HEAD BUMP", "FLUTTER", "OUTPUT GAIN", "MIX"}, {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f}},
+    {5, sizeof(aw_Mojo_t), 1, -1, 0, 0, 0, aw_Mojo_init, aw_Mojo_set, aw_Mojo_run, {"-"}, {0.5f}},
+    {35, sizeof(aw_NCSeventeen_t), 2, -1, 0, 0, 0, aw_NCSeventeen_init, aw_NCSeventeen_set, aw_NCSeventeen_run, {"LOUDER", "OUTPUT"}, {0.0f, 1.0f}},
+    {30, sizeof(aw_Drive_t), 4, -1, 0, 0, 0, aw_Drive_init, aw_Drive_set, aw_Drive_run, {"DRIVE", "HIGHPASS", "OUTPUT", "MIX"}, {0.0f, 0.0f, 1.0f, 1.0f}},
+    {15, sizeof(aw_DeRez2_t), 4, -1, 0, 0, 0, aw_DeRez2_init, aw_DeRez2_set, aw_DeRez2_run, {"SAMPLE RATE", "RESOLUTION", "HARDNESS", "MIX"}, {1.0f, 1.0f, 1.0f, 1.0f}},
+    {41, sizeof(aw_IronOxide5_t), 7, -1, 0, 0, 0, aw_IronOxide5_init, aw_IronOxide5_set, aw_IronOxide5_run, {"INPUT GAIN", "TAPE HIGH", "TAPE LOW", "FLUTTER", "NOISE", "OUTPUT GAIN", "MIX"}, {0.5f, 0.562341f, 0.562341f, 0.5f, 0.5f, 0.5f, 1.0f}},
+    {43, sizeof(aw_Air_t), 6, -1, 0, 0, 0, aw_Air_init, aw_Air_set, aw_Air_run, {"22 KHZ", "15 KHZ", "11 KHZ", "RESONANCE", "OUTPUT", "MIX"}, {0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 1.0f}},
+    {45, sizeof(aw_DrumSlam_t), 3, -1, 0, 0, 0, aw_DrumSlam_init, aw_DrumSlam_set, aw_DrumSlam_run, {"DRIVE", "OUTPUT", "MIX"}, {0.0f, 1.0f, 1.0f}},
+    {13, sizeof(aw_BitGlitter_t), 4, -1, 0, 0, 0, aw_BitGlitter_init, aw_BitGlitter_set, aw_BitGlitter_run, {"INPUT GAIN", "GLITTER", "MAKEUP GAIN", "MIX"}, {0.5f, 0.0f, 0.5f, 1.0f}},
+    {7, sizeof(aw_Point_t), 3, -1, 0, 0, 0, aw_Point_init, aw_Point_set, aw_Point_run, {"INPUT GAIN", "TRANSIENT SHA", "REACTION SPEE"}, {0.5f, 0.5f, 0.5f}},
+    {9, sizeof(aw_Pressure4_t), 4, -1, 0, 0, 0, aw_Pressure4_init, aw_Pressure4_set, aw_Pressure4_run, {"AMOUNT", "REACTION SPEE", "MEWINESS", "OUTPUT"}, {0.0f, 0.2f, 1.0f, 1.0f}},
+    {2, sizeof(aw_ButterComp2_t), 3, -1, 0, 0, 0, aw_ButterComp2_init, aw_ButterComp2_set, aw_ButterComp2_run, {"COMPRESS", "OUTPUT", "MIX"}, {0.0f, 0.5f, 1.0f}},
+    {29, sizeof(aw_Density_t), 4, -1, 0, 0, 0, aw_Density_init, aw_Density_set, aw_Density_run, {"DENSITY", "HIGHPASS", "OUTPUT", "MIX"}, {0.2f, 0.0f, 1.0f, 1.0f}},
+    {68, sizeof(aw_ToVinyl4_t), 4, -1, 0, 0, 0, aw_ToVinyl4_init, aw_ToVinyl4_set, aw_ToVinyl4_run, {"MID HIGHPASS", "SIDE HIGHPASS", "HF LIMITER", "GROOVE WEAR"}, {0.203419f, 0.342405f, 0.33f, 0.1f}},
+    {18, sizeof(aw_GrooveWear_t), 2, -1, 0, 0, 0, aw_GrooveWear_init, aw_GrooveWear_set, aw_GrooveWear_run, {"AMOUNT", "MIX"}, {0.064f, 1.0f}},
+    {31, sizeof(aw_Focus_t), 5, 2, 4, 0, 0, aw_Focus_init, aw_Focus_set, aw_Focus_run, {"BOOST", "FOCUS", "MODE", "BOOST OUTPUT", "MIX"}, {0.0f, 0.5f, 0.0f, 1.0f, 1.0f}},
+    {3, sizeof(aw_Compresaturator_t), 5, -1, 0, 0, 0, aw_Compresaturator_init, aw_Compresaturator_set, aw_Compresaturator_run, {"DRIVE", "CLAMP", "EXPAND", "OUTPUT", "MIX"}, {0.5f, 0.5f, 0.5f, 1.0f, 1.0f}},
+    {8, sizeof(aw_Pop_t), 3, -1, 0, 0, 0, aw_Pop_init, aw_Pop_set, aw_Pop_run, {"AMOUNT", "OUTPUT", "MIX"}, {0.3f, 1.0f, 1.0f}},
+    {0, sizeof(aw_ADClip7_t), 4, 3, 2, 0, 0, aw_ADClip7_init, aw_ADClip7_set, aw_ADClip7_run, {"BOOST", "SOFTEN", "ENHANCE", "MODE"}, {0.0f, 0.5f, 0.5f, 0.0f}},
+    {49, sizeof(aw_Galactic_t), 5, -1, 0, 5, 0, aw_Galactic_init, aw_Galactic_set, aw_Galactic_run, {"REPLACE", "BRIGHTNESS", "MODULATION", "SIZE", "MIX"}, {0.5f, 0.5f, 0.5f, 1.0f, 1.0f}},
+    {54, sizeof(aw_Chamber_t), 5, -1, 0, 5, 1, aw_Chamber_init, aw_Chamber_set, aw_Chamber_run, {"BIGNESS", "LONGNESS", "LITENESS", "DARKNESS", "WETNESS"}, {0.35f, 0.35f, 0.35f, 0.35f, 0.35f}},
+    {52, sizeof(aw_Verbity_t), 4, -1, 0, 4, 1, aw_Verbity_init, aw_Verbity_set, aw_Verbity_run, {"SIZE", "DECAY", "BRIGHTNESS", "MIX"}, {0.25f, 0.0f, 0.25f, 0.25f}},
+    {23, sizeof(aw_Melt_t), 4, -1, 0, 0, 0, aw_Melt_init, aw_Melt_set, aw_Melt_run, {"DEPTH", "RANGE", "OUTPUT", "MIX"}, {0.25f, 0.75f, 1.0f, 1.0f}},
 };
 const int sfm_aw_n = (int)(sizeof sfm_aw_algos / sizeof sfm_aw_algos[0]);
 

@@ -58,6 +58,25 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
   (the FX page: ALGORITHM and its parameters). Flash is nearly full (6.4 KB): Resonator and Treemonster need room.
 - **User presets on the browser** (not yet tried on the FM-1): K2 copy, K3 paste, K4 delete, a second turn confirms.
 
+**Where phase 7 stopped (2026-12-19, all committed and pushed; installed on the FM-1, none of it heard by the owner yet):**
+- **Ported:** 18 small Airwindows; Resonator, Treemonster, Combulator; Exciter, Neuron, CHOW; Airwindows
+  Compresaturator, Pop, ADClip7; the reverbs Galactic, Chamber, Verbity (half rate, int16 lines) and Melt (full rate,
+  int16). Each compared with Surge and measured on the FM-1 (`PLAN.md`, phase 7's steps; the costs in `CLAUDE.md`).
+- **Next, in order:** BrightAmbience2 (27 patches; up to 480 taps a sample, about 20 at its start values: count what
+  Surge's patches use before deciding, perhaps cap the taps), MatrixVerb (19; 16 sines and 8 vibrato reads a sample: half
+  rate, a sine table), StarChild (10; up to 171 taps), then Bonsai (8, about 1,000 lines of filters), Tape and Ensemble
+  cut down, Nimbus last. Left out: Spring reverb (128 interpolated allpasses a sample, 200 KB), PocketVerbs (3.7 MB),
+  BussColors4 (20 KB of code), Convolution.
+- **How a cut-down Airwindows reverb is made** (`airwin_port.py` `HALF`): `half_from` (arrays this long or longer go
+  int16 at 1/q, halved unless `full`), `edits` (text changes to processReplacing: delay lengths halved, each per-sample
+  pole p squared, the algorithm's own dry mix taken out with `DRY`), `wet` (its mix parameter) and `mix` (how
+  `airwin_run` mixes the dry: 0 Galactic's crossfade, 1 "both at full volume"). Check the arena: with a patch's
+  wavetables (up to 128 KB) the 110-180 KB algorithms may not fit, and the slot is then off.
+- **Flash: 12.6 KB left.** The next effects need room: more cold code minsize (`app/tools/size_fns.py`), or fewer
+  built-in patches.
+- **The owner's backlog to try on the FM-1:** every effect above on the FX page; macro learn; the user preset copy,
+  paste and delete; FM patches after phase 6.
+
 **Rules for every phase**
 - Every device check must say `ok`, and the host tests must pass.
 - Never say something works on the FM-1 until the owner says so.

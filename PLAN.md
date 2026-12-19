@@ -360,3 +360,11 @@ for the same time constant, the vibrato's rate doubled; the lines int16 at 1/204
 Within 0.2 dB of Surge, log-mel 2.4-2.9 dB (the wet loses its top octave); 16 % of a block on the FM-1. Not done:
 PocketVerbs (51; 946 K values), BrightAmbience2 (27), Chamber (19), MatrixVerb (19), Melt (13), StarChild (10),
 Verbity (7): each needs its own edits as Galactic's.
+
+**Phase 7, step 6: Chamber, Verbity, Melt.** Chamber (19 patches) and Verbity (7) as Galactic: at 22.05 kHz between the
+slot's half-band filters, their lines halved and int16 (110 and 126 KB), their per-sample poles squared (the pre-filters,
+the feedback's interpolation, Verbity's thunder), their dry taken out and mixed by the slot as Surge's (wet 2W, dry 2 - 2W,
+each at most 1). Melt (13) at the full rate, its lines int16 (129 KB). Against Surge: Chamber -1.2..0 dB (tone 2.5-4.4 dB,
+all below 80 Hz, where Surge's own two renders differ by 18 dB), Verbity -3.9..+0.2 dB (its quiet passage the most), Melt
+within 0.2 dB (tone 0.7-1.5). On the FM-1 about 14-15 % of a block each. Left: MatrixVerb (19: 16 sines and 8 vibrato
+reads a sample), BrightAmbience2 (27: up to 480 taps a sample), StarChild (10: up to 171 taps), PocketVerbs (51: 3.7 MB).

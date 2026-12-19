@@ -137,7 +137,9 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `ir_pass`): 26 KB of flash. Galactic (205 patches) runs cut down: at 22.05 kHz between the slot's half-band filters,
   the dry mixed at the full rate, its lines halved and int16 (132 KB; `HALF` in `airwin_port.py`); within 0.2 dB of
   Surge (tone 2.4-2.9 dB: the wet's top octave), 16 % of a block on the FM-1. With a patch's wavetables over 120 KB it
-  doesn't fit (the slot off). Flash: 23.4 KB left.
+  doesn't fit (the slot off). Chamber and Verbity run so too (110 and 126 KB; the slot mixes their dry as Surge's "both at
+  full volume", `mix` 1), Melt at the full rate with int16 lines (129 KB); each about 14 % of a block on the FM-1, within
+  1.2 dB of Surge. Flash: 12.6 KB left.
 - **Combulator (phase 7; not yet heard by the owner):** `sfm_fx.c` `comb_run`: three combs a channel on 16-bit lines
   of 8192 samples (`comb_new`, fewer if the arena is short; down to 5.4 Hz), linear reads at 44.1 kHz. Within 0.1 dB of
   Surge (tone 2.3 dB); about 9 % of a block on the FM-1. (Flash then: 6.1 KB.)
