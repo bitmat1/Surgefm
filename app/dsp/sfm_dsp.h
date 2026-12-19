@@ -176,6 +176,7 @@ typedef struct {
 /* (debugging) String's time: its block's setup and its note's start (flash), its sample loop; sums and blocks */
 extern uint32_t (*sfm_osc_clock)(void);
 extern uint32_t sfm_str_tk[3], sfm_str_n, sfm_str_pk;
+extern uint32_t sfm_win_tk[3], sfm_win_n;
 extern uint32_t sfm_tw_tk, sfm_tw_n, sfm_tw_pk;   /* (debugging) Twist's blocks: their sum, how many, the longest */
 void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch);
 /* BLK samples into L (and R when stereo). fm: the modulating signal (0 for none) at depth (Surge's linear depth) */

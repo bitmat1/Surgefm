@@ -737,13 +737,67 @@ __attribute__((noinline)) static float fm3_ratio(float f, int extended, int abso
     return f_min(F_PI, omega_carrier * m);
 }
 
-SFM_HOT static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
-                   float fmdepth, float *L, float *R)
+#include "sfm_sin.h"
+
+/* sin(t radians / 2 pi turns), from sfm_sin.h (phase 6: about a third of f_sin_turn's cost on the FM-1) */
+F_AI float sin_tab(float t)
+{
+    float s = t * (float)SFM_SIN_N, fr;
+    int32_t i = (int32_t)s;
+    const float *e;
+    if (s < (float)i)
+        i--;
+    fr = s - (float)i;
+    e = sfm_sin_tab + 2 * (i & (SFM_SIN_N - 1));
+    return e[0] + fr * e[1];
+}
+
+/* FM2/FM3's samples of a block, for each of FM3 (F3), FM in (FI), stereo (ST) and the feedback's mode (MO) as
+ * constants, the state in locals (phase 6: the FM-1 pays for each test in its loop, and for each reload) */
+F_AI void fm_loop(sfm_osc_t *o, sfm_uni_t *u, float r1, float r2, float r3, float d1, float d2, float d3, float phoff,
+                  float fbv, float fmd, float om0, float dom, const float *fm, float *L, float *R, const int F3,
+                  const int FI, const int ST, const int MO)
+{
+    float p1 = o->ph_rm1, p2 = o->ph_rm2, p3 = o->ph_am, ph = u->ph, last = u->last, last2 = u->last2;
+    int k;
+    for (k = 0; k < BLK; k++) {
+        float avg = MO ? 0.5f * (last + last2) : last, x, y;
+        float fba = fbv < 0.0f ? avg * avg * -fbv : avg * fbv;
+        p1 += r1;
+        p2 += r2;
+        if (p1 > PI2)
+            p1 -= PI2;
+        if (p2 > PI2)
+            p2 -= PI2;
+        x = ph + d1 * sin_tab(p1 * (1.0f / PI2)) + d2 * sin_tab(p2 * (1.0f / PI2)) + fba + phoff;
+        if (F3) {
+            p3 += r3;
+            if (p3 > PI2)
+                p3 -= PI2;
+            x += d3 * sin_tab(p3 * (1.0f / PI2));
+        }
+        if (FI)
+            x += fmd * fm[k];
+        last2 = last;
+        y = sin_tab(x * (1.0f / PI2));
+        last = y;
+        ph += om0 + dom * (float)k;
+        if (ph > PI2)
+            ph -= PI2;
+        L[k] += y;
+        if (ST)
+            R[k] += y;
+    }
+    o->ph_rm1 = p1, o->ph_rm2 = p2, o->ph_am = p3, u->ph = ph, u->last = last, u->last2 = last2;
+}
+
+__attribute__((noinline)) static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo,
+                                             const float *fm, float fmdepth, float *L, float *R)
 {
     sfm_uni_t *u = &o->u[0];
-    float omega = f_min(F_PI, PI2 * pitch_dp(pitch + drift * drift_next(u)));
+    float omega = f_min(F_PI, PI2 * pitch_dp(pitch + drift * SFM_FAR(drift_next)(u)));
     float om0, dom, r1, r2, r3 = 0.0f, d1, d2, d3 = 0.0f, phoff = 0.0f, fbv, fmd;
-    int k, mode = q.dt[O_P6] != 0;
+    int c;
     if (o->om_prev < 0.0f)
         o->om_prev = omega;
     /* the carrier's increment ramps across the block, centred on this block's omega (Surge does the same) */
@@ -767,35 +821,11 @@ SFM_HOT static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift,
     }
     fbv = ext(q.p[O_P6], q.fl[O_P6] & PF_EXT, 4.0f);
     fmd = 32.0f * F_PI * fmdepth * fmdepth * fmdepth;
-    for (k = 0; k < BLK; k++) {
-        float avg = mode ? 0.5f * (u->last + u->last2) : u->last, x, y;
-        float fba = fbv < 0.0f ? avg * avg * -fbv : avg * fbv;
-        o->ph_rm1 += r1;
-        o->ph_rm2 += r2;
-        if (o->ph_rm1 > PI2)
-            o->ph_rm1 -= PI2;
-        if (o->ph_rm2 > PI2)
-            o->ph_rm2 -= PI2;
-        x = u->ph + d1 * f_sin_turn(o->ph_rm1 * (1.0f / PI2)) + d2 * f_sin_turn(o->ph_rm2 * (1.0f / PI2)) + fba +
-            phoff;
-        if (o->type == OT_FM3) {
-            o->ph_am += r3;
-            if (o->ph_am > PI2)
-                o->ph_am -= PI2;
-            x += d3 * f_sin_turn(o->ph_am * (1.0f / PI2));
-        }
-        if (fm)
-            x += fmd * fm[k];
-        u->last2 = u->last;
-        y = f_sin_turn(x * (1.0f / PI2));
-        u->last = y;
-        u->ph += om0 + dom * (float)k;
-        if (u->ph > PI2)
-            u->ph -= PI2;
-        L[k] += y;
-        if (stereo)
-            R[k] += y;
-    }
+    c = (o->type == OT_FM3 ? 8 : 0) | (fm ? 4 : 0) | (stereo ? 2 : 0) | (q.dt[O_P6] != 0 ? 1 : 0);
+#define FL(c) case c: fm_loop(o, u, r1, r2, r3, d1, d2, d3, phoff, fbv, fmd, om0, dom, fm, L, R, (c) >> 3, ((c) >> 2) & 1, \
+                              ((c) >> 1) & 1, (c) & 1); break;
+    switch (c) { FL(0) FL(1) FL(2) FL(3) FL(4) FL(5) FL(6) FL(7) FL(8) FL(9) FL(10) FL(11) FL(12) FL(13) FL(14) FL(15) }
+#undef FL
 }
 
 /* ================================================================ S&H noise (simplified) */
@@ -967,6 +997,7 @@ F_AI int32_t dot8(const int16_t *s, const int16_t *t, uint32_t at, uint32_t m)
            (int32_t)s[6] * t[(at + 6) & m] + (int32_t)s[7] * t[(at + 7) & m];
 }
 
+
 typedef struct {                        /* a block's settings (win_block, flash) */
     float base[SFM_UNI], fmk, ftab, att, hp[5], lp[5];
     int32_t ratio[SFM_UNI], gain[SFM_UNI][2];
@@ -1045,7 +1076,7 @@ __attribute__((noinline)) static void win_block(sfm_osc_t *o, sfm_oscp_t q, floa
         win_cut(b->lp, f_clamp(q.p[O_P4], -60.0f, 70.0f), 1);
 }
 
-SFM_HOT static void win_biquad(const float *c, float (*z)[2], float *x, int ch)
+static void win_biquad(const float *c, float (*z)[2], float *x, int ch)
 {
     float b0 = c[0], b1 = c[1], b2 = c[2], a1 = c[3], a2 = c[4], z0 = z[ch][0], z1 = z[ch][1];
     int k;
@@ -1058,7 +1089,66 @@ SFM_HOT static void win_biquad(const float *c, float (*z)[2], float *x, int ch)
     z[ch][0] = z0, z[ch][1] = z1;
 }
 
-SFM_HOT static void run_window(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
+/* Window's grains of one unison voice over a block (Surge's processSamplesForDisplay loop), for each of stereo (ST),
+ * morph (MO) and FM as constants: the FM-1 pays for each test in its loop (phase 6). Returns its phase. */
+F_AI uint32_t win_grains(sfm_uni_t *u, const win_blk_t *b, int so, uint32_t pos, uint32_t ratio, uint32_t smask,
+                         uint32_t wmask, int mipa, int mipb, int lsz, int wsz, const int16_t *lev, const int16_t *wa,
+                         const int16_t *wa1, const int16_t *win, const float *fm, int32_t *IL, int32_t *IR,
+                         const int ST, const int MO, const int FM)
+{
+    int k;
+    uint32_t wfm = u->wfm, wm = (uint32_t)wsz - 1u, lm = (uint32_t)lsz - 1u;
+    uint32_t sha = 16u + (uint32_t)mipa, sfa = 8u + (uint32_t)mipa, shb = 16u + (uint32_t)mipb, sfb = 8u + (uint32_t)mipb;
+    int32_t g0 = b->gain[so][0], g1 = b->gain[so][1];
+    float fb = b->base[so], fk = b->fmk, ft = b->ftab, ft1 = 1.0f - b->ftab;
+    for (k = 0; k < BLK; k++) {
+        uint32_t fpos, mpos, ms, wpos, ws;
+        int32_t iwin, iwave;
+        pos += FM ? (uint32_t)(int32_t)(fb * (1.0f + fk * fm[k]) + 0.5f) : ratio;
+        if (pos & ~wmask) {     /* a new grain */
+            wfm = b->fmul;
+            if (b->sample) {
+                if (++u->wframe > b->last_frame) {
+                    if (u->wloop < WIN_LOOP_INF)
+                        u->wloop--;
+                    if (u->wloop > 0) {
+                        u->wframe = 0;
+                    } else {
+                        u->wdone = 1;
+                        break;
+                    }
+                }
+                u->wt0 = u->wt1 = (uint16_t)u->wframe;
+            } else {
+                u->wt0 = (uint16_t)b->table, u->wt1 = (uint16_t)b->table1;
+            }
+            wa = lev + u->wt0 * lsz, wa1 = lev + u->wt1 * lsz;
+            pos &= wmask;
+        }
+        wpos = pos >> sha;
+        ws = (pos >> sfa) & 0xFFu;
+        fpos = mulr16(wfm, pos) & smask;
+        mpos = fpos >> shb;
+        ms = (fpos >> sfb) & 0xFFu;
+        iwin = dot8(win_sinc + ws * 8u, win, wpos, wm) >> 13;
+        iwave = dot8(win_sinc + ms * 8u, wa, mpos, lm) >> 13;
+        if (MO) {
+            int32_t iw1 = dot8(win_sinc + ms * 8u, wa1, mpos, lm) >> 13;
+            iwave = (int32_t)(ft1 * (float)iwave + ft * (float)iw1);
+        }
+        if (ST) {
+            int32_t out = (iwin * iwave) >> 7;
+            IL[k] += (out * g0) >> 6;
+            IR[k] += (out * g1) >> 6;
+        } else {
+            IL[k] += (iwin * iwave) >> 6;
+        }
+    }
+    u->wfm = wfm;
+    return pos;
+}
+
+__attribute__((noinline)) static void run_window(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
                                float fmdepth, float *L, float *R)
 {
     const sfm_wtr_t *w = q.wt;
@@ -1068,9 +1158,11 @@ SFM_HOT static void run_window(sfm_osc_t *o, sfm_oscp_t q, float pitch, float dr
     int so, k, size = w->size, fr = w->frames;
     uint32_t smask = ((uint32_t)size << 16) - 1u, wmask = ((uint32_t)WIN_SIZE << 16) - 1u;
     float dr[SFM_UNI];
-    for (so = 0; so < o->n; so++)       /* (drift_next is RAM code: here, not in win_block) */
-        dr[so] = drift * drift_next(&o->u[so]);
+    uint32_t t0 = sfm_osc_clock ? sfm_osc_clock() : 0u, t1;
+    for (so = 0; so < o->n; so++)
+        dr[so] = drift * SFM_FAR(drift_next)(&o->u[so]);
     SFM_FAR(win_block)(o, q, pitch, dr, fmdepth, &b);
+    t1 = sfm_osc_clock ? sfm_osc_clock() : 0u;
     for (k = 0; k < BLK; k++)
         IL[k] = IR[k] = 0;
     for (so = 0; so < o->n; so++) {
@@ -1099,50 +1191,19 @@ SFM_HOT static void run_window(sfm_osc_t *o, sfm_oscp_t q, float pitch, float dr
         lev = w->t + fr * (2 * size - 2 * lsz);
         wa = lev + u->wt0 * lsz, wa1 = lev + u->wt1 * lsz;
         win = win_table + WIN_N * (2 * WIN_SIZE - 2 * wsz) + b.win * wsz;
-        for (k = 0; k < BLK; k++) {
-            uint32_t fpos, mpos, ms, wpos, ws;
-            int32_t iwin, iwave;
-            pos += fm ? (uint32_t)(int32_t)(b.base[so] * (1.0f + b.fmk * fm[k]) + 0.5f) : ratio;
-            if (pos & ~wmask) {         /* a new grain */
-                u->wfm = b.fmul;
-                if (b.sample) {
-                    if (++u->wframe > b.last_frame) {
-                        if (u->wloop < WIN_LOOP_INF)
-                            u->wloop--;
-                        if (u->wloop > 0) {
-                            u->wframe = 0;
-                        } else {
-                            u->wdone = 1;
-                            break;
-                        }
-                    }
-                    u->wt0 = u->wt1 = (uint16_t)u->wframe;
-                } else {
-                    u->wt0 = (uint16_t)b.table, u->wt1 = (uint16_t)b.table1;
-                }
-                wa = lev + u->wt0 * lsz, wa1 = lev + u->wt1 * lsz;
-                pos &= wmask;
-            }
-            wpos = pos >> (16 + mipa);
-            ws = (pos >> (8 + mipa)) & 0xFFu;
-            fpos = mulr16(u->wfm, pos) & smask;
-            mpos = fpos >> (16 + mipb);
-            ms = (fpos >> (8 + mipb)) & 0xFFu;
-            iwin = dot8(win_sinc + ws * 8u, win, wpos, (uint32_t)wsz - 1u) >> 13;
-            iwave = dot8(win_sinc + ms * 8u, wa, mpos, (uint32_t)lsz - 1u) >> 13;
-            if (b.ftab != 0.0f) {
-                int32_t iw1 = dot8(win_sinc + ms * 8u, wa1, mpos, (uint32_t)lsz - 1u) >> 13;
-                iwave = (int32_t)((1.0f - b.ftab) * (float)iwave + b.ftab * (float)iw1);
-            }
-            if (stereo) {
-                int32_t out = (iwin * iwave) >> 7;
-                IL[k] += (out * b.gain[so][0]) >> 6;
-                IR[k] += (out * b.gain[so][1]) >> 6;
-            } else {
-                IL[k] += (iwin * iwave) >> 6;
-            }
+        {   /* (phase 6: one loop for each of stereo, morph and FM, so the FM-1 tests none of them a sample) */
+            int c = (stereo ? 4 : 0) | (b.ftab != 0.0f ? 2 : 0) | (fm ? 1 : 0);
+#define WG(c) case c: pos = win_grains(u, &b, so, pos, ratio, smask, wmask, mipa, mipb, lsz, wsz, lev, wa, wa1, win, fm, IL, IR, \
+                                       (c) >> 2, ((c) >> 1) & 1, (c) & 1); break;
+            switch (c) { WG(0) WG(1) WG(2) WG(3) WG(4) WG(5) WG(6) WG(7) }
+#undef WG
         }
         u->aph = pos;
+    }
+    if (sfm_osc_clock) {
+        uint32_t t2 = sfm_osc_clock();
+        sfm_win_tk[0] += (t1 - t0) & 0xFFFFFFu, sfm_win_tk[1] += (t2 - t1) & 0xFFFFFFu, sfm_win_n++;
+        t1 = t2;
     }
     for (k = 0; k < BLK; k++)
         tL[k] = (float)IL[k] * b.att, tR[k] = (float)IR[k] * b.att;
@@ -1161,7 +1222,10 @@ SFM_HOT static void run_window(sfm_osc_t *o, sfm_oscp_t q, float pitch, float dr
         if (stereo)
             R[k] += tR[k];
     }
+    if (sfm_osc_clock)
+        sfm_win_tk[2] += (sfm_osc_clock() - t1) & 0xFFFFFFu;
 }
+
 
 /* ================================================================ String (StringOscillator.cpp)
  * Two plucked strings: lines as long as a period, read through an interpolator (Surge's 12-tap sinc at 2x, here the
@@ -1178,6 +1242,8 @@ enum { SD_ONEX = 2, SD_TWOX = 4, SD_ZOH = 8, SD_LIN = 16, SD_SINC = 32, SD_FIXED
 #define STR_MASK (STR_LINE - 1)
 uint32_t (*sfm_osc_clock)(void);
 uint32_t sfm_str_tk[3], sfm_str_n, sfm_str_pk;
+uint32_t sfm_win_tk[3], sfm_win_n;        /* (debugging) Window's parts: its setup, its grains, its filters */
+       /* (debugging) Window's parts: its setup, its unison loops, its filters */
 uint32_t sfm_tw_tk, sfm_tw_n, sfm_tw_pk;   /* (debugging) Twist's time: its blocks' sum, how many, the longest */
 #define STR_MIN 4.0f                    /* the sinc's half width: a line's shortest read */
 #define STR_MAX ((float)(STR_LINE - 8))
@@ -1589,7 +1655,7 @@ SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
         break;
     case OT_FM2:
     case OT_FM3:
-        run_fm(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
+        SFM_FAR(run_fm)(o, q, pitch, drift, stereo, fm, fmdepth, L, R);   /* (flash code: as fast, phase 6) */
         break;
     case OT_SHNOISE:
         run_shnoise(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
@@ -1601,7 +1667,7 @@ SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
         run_alias(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
         break;
     case OT_WINDOW:
-        run_window(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
+        SFM_FAR(run_window)(o, q, pitch, drift, stereo, fm, fmdepth, L, R);   /* (flash code: phase 6's test) */
         break;
     case OT_STRING:
         run_string(o, q, pitch, drift, stereo, fm, fmdepth, L, R);

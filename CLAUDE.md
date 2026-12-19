@@ -67,10 +67,10 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `cpu2_fallback`); each 32-sample block, `voices_block` hands every other sounding voice to it (`voices_job`) and
   renders the rest, each core with its own scratch (`vwork_t`, in the pool), then runs the note changes
   (`voice_end`) on the first core. The hot path (`voice_dsp`, `osc_run` and its helpers, `filt_tick`, `ws_tick`) is
-  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (32.1 of 32 KB: 684 B left; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
+  `SFM_HOT`: fm1-base's `.c1_text`, in RAM (29.4 of 32 KB; Window and FM2/FM3 are flash code, as fast there; once-a-block maths, such as `pitch_dp_far`, `uni_setup_far`, `db_far`, is flash code called through `SFM_FAR`). It reaches flash code only through `SFM_FAR` (env, LFO,
   `filt_set`), and flash reaches it so too (`PLAT_FAR` in `ui.c`); its helpers are always inline (`F_AI`,
   `F_ALL_INLINE`). A new call from hot code into a flash function fails the link: add `SFM_FAR` or `SFM_HOT`. The top
-  bar shows `2C` while the second core runs. The effects run a block behind on the second core (phase 6 option A, `fx_job`; the output is one block later), and the voice limit learns each core's base apart (`vc_learn`). RAM is short (3.6 KB left; the pool 472 B above its 8 KB margin; the arena 254,000 B).
+  bar shows `2C` while the second core runs. The effects run a block behind on the second core (phase 6 option A, `fx_job`; the output is one block later), and the voice limit learns each core's base apart (`vc_learn`). Phase 6 B and C: Window's loop and FM2/FM3's have one copy for each of their cases (`win_grains`, `fm_loop`: the FM-1 pays some 10-20 cycles for each test or float operation in a sample's loop, little for memory), FM's sines from `sfm_sin.h` (`app/tools/sin_table.py`); the filter block's routings without feedback filter whole blocks (`filt_block`). `PLAN.md` has the measured costs. RAM is short (3.6 KB left; the pool 472 B above its 8 KB margin; the arena 254,000 B).
 - **S0 is done** (the proof), and **S1 is written**: Surge's voice architecture on `sfm_patch_t`, a model of a Surge
   patch in Surge's own units. Two scenes and their modes; Classic, Modern, Sine, FM2, FM3 and S&H noise oscillators;
   the mixer, ring modulation and noise; the SVF, biquad, ladder, comb and S&H filters in all eight configurations; the

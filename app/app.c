@@ -778,6 +778,12 @@ static void dbg_poll(void)
             dlog_put("string set %d loop %d start %d", (int32_t)u, (int32_t)l, (int32_t)(sfm_str_pk * 1000u / b), 0, 0);
         }
         sfm_str_tk[0] = sfm_str_tk[1] = sfm_str_n = sfm_str_pk = 0;
+        if (sfm_win_n && sfm_active()) {   /* Window's parts, an oscillator's block on average (hundredths of a %) */
+            uint32_t n = sfm_win_n;
+            dlog_put("window set %d loop %d filt %d", (int32_t)(sfm_win_tk[0] / n * 10000u / b),
+                     (int32_t)(sfm_win_tk[1] / n * 10000u / b), (int32_t)(sfm_win_tk[2] / n * 10000u / b), 0, 0);
+        }
+        sfm_win_tk[0] = sfm_win_tk[1] = sfm_win_tk[2] = sfm_win_n = 0;
         if (sfm_tw_n && sfm_active())   /* Twist: an oscillator's block, on average and the longest (a note's start);
                                            tenths of a % */
             dlog_put("twist avg %d max %d", (int32_t)(sfm_tw_tk / sfm_tw_n * 1000u / b), (int32_t)(sfm_tw_pk * 1000u / b),

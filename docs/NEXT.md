@@ -47,6 +47,10 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
   Oscillators are 60-80 % of a voice, the filter block most of the rest, modulation under 1 %; the effects run on the
   first core only. Not yet: a Twist patch. Step 2 is costed in `PLAN.md` (order: A effects on core 2, B leaner Window and FM3, C filters); step 3, the owner picks. (`./build.sh --install`
   stopped after 3 reads while M-Flasher and the librarian had the MIDI port open; with both closed it installs.)
+- **Phase 6 built** (2026-12-19; not yet heard by the owner): A the effects on the second core, B Window's and FM2/FM3's
+  loops (a sine table for FM), C the filter block's other routings over whole blocks. Pad 6 6 voices to 8, FiltMod 4
+  to 8, Quantization Choice 4 to 5 (`PLAN.md`). Window and the filters render the same, bit for bit; FM2/FM3 differ by
+  -59 dB. Ask the owner whether FM patches sound the same and how many notes the heavy pads now hold.
 - **User presets on the browser** (not yet tried on the FM-1): K2 copy, K3 paste, K4 delete, a second turn confirms.
 
 **Rules for every phase**
@@ -248,3 +252,20 @@ the numbers.
    effects running), with the host tests and `compare_preset.sh` showing what changed in the sound.
 
 **Done when** the owner has the measured table, has picked, and hears more voices or effects on the FM-1.
+
+## Phase 7: the effects not yet ported, those that fit
+
+**Goal (the owner, 2026-12-19):** find which of Surge's effects SurgeFM doesn't play yet could fit and work on the
+FM-1, and implement them. Builds on phase 5's costing (its table in `PLAN.md`) and phase 6's freed CPU (the effects on
+the second core, `fx_job`).
+1. Phase 5's table first, if not yet written: each unported effect (`sfm_fx_played`), how many patches use it
+   (Airwindows 1,090, resonator 142, Nimbus 156, combulator 122, ensemble 51, tape 53, treemonster 19, spring
+   reverb 31, bonsai 8, ...), its RAM, arena and CPU estimate, against what is free after phase 6.
+2. Sort into: fits as it is, fits cut down (half rate, fewer stages, 16-bit lines, fewer Airwindows algorithms), does
+   not fit. Propose an order to the owner.
+3. Port the picked ones one at a time (Surge's source named, its units kept), each checked by `host/fx_test.c`
+   (sound, NaN, level under random settings), `compare_preset.sh` on a patch that uses it, then built and measured on
+   the FM-1 (the debug log's "fx slot S type T N%"), and added to `sfm_fx_played`.
+
+**Done when** the owner has picked and hears the new effects on the FM-1.
+

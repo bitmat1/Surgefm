@@ -229,6 +229,39 @@ voice limit learns each core's base apart and a voice's cost from the first core
 A patch with heavy effects gains voices; a light one gains headroom only (a Pad 6 voice is 23 %, a fourth on one core
 does not fit 85 %). `click_test`: the same 6 of 641 click as before (its windows now start a block after each event).
 
+**Phase 6, options B and C built (2026-12-19).** What the FM-1 costs, measured with a benchmark run on it (cycles at
+360 MHz, net of the loop; since removed): a float multiply-add 11-14, an int-float conversion 11, `f_exp2` 60-65, a
+float divide 15-17, an 8-tap int16 dot product 45-60 (27 in RAM code, but the same oscillator in RAM or flash timed the
+same), at random over a 36 KB flash table 67-150, a clock read 45-50, an empty loop's turn about 20. Memory is not the
+cost: each test, branch and float operation in a sample's loop is. Window's loop, its taps left out one at a time:
+each dot product 2.7 % of a block (3 unison voices, stereo), the rest 5.7 %, its tests and branches.
+
+- **B, Window** (`sfm_osc.c` `win_grains`): one loop for each of stereo, morph and FM, their tests out of the sample
+  loop; flash code (as fast, 2.6 KB of RAM code freed). Its grains 1,225 to 938 hundredths of a % (-23 %); the render
+  the same, bit for bit (`osc_window_*`, Quantization Choice).
+- **B, FM2 and FM3** (`run_fm`, `fm_loop`): a 1,024-point sine table with each point's step (`sfm_sin.h` from
+  `app/tools/sin_table.py`, 8 KB of flash; |err| < 5e-6) for the polynomial `f_sin_turn`; a loop for each of FM3, FM
+  in, stereo and the feedback's mode, the state in locals; flash code. FM2 5.5-7.2 % to 4.7 % of a block. Not bit for
+  bit: an FM patch differs from before by -59 dB, and from an exact sine as much as before (-58.6 dB against -58.7: its
+  feedback magnifies any float error).
+- **C, the filter block** (`sfm.c`): dual, ring, stereo, wide and serial 3 without feedback run each filter over the
+  block (`filt_block`), as serial 1 and 2 did; with feedback, a sample at a time as before. The render the same, bit
+  for bit (96 patches: the `route_*` presets and every eighth factory patch). Quantization Choice's 8.9 % a voice to
+  6.4 %, Pad 6's 2.1 to 1.2.
+
+Measured on the FM-1 (8 keys; render = the first core with its wait; `build/compare/profile_c.tsv`):
+
+| Patch | after A: voices, render | after B and C: voices, render, core 2 |
+| --- | --- | --- |
+| Pad 6 | 6, 74.3 % | **8**, 67.4 %, 62 % |
+| Quantization Choice | 4, 72.2 % | **5**, 80.3 %, 55 % |
+| FiltMod | 7, 64.2 % | **8**, 77.2 %, 71 % |
+| Digibass (mono) | 1, 16.2 % | 1, 16.3 % |
+
+`click_test`: the same 6 of 641. Flash: the image 517,584 B (64 KB left in the slot). RAM code 29.4 of 32 KB.
+Not done: wavetable (3-5 %) and Classic (8.7 % on FiltMod) have no such loops yet; the effects at half rate, one
+scene and a 22 kHz mode stay untried (their sound changes).
+
 ## 5. Open questions
 
 - **CPU.** On a Mac, a factory patch's three-note chord takes 0.4 % of real time on average and 2.2 % at most. The

@@ -56,6 +56,10 @@ def parse(lines):
             r["osc"][int(w[2])] = float(w[3].rstrip("%"))
         elif t.startswith("voice rest avg"):
             r["rest"] = float(w[3].rstrip("%"))
+        elif t.startswith("window set") or t.startswith("string set"):
+            r["parts"] = t
+        elif t.startswith("win n") or t.startswith("win m"):
+            r["parts2"] = r.get("parts2", "") + " " + t
         elif t.startswith("twist avg"):
             r["twist"] = (int(w[2]) / 10, int(w[4]) / 10)
         elif t.startswith("xrun") or t.startswith("overload"):
@@ -98,11 +102,11 @@ def row(name, nv, r):
             *(x / 10 for x in b), *(x / 10 for x in v),
             " ".join(f"{OSC[t] if t < len(OSC) else t}:{p}" for t, p in sorted(r["osc"].items())),
             " ".join(f"s{s}/t{ty}:{p}" for s, (ty, p) in sorted(r["fx"].items())), fx,
-            r.get("shed", 0), len(r["over"])]
+            r.get("shed", 0), len(r["over"]), r.get("parts", "") + " " + r.get("parts2", "")]
 
 
 HEAD = ["patch", "keys", "voices", "render%", "peak%", "core2%", "scenes", "voices1", "wait2", "fx", "out",
-        *("v_" + p for p in VPART), "osc types (longest %)", "fx slots (longest %)", "fx sum", "shed", "overloads"]
+        *("v_" + p for p in VPART), "osc types (longest %)", "fx slots (longest %)", "fx sum", "shed", "overloads", "osc parts"]
 
 
 def main(a):

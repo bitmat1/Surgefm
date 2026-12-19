@@ -1508,6 +1508,36 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
             break;
         }
         case FB_SERIAL3:
+            if (fbz) {                  /* (phase 6: no feedback, each stage over the block, the same sums in the same
+                                           order; dl[1], unused here, holds the first stage's) */
+                float *restrict X = dl[1], *restrict P = dl[0], *restrict Yb = dr[0];
+                for (k = 0; k < BLK; k++)
+                    X[k] = P[k];
+                if (A)
+                    filt_block(F1, X);
+                if (WS)
+                    for (k = 0; k < BLK; k++) {
+                        drv += ddrive;
+                        X[k] = WSLP(X[k]);
+                    }
+                if (AW)
+                    for (k = 0; k < BLK; k++) {
+                        m1 += dm1;
+                        X[k] = P[k] * (1.0f - m1) + X[k] * m1;
+                    }
+                for (k = 0; k < BLK; k++) {
+                    float x;
+                    g += dgain, oL += doL, oR += doR;
+                    x = X[k] * g;
+                    OL[k] += x * oL;
+                    OR[k] += x * oR;
+                    Yb[k] = x + Yb[k];
+                }
+                if (B)
+                    filt_block(F2, Yb);
+                fb0 = Yb[BLK - 1];
+                break;
+            }
             for (k = 0; k < BLK; k++) {
                 float in = I0[k], x, y = Y0[k];
                 g += dgain, oL += doL, oR += doR;
@@ -1539,6 +1569,35 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         case FB_DUAL2:
         case FB_RING: {
             const int ring = fbc == FB_RING, wsin = WS && fbc == FB_DUAL2, wsout = WS && fbc != FB_DUAL2;
+            if (fbz) {                  /* (phase 6: no feedback, the filters each over the block, in place) */
+                float *restrict X = dl[0], *restrict Yb = dr[0];
+                if (A)
+                    filt_block(F1, X);
+                if (wsin)
+                    for (k = 0; k < BLK; k++) {
+                        drv += ddrive;
+                        X[k] = WSLP(X[k]);
+                    }
+                if (B)
+                    filt_block(F2, Yb);
+                for (k = 0; k < BLK; k++) {
+                    float x = X[k], y = Yb[k], out;
+                    g += dgain, oL += doL, oR += doR, m1 += dm1, m2 += dm2;
+                    if (ring)
+                        x = ((1.0f - m1) * y + x * m1) * ((1.0f - m2) * x + y * m2);
+                    else
+                        x = x * m1 + y * m2;
+                    if (wsout) {
+                        drv += ddrive;
+                        x = WSLP(x);
+                    }
+                    out = x * g;
+                    fb0 = out;
+                    OL[k] += out * oL;
+                    OR[k] += out * oR;
+                }
+                break;
+            }
             for (k = 0; k < BLK; k++) {
                 float x = I0[k], y = Y0[k], out;
                 g += dgain, oL += doL, oR += doR, m1 += dm1, m2 += dm2;
@@ -1573,6 +1632,28 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
             break;
         }
         case FB_STEREO:
+            if (fbz) {                  /* (phase 6: no feedback, the filters each over the block, in place) */
+                float *restrict X = dl[0], *restrict Yb = dr[0];
+                if (A)
+                    filt_block(F1, X);
+                if (B)
+                    filt_block(F2, Yb);
+                for (k = 0; k < BLK; k++) {
+                    float x = X[k], y = Yb[k];
+                    g += dgain, m1 += dm1, m2 += dm2, oL += doL, oR += doR, o2L += do2L, o2R += do2R;
+                    if (WS) {
+                        drv += ddrive;
+                        x = ws_tick(wst, x, drv);
+                        y = ws_tick(wst, y, drv);
+                    }
+                    x = x * m1 * g;
+                    y = y * m2 * g;
+                    fb0 = x + y;
+                    OL[k] += x * oL + y * o2L;
+                    OR[k] += x * oR + y * o2R;
+                }
+                break;
+            }
             for (k = 0; k < BLK; k++) {
                 float x = I0[k], y = Y0[k];
                 g += dgain, m1 += dm1, m2 += dm2, oL += doL, oR += doR, o2L += do2L, o2R += do2R;
@@ -1600,6 +1681,53 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
             }
             break;
         default:                        /* wide: two serial chains, left and right */
+            if (fbz) {                  /* (phase 6: no feedback, each stage over the block; dr holds the first
+                                           stage's, dl, once mixed, the second's) */
+                float *restrict PL = dl[0], *restrict PR = dl[1], *restrict X = dr[0], *restrict Yb = dr[1];
+                for (k = 0; k < BLK; k++)
+                    X[k] = PL[k], Yb[k] = PR[k];
+                if (A) {
+                    filt_block(&v->f[0], X);
+                    filt_block(&v->f[2], Yb);
+                }
+                if (WS || AW)
+                    for (k = 0; k < BLK; k++) {
+                        float x = X[k], y = Yb[k];
+                        if (WS) {
+                            drv += ddrive;
+                            x = ws_tick(wst, x, drv);
+                            y = ws_tick(wst, y, drv);
+                        }
+                        if (AW) {
+                            m1 += dm1;
+                            x = PL[k] * (1.0f - m1) + x * m1;
+                            y = PR[k] * (1.0f - m1) + y * m1;
+                        }
+                        X[k] = x, Yb[k] = y;
+                    }
+                if (B) {
+                    for (k = 0; k < BLK; k++)
+                        PL[k] = X[k], PR[k] = Yb[k];
+                    filt_block(&v->f[1], PL);
+                    filt_block(&v->f[3], PR);
+                }
+                for (k = 0; k < BLK; k++) {
+                    float x = X[k], y = Yb[k];
+                    g += dgain, oL += doL, oR += doR, o2L += do2L, o2R += do2R;
+                    if (B) {
+                        m2 += dm2;
+                        x = x * (1.0f - m2) + PL[k] * m2;
+                        y = y * (1.0f - m2) + PR[k] * m2;
+                    }
+                    x *= g;
+                    y *= g;
+                    fb0 = x;
+                    fb1 = y;
+                    OL[k] += x * oL + y * o2L;
+                    OR[k] += x * oR + y * o2R;
+                }
+                break;
+            }
             for (k = 0; k < BLK; k++) {
                 float xin = I0[k], yin = I1[k], x, y;
                 g += dgain, oL += doL, oR += doR, o2L += do2L, o2R += do2R;
