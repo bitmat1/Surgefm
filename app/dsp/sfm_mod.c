@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Surge XT's envelopes and LFOs, ported to scalar float C: ADSRModulationSource.h (digital and analog modes, shapes,
  * gated release) and LFOModulationSource.cpp (sine, triangle, square, ramp, noise, S&H, envelope, step sequencer;
- * deform types 1-3; the DAHDSR envelope; unipolar; magnitude). MSEG and Formula play as a sine (LIM_LFO). Tempo sync
- * assumes 120 BPM (the FM-1 has no host tempo yet). Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes
+ * deform types 1-3; the DAHDSR envelope; unipolar; magnitude). MSEG and Formula play as a sine (LIM_LFO). Tempo sync as
+ * Surge's (temposyncratio: sfm_tsr, the arpeggiator's TEMPO or the MIDI clock's); the free-running LFO's phase is not
+ * locked to a song position (the FM-1 has none). Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes
  * Johanson, Vember Audio), GPL-3.0-or-later. */
 #include "sfm_dsp.h"
 
@@ -52,7 +53,7 @@ void env_release(sfm_env_t *e)
 void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *dt)
 {
     int r_gated = dt[E_R] != 0;
-    (void)fl;
+    float tA = ts_rate(fl[E_A]), tD = ts_rate(fl[E_D]), tR = ts_rate(fl[E_R]);   /* (Surge: temposync) */
     if (lc[E_MODE] > 0.5f) {            /* analog: Surge's capacitor model */
         const float v_cc = 1.5f, coeff_offset = 2.0f - 10.42882f;    /* log2(44100 / 32) */
         int gate = e->state == EN_ATTACK || e->state == EN_DECAY;
@@ -67,9 +68,10 @@ void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *d
         dva = f_max(0.0f, v_attack - e->v_c1);
         dvd = (dis && gate) ? v_decay - e->v_c1 : f_min(0.0f, v_decay - e->v_c1);
         dvr = f_min(0.0f, v_gate - e->v_c1);
-        cA = f_exp2(f_min(0.0f, coeff_offset - lc[E_A]));
-        cD = f_exp2(f_min(0.0f, coeff_offset - lc[E_D]));
-        cR = e->state == EN_UBER ? 6.0f : f_exp2(f_min(0.0f, coeff_offset - lc[E_R]));
+        /* (Surge multiplies the time's log2 by the tempo ratio here, not the rate: kept as Surge does it) */
+        cA = f_exp2(f_min(0.0f, coeff_offset - lc[E_A] * tA));
+        cD = f_exp2(f_min(0.0f, coeff_offset - lc[E_D] * tD));
+        cR = e->state == EN_UBER ? 6.0f : f_exp2(f_min(0.0f, coeff_offset - lc[E_R] * tR));
         e->v_c1 += dva * cA + dvd * cD + dvr * f_min(cR, 1.0f);
         if (gate)
             e->output = e->v_c1, e->scalestage = e->output;
@@ -85,7 +87,7 @@ void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *d
     switch (e->state) {
     case EN_ATTACK: {
         int sh = (int)lc[E_AS];
-        e->phase += env_rate(lc[E_A]);
+        e->phase += env_rate(lc[E_A]) * tA;
         if (e->phase >= 1.0f) {
             e->phase = 1.0f;
             e->state = EN_DECAY;
@@ -94,7 +96,7 @@ void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *d
         break;
     }
     case EN_DECAY: {
-        float rate = env_rate(lc[E_D]), lo, hi, s = lc[E_S];
+        float rate = env_rate(lc[E_D]) * tD, lo, hi, s = lc[E_S];
         int sh = (int)lc[E_DS];
         if (sh == 1) {
             float sx = f_sqrt(e->phase);
@@ -119,7 +121,7 @@ void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *d
     case EN_RELEASE:
     case EN_UBER: {
         int i, sh = (int)lc[E_RS];
-        e->phase -= e->state == EN_UBER ? env_rate(-6.5f) : env_rate(lc[E_R]);
+        e->phase -= e->state == EN_UBER ? env_rate(-6.5f) : env_rate(lc[E_R]) * tR;
         if (!r_gated) {
             float o = e->phase;
             for (i = 0; i < sh; i++)
@@ -245,7 +247,7 @@ void lfo_run(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *d
     float frate, useenv, mag, io2, d = lc[L_DEFORM];
     if (shape == LT_MSEG || shape == LT_FORMULA)
         shape = LT_SINE;
-    frate = (fl[L_RATE] & PF_DEACT) ? 0.0f : (float)BLK * SFM_SR_INV * f_exp2(lc[L_RATE]);
+    frate = (fl[L_RATE] & PF_DEACT) ? 0.0f : (float)BLK * SFM_SR_INV * f_exp2(lc[L_RATE]) * ts_rate(fl[L_RATE]);
     l->phase += frate * l->ratemult;
     if (frate == 0.0f && l->phase == 0.0f && shape == LT_STEPSEQ)
         l->phase = 0.001f;
@@ -253,11 +255,11 @@ void lfo_run(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *d
     if (l->env_state != LE_STUCK) {
         float er = 0.0f, sus = lc[L_SUSTAIN];
         switch (l->env_state) {
-        case LE_DELAY: er = env_rate(lc[L_DELAY]); break;
-        case LE_ATTACK: er = env_rate(lc[L_ATTACK]); break;
-        case LE_HOLD: er = env_rate(lc[L_HOLD]); break;
-        case LE_DECAY: er = env_rate(lc[L_DECAY]); break;
-        case LE_RELEASE: er = env_rate(lc[L_RELEASE]); break;
+        case LE_DELAY: er = env_rate(lc[L_DELAY]) * ts_rate(fl[L_DELAY]); break;
+        case LE_ATTACK: er = env_rate(lc[L_ATTACK]) * ts_rate(fl[L_ATTACK]); break;
+        case LE_HOLD: er = env_rate(lc[L_HOLD]) * ts_rate(fl[L_HOLD]); break;
+        case LE_DECAY: er = env_rate(lc[L_DECAY]) * ts_rate(fl[L_DECAY]); break;
+        case LE_RELEASE: er = env_rate(lc[L_RELEASE]) * ts_rate(fl[L_RELEASE]); break;
         default: break;
         }
         l->env_phase += er;

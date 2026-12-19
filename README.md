@@ -21,7 +21,7 @@ from the web librarian.
 | ENV | AMP EG, FILTER EG | the other envelope |
 | LFO | LFO 1-6 (per voice), S-LFO 1-6 (per scene) | the next LFO |
 | GLO | SCENE / GLOBAL: play mode, portamento, volume, pan, width, FM routing, bend, scene mode, split, poly limit | |
-| ARP | ARPEGGIATOR: on, mode, rate, octaves, gate, latch, tempo, clock (internal or MIDI) | FX: Surge's 16 effect slots as its grid (A and B inserts, sends, globals); the slot's type, send and return, then its 12 parameters (ARP again: back) |
+| ARP | ARPEGGIATOR: on, mode, rate, octaves, gate, latch, tempo, clock (internal, external MIDI clock or auto) | FX: Surge's 16 effect slots as its grid (A and B inserts, sends, globals); the slot's type, send and return, then its 12 parameters (ARP again: back) |
 | SEQ | MOD ROUTINGS: every modulation of the scene, K1 its depth, K2 mute, K4 right removes it | |
 | REC | Modulation editing on or off (below) | |
 | SAVE | Save to a user slot: PRESET picks it, SAVE saves, any other button leaves | |
@@ -70,7 +70,7 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
   ring modulator on the input) is refused when it is sent, left out of the factory bank, and Audio In is not offered.
 - **The arpeggiator** is SurgeFM's own (Surge has none): it is kept with the FM-1's settings, not in a patch.
 - Unison is capped at 4 voices an oscillator; Surge's newer filters (ladders, OB-Xd, K35, warps, cascades) play as the
-  nearest classic one; MSEG and Formula LFOs play as sines; tempo sync assumes 120 BPM.
+  nearest classic one; MSEG and Formula LFOs play as sines; tempo sync follows TEMPO or the MIDI clock, without a song position.
 - The oscillators run at 44.1 kHz without Surge's 2× oversampling, so the top octaves alias a little more.
 
 ## What is ported from Surge XT, what is missing, what the FM-1 cannot do
@@ -97,7 +97,7 @@ bank** brings that one back. User slots are not touched. Serve the `web` folder 
   cut; Modern's sub-octave. [docs/OSCILLATORS.md](docs/OSCILLATORS.md) plans them.
 - Filters: Surge XT's newer types (the ladders, OB-Xd, K35, Diode, Cutoff Warp, Resonance Warp, Tri-pole and the
   others) play as the nearest classic filter. The newer waveshapers play as soft.
-- LFOs: MSEG and Formula play as sines. Tempo sync assumes 120 BPM.
+- LFOs: MSEG and Formula play as sines. Tempo-synced LFOs follow the tempo but are not locked to a song position.
 - Effects: XT's newest (ensemble, combulator, nimbus, tape, treemonster, spring reverb, bonsai, floaty delay,
   airwindows, neuron, resonator, chow, exciter, convolution) are kept in the patch but not played.
 - Modulation: MPE and note expressions. Unison above 4 voices plays as 4.

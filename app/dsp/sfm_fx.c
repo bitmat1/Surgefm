@@ -256,13 +256,17 @@ static const float *P(int s) { return sfm_patch.v + G_FX + s * FX_N + FX_P0; }
 static uint8_t FL(int s, int i) { return sfm_patch.fl[G_FX + s * FX_N + FX_P0 + i]; }
 static int deact(int s, int i) { return (FL(s, i) & PF_DEACT) != 0; }
 static int fext(int s, int i) { return (FL(s, i) & PF_EXT) != 0; }
+/* a tempo-synced time's line, sized at the load: room for tempos down to 60 BPM (twice the time at 120; slower, it is
+ * cut at the line's end), in log2 seconds */
+static float ts_room(int s, int i) { return (FL(s, i) & PF_TSYNC) ? 1.0f : 0.0f; }
 
 
 /* ---------------------------------------------------------------- Delay */
 static int delay_need(int s)
 {
     const float *p = P(s);
-    float tl = f_exp2(f_min(p[DLY_TL], 2.0f)), tr = deact(s, DLY_TR) ? tl : f_exp2(f_min(p[DLY_TR], 2.0f));
+    float tl = f_exp2(f_min(p[DLY_TL] + ts_room(s, DLY_TL), 2.0f));
+    float tr = deact(s, DLY_TR) ? tl : f_exp2(f_min(p[DLY_TR] + ts_room(s, DLY_TR), 2.0f));
     float n = f_max(tl, tr) * SFM_SR * 1.25f + 512.0f;
     int k = 4096;
     while (k < (int)n && k < 65536)
@@ -312,14 +316,14 @@ static void delay_run(int s, delay_t *d, float *L, float *R)
     }
     fb = amp_to_linear(f_abs(fbp));
     cf = amp_to_linear(fext(s, DLY_XF) ? 2.0f * p[DLY_XF] - 1.0f : p[DLY_XF]);
-    rate = env_rate(-p[DLY_MR]);
+    rate = env_rate(-p[DLY_MR]) * ts_rate(FL(s, DLY_MR));   /* (temposync: Delay.h) */
     d->lfoph += rate;
     if (d->lfoph > 0.5f)
         d->lfoph -= 1.0f, d->dir = !d->dir;
     inc = (1e-11f + f_exp2(p[DLY_MD] * (1.0f / 12.0f)) - 1.0f) * (float)BLK;
     d->lfoval = 0.99f * d->lfoval + (d->dir ? inc : -inc);
-    bL = SFM_SR * f_exp2(f_min(p[DLY_TL], 4.0f));
-    bR = SFM_SR * f_exp2(f_min(deact(s, DLY_TR) ? p[DLY_TL] : p[DLY_TR], 4.0f));
+    bL = SFM_SR * ts_time(FL(s, DLY_TL)) * f_exp2(f_min(p[DLY_TL], 4.0f));
+    bR = deact(s, DLY_TR) ? bL : SFM_SR * ts_time(FL(s, DLY_TR)) * f_exp2(f_min(p[DLY_TR], 4.0f));
     dtL = f_clamp(bL + d->lfoval, (float)BLK, (float)(d->len - 4));
     dtR = f_clamp(bR - d->lfoval, (float)BLK, (float)(d->len - 4));
     if (d->tL < 0.0f)
@@ -521,7 +525,7 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
     bq_peak(&r->band, omega(p[R1_F1] * (1.0f / 12.0f)), 2.0f, p[R1_G1]);
     bq_hp(&r->lc, omega(p[R1_LC] * (1.0f / 12.0f)), 0.5f);
     bq_lp(&r->hc, omega(p[R1_HC] * (1.0f / 12.0f)), 0.5f);
-    pd = (int)(0.5f * SFM_SR * f_exp2(p[R1_PRE]));
+    pd = (int)(0.5f * SFM_SR * f_exp2(p[R1_PRE]) * ts_rate(FL(s, R1_PRE)));   /* (Reverb1.h: the ratio, as Surge) */
     pd = pd < 1 ? 1 : pd > r->pcap - 1 ? r->pcap - 1 : pd;
 
     for (k = 0; k < BLK; k++)           /* the input, mono, to half the rate */
@@ -643,7 +647,7 @@ static void phaser_run(int s, phaser_t *f, float *L, float *R)
     if (deact(s, PH_RATE))
         f->ph = (p[PH_RATE] + 7.0f) * (1.0f / 16.0f);
     else
-        f->ph += env_rate(-p[PH_RATE]);
+        f->ph += env_rate(-p[PH_RATE]) * ts_rate(FL(s, PH_RATE));
     f->ph -= f_floor(f->ph);
     lv[0] = depth * ph_wave(wave, f->ph);
     lv[1] = depth * ph_wave(wave, f->ph + 0.5f * st);
@@ -814,7 +818,8 @@ static void chorus_init(chorus_t *c)
 static void chorus_run(int s, chorus_t *c, float *L, float *R)
 {
     const float *p = P(s);
-    float fb = 0.5f * amp_to_linear(p[CH_FB]), rate = env_rate(-p[CH_RATE]), tm = f_exp2(p[CH_TIME]);
+    float fb = 0.5f * amp_to_linear(p[CH_FB]), rate = env_rate(-p[CH_RATE]) * ts_rate(FL(s, CH_RATE));
+    float tm = f_exp2(p[CH_TIME]) * ts_time(FL(s, CH_TIME));   /* (temposync: ChorusEffectImpl.h) */
     float wL[BLK], wR[BLK], target[4];
     int i, k;
     for (i = 0; i < 4; i++) {
@@ -909,7 +914,7 @@ static void flanger_run(int s, flanger_t *f, float *L, float *R)
 {
     const float *p = P(s);
     int mode = (int)p[FL_MODE], wave = (int)p[FL_WAVE], arp = mode >= 2, c, i, b;
-    float rate = env_rate(-f_clamp(p[FL_RATE], -8.0f, 10.0f)), depth = f_clamp(p[FL_DEPTH], 0.0f, 2.0f);
+    float rate = env_rate(-f_clamp(p[FL_RATE], -8.0f, 10.0f)) * ts_rate(FL(s, FL_RATE)), depth = f_clamp(p[FL_DEPTH], 0.0f, 2.0f);
     float voices = f_clamp(p[FL_VOICES], 1.0f, 4.0f), mix = f_clamp(p[FL_MIX], -1.0f, 1.0f), avg = 0.0f;
     float lv[2][FL_COMBS], dlv[2][FL_COMBS], bs[2][FL_COMBS], dbs[2][FL_COMBS], w[2][FL_COMBS];
     float fscale, fbv, fb, df, gadj, origw = (mode == 1 || mode == 3) ? 0.0f : 1.0f;
@@ -1047,7 +1052,7 @@ static void rotary_run(int s, rotary_t *r, float *L, float *R)
 {
     static const uint8_t WS[8] = {WS_SOFT, WS_HARD, WS_ASYM, WS_SINE, WS_DIGITAL, WS_SOFT, WS_SOFT, WS_SOFT};
     const float *p = P(s);
-    float hr = f_exp2(p[RO_HORN]), hi = f_sin_turn(r->hph), hre = f_cos_turn(r->hph);
+    float hr = f_exp2(p[RO_HORN] * ts_rate(FL(s, RO_HORN))), hi = f_sin_turn(r->hph), hre = f_cos_turn(r->hph);
     float p0 = -2.0f - hi, p1 = -1.0f - hre, p2 = 1.0f - hre, lenL = f_sqrt(p0 * p0 + p1 * p1), lenR = f_sqrt(p0 * p0 + p2 * p2);
     float dly = SFM_SR * 0.0018f * p[RO_DOPPLER], tdL = dly * lenL, tdR = dly * lenR, a = p[RO_TREM] * 0.6f;
     float taL = (1.0f - a) + a * (p1 * hre + p0 * hi) / lenL, taR = (1.0f - a) + a * (p2 * hre + p0 * hi) / lenR;
@@ -1127,7 +1132,7 @@ static int line_need(float t)           /* a line for t (log2 seconds): a power 
 static void *fshift_new(int s)
 {
     fshift_t *f;
-    int n = line_need(P(s)[FS_TIME]);
+    int n = line_need(P(s)[FS_TIME] + ts_room(s, FS_TIME));
     uint32_t room = ar_left() > sizeof(fshift_t) + 64u ? ar_left() - sizeof(fshift_t) - 64u : 0u;
     if ((uint32_t)n * 4u > room)
         n = (int)(room / 4u);
@@ -1188,7 +1193,7 @@ static void fshift_run(int s, fshift_t *f, float *L, float *R)
 {
     const float *p = P(s);
     float fb = amp_to_linear(p[FS_FB]), w = p[FS_SHIFT] * (fext(s, FS_SHIFT) ? 1000.0f : 10.0f) * SFM_SR_INV, wr;
-    float i1[2], i2[2], tt = f_clamp(SFM_SR * f_exp2(p[FS_TIME]), (float)BLK + 12.0f, (float)(f->len - 4));
+    float i1[2], i2[2], tt = f_clamp(SFM_SR * f_exp2(p[FS_TIME]) * ts_time(FL(s, FS_TIME)), (float)BLK + 12.0f, (float)(f->len - 4));
     float wo[2][BLK], re[BLK], im[BLK], c1[BLK], s1[BLK], c2[BLK], s2[BLK];
     int k, c;
     i1[0] = 0.25f - f_min(0.0f, w), i2[0] = 0.25f + f_max(0.0f, w);
@@ -1370,7 +1375,7 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
     float decay = f_exp2(-9.96578428f * 0.5508f * m / (4.0f * f_exp2(f_min(p[R2_DECAY], REV_DECAY_MAX))));
     float diff = 0.7f * p[R2_DIFF], build = 0.7f * p[R2_BUILD], hdc = f_clamp(0.8f * p[R2_HFD], 0.01f, 0.99f);
     float ldc = f_clamp(0.2f * p[R2_LFD], 0.01f, 0.99f), mod = p[R2_MOD] * R2_SR * 0.005f;
-    int i, j, k, tl[4], tr[4], pdt = (int)f_clamp(R2_SR * f_exp2(p[R2_PRE]), 1.0f, (float)(R2_PRECAP - 1));
+    int i, j, k, tl[4], tr[4], pdt = (int)f_clamp(R2_SR * f_exp2(p[R2_PRE]) * ts_time(FL(s, R2_PRE)), 1.0f, (float)(R2_PRECAP - 1));
     hdc *= hdc;                         /* (the dampers' poles at half the rate) */
     ldc = 1.0f - (1.0f - ldc) * (1.0f - ldc);
     for (k = 0; k < BLK; k++)           /* the input, mono, to half the rate */
@@ -1750,7 +1755,7 @@ static void neuron_run(int s, neuron_t *n, float *L, float *R)
     if (deact(s, NE_RATE))              /* off: RATE places the phase (its range -8..10) */
         n->ph = f_clamp((p[NE_RATE] + 8.0f) * (1.0f / 18.0f), 0.0f, 1.0f);
     else
-        n->ph += env_rate(-f_clamp(p[NE_RATE], -8.0f, 10.0f));
+        n->ph += env_rate(-f_clamp(p[NE_RATE], -8.0f, 10.0f)) * ts_rate(FL(s, NE_RATE));
     n->ph -= f_floor(n->ph);
     lfo1 = depth * ph_wave((int)p[NE_WAVE], n->ph);
     if (!n->on) {
@@ -2092,7 +2097,7 @@ int fx_layout(int force, uint32_t comb_bytes, void **comb)
     int t[16], need[16];
     for (s = 0; s < 16; s++) {
         t[s] = slot_on(s);
-        need[s] = t[s] == FXT_DELAY ? delay_need(s) : t[s] == FXT_FREQSHIFT ? line_need(P(s)[FS_TIME]) :
+        need[s] = t[s] == FXT_DELAY ? delay_need(s) : t[s] == FXT_FREQSHIFT ? line_need(P(s)[FS_TIME] + ts_room(s, FS_TIME)) :
                   t[s] == FXT_AIRWIN ? (int)P(s)[0] : 0;
         if (t[s] != sig_types[s] || need[s] > sig_need[s] || (t[s] == FXT_AIRWIN && need[s] != sig_need[s]))
             same = 0;                   /* (another Airwindows algorithm: its state anew) */

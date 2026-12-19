@@ -135,7 +135,10 @@ static rows_t page_rows(int pg, int sub)
         r.p[3][0] = GLB(G_VOLUME), r.p[3][1] = GLB(G_SCENEMODE), r.p[3][2] = GLB(G_SPLITKEY);
         r.p[3][3] = r.p[0][3] == S_PITCH ? GLB(G_POLYLIMIT) : S_PITCH;
         r.p[4][0] = S_KTRKROOT, r.p[4][1] = S_LEVEL_PFG, r.p[4][2] = S_NOISECOL;
-        r.rows = 5;
+        /* the tempo (the arpeggiator's settings, the same as its page's): it times the patch's tempo-synced LFOs,
+         * envelopes and effects too */
+        r.p[5][0] = (int16_t)ARPE(ARP_TEMPO), r.p[5][1] = (int16_t)ARPE(ARP_CLOCK);
+        r.rows = 6;
         break;
     default:
         break;
@@ -1914,7 +1917,7 @@ static const char *const HELP[NB][4] = {
     [B_ENV] = {"ENVELOPES", "AMP EG; AGAIN FILTER EG.", "K1-K4: THE FOUR SHOWN.", ""},
     [B_LFO] = {"LFOS", "LFO 1; AGAIN THE NEXT.", "ALGO: ANOTHER LFO.", "A STEP SEQ: PAGE 5 STEPS."},
     [B_EDIT] = {"MOD ROUTINGS", "K1/SELECT ROW  K2 SOURCE", "K3 TARGET  K4 DEPTH", "HOLD: ADD (+NEW) / REMOVE"},
-    [B_GLO] = {"MIXER, GLOBAL", "THE MIXER; AGAIN SCENE", "AND GLOBAL: SCENE MODE,", "POLYPHONY, VOLUME."},
+    [B_GLO] = {"MIXER, GLOBAL", "THE MIXER; AGAIN SCENE", "AND GLOBAL: SCENE MODE,", "POLYPHONY, VOLUME, TEMPO."},
     [B_HOME] = {"PRESETS", "PRESET/K1: PATCH. ALGO:", "CATEGORY. HOME: PERFORM.", "USER: K3/K4 TURN TWICE."},
     [B_SAVE] = {"SAVE", "PRESET: A USER SLOT.", "SAVE: SAVE IT THERE.", "SAVE AGAIN: A FAVOURITE."},
     [B_ARP] = {"ARPEGGIATOR", "PLAYS THE KEYS HELD IN", "TURN. ITS SETTINGS ARE", "KEPT, NOT IN THE PATCH."},
@@ -2022,7 +2025,8 @@ static void draw_arp(void)
     e = put(e, "  ");
     put(e, N_ARPR[(int)arp_v[ARP_RATE]]);
     cv_text(8, HEAD_H + 4, &FONT_S, t, sfm_arp.on ? S_ORANGE : S_LABEL);
-    e = arp_v[ARP_CLOCK] > 0.5f ? put(t, "MIDI CLOCK") : put(put_int(t, (int32_t)arp_v[ARP_TEMPO]), " BPM");
+    e = put(put_int(t, (int32_t)(sfm_tempo() + 0.5f)), " BPM");   /* the tempo now, and whose */
+    e = put(e, sfm_tempo_ext() ? " MIDI" : (int)arp_v[ARP_CLOCK] == ARP_MIDI ? " (NO CLOCK)" : "");
     e = put(put_int(put(e, "   "), (int32_t)arp_v[ARP_OCT]), arp_v[ARP_OCT] > 1.5f ? " OCTAVES" : " OCTAVE");
     if (arp_v[ARP_LATCH] > 0.5f)
         put(e, "   LATCH");
@@ -2449,7 +2453,9 @@ static void draw_foot(void)
                         put(t, "NONE");
                     else
                         put_int(put(put_int(t, a + 1), "/"), wt_count());
-                } else
+                } else if (id == ID_ARP + ARP_TEMPO && sfm_tempo_ext())   /* the MIDI clock's tempo */
+                    put_int(put(t, "EXT "), (int32_t)(sfm_tempo() + 0.5f));
+                else
                     fmt_val(t, &p, v);
                 text_in(x + 3, 15, &FONT_T, t, 56, S_TEXT);
             }

@@ -479,7 +479,7 @@ static par_t par_of(int id)
 enum { ARP_ON, ARP_MODE, ARP_RATE, ARP_OCT, ARP_GATE, ARP_LATCH, ARP_TEMPO, ARP_CLOCK, ARP_N };
 static const char *const N_ARPM[ARP_NMODES] = {"UP", "DOWN", "UP-DOWN", "DOWN-UP", "AS PLAYED", "RANDOM", "CHORD"};
 static const char *const N_ARPR[ARP_NRATES] = {"1/1", "1/2", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
-static const char *const N_ARPC[2] = {"INTERNAL", "MIDI"};
+static const char *const N_ARPC[3] = {"INTERNAL", "EXTERNAL", "AUTO"};   /* ARP_INT, ARP_MIDI, ARP_AUTO */
 static float arp_v[ARP_N] = {0, ARP_UP, 5, 1, 0.5f, 0, 120, ARP_INT};
 
 static par_t par_arp(int i)
@@ -493,7 +493,7 @@ static par_t par_arp(int i)
     case ARP_GATE: p.name = "GATE", p.lo = 0.05f, p.hi = 1, p.fmt = FM_PCT; break;
     case ARP_LATCH: p.name = "LATCH"; break;
     case ARP_TEMPO: p.name = "TEMPO", p.lo = 40, p.hi = 240, p.fmt = FM_INT; break;
-    case ARP_CLOCK: p.name = "CLOCK", p.fmt = FM_LIST, p.n = 2, p.names = N_ARPC; break;
+    case ARP_CLOCK: p.name = "CLOCK", p.hi = 2, p.fmt = FM_LIST, p.n = 3, p.names = N_ARPC; break;
     default: break;
     }
     return p;

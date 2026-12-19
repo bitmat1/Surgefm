@@ -753,7 +753,20 @@ static struct {
 } ah[ARP_MAX];
 static uint8_t ac_key[ARP_MAX], ac_ch[ARP_MAX];   /* the notes sounding now */
 static int an, nac, a_step, a_on, a_ticks, a_clk_n, a_run;
-static float a_acc = -1.0f, a_gate, a_tick_len = 0.02f * SFM_SR, a_since;
+static float a_acc = -1.0f, a_gate, a_tick_len = 0.02f * SFM_SR, a_since = SFM_SR;   /* (no clock yet) */
+static int a_clk_seen;                  /* a MIDI clock tick has come since the start */
+/* The clock the arpeggiator, the sequencer and the tempo follow: MIDI's (CLOCK MIDI; AUTO while it comes, a tick within
+ * half a second) or their own (INTERNAL, or AUTO with no clock coming) */
+static int clk_ext(void)
+{
+    return sfm_arp.clock == ARP_MIDI || (sfm_arp.clock == ARP_AUTO && a_since < 0.5f * SFM_SR);
+}
+/* the tempo the patch's tempo-synced parameters play at (Surge's temposyncratio = it / 120): set by sfm_render */
+float sfm_tsr = 1.0f, sfm_tsr_inv = 1.0f;
+static volatile float t_bpm = 120.0f;
+static volatile int t_ext;
+float sfm_tempo(void) { return t_bpm; }
+int sfm_tempo_ext(void) { return t_ext; }
 /* a step in beats (quarter notes) and in MIDI clock ticks: 1/1, 1/2, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 */
 static const float ARP_BEATS[ARP_NRATES] = {4.0f, 2.0f, 1.0f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f};
 static const uint8_t ARP_TICKS[ARP_NRATES] = {96, 48, 24, 12, 8, 6, 4, 3};
@@ -875,7 +888,7 @@ static void arp_block(void)
         a_step = 0, a_acc = -1.0f;
         return;
     }
-    if (sfm_arp.clock == ARP_MIDI) {    /* MIDI clock: a step every so many ticks */
+    if (clk_ext()) {                    /* MIDI clock: a step every so many ticks */
         len = a_tick_len * (float)ARP_TICKS[rate];
         if (a_ticks >= ARP_TICKS[rate])
             a_ticks -= ARP_TICKS[rate], fire = 1;
@@ -909,7 +922,7 @@ static void arp_clock(int what)
 {
     switch (what) {
     case 0:
-        a_ticks++, a_clk_n++, s_ticks++;
+        a_ticks++, a_clk_n++, s_ticks++, a_clk_seen = 1;
         break;
     case 1:
         a_step = 0, a_ticks = 0, a_run = 1, a_acc = -1.0f;
@@ -918,7 +931,7 @@ static void arp_clock(int what)
         break;
     case 2:
         a_run = 0;
-        if (sfm_arp.clock == ARP_MIDI)
+        if (clk_ext())
             arp_silence();
         break;
     default:
@@ -966,7 +979,7 @@ static void seq_block(void)
     }
     if (s_key >= 0 && s_gate > 0.0f && (s_gate -= (float)BLK) <= 0.0f)
         seq_silence();
-    if (sfm_arp.clock == ARP_MIDI) {
+    if (clk_ext()) {
         step = a_tick_len * (float)ARP_TICKS[rate];
         if (s_step < 0)
             fire = 1, s_ticks = 0;
@@ -1193,7 +1206,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     pb = g_pb * (g_pb > 0.0f ? base[S_PBRANGE_UP] : base[S_PBRANGE_DN]);
     scenepb = pb + ext(lc[S_PITCH], fl[S_PITCH] & PF_EXT, 12.0f) + 12.0f * (float)(int)lc[S_OCTAVE];
     if (v->porta_ph < 1.0f) {
-        v->porta_ph += env_rate(lc[S_PORTA]);
+        v->porta_ph += env_rate(lc[S_PORTA]) * ts_rate(fl[S_PORTA]);   /* (temposync: SurgeVoice.cpp) */
         if (v->porta_ph >= 1.0f)
             v->porta_ph = 1.0f;
         v->pkey = v->porta_from + ((float)v->key - v->porta_from) * v->porta_ph;
@@ -2100,6 +2113,13 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         a_since = 0.0f, a_clk_n = 0;
     } else if (a_since > SFM_SR)
         a_since = SFM_SR;
+    {                                   /* the tempo: the MIDI clock's (24 ticks a beat) while it is followed and has
+                                         * come, else TEMPO; the clock's last when it stops (CLOCK MIDI) */
+        int ext = clk_ext() && a_clk_seen;
+        float bpm = f_clamp(ext ? 60.0f * SFM_SR / (24.0f * a_tick_len) : (float)sfm_arp.bpm, 20.0f, 300.0f);
+        t_bpm = bpm, t_ext = ext;
+        sfm_tsr = bpm * (1.0f / 120.0f), sfm_tsr_inv = 120.0f / bpm;
+    }
     while (at < n) {
         uint32_t m = n - at < (uint32_t)BLK ? n - at : (uint32_t)BLK;
         float vol = sfm_patch.v[G_VOLUME], g, f0 = 1.0f, df = 0.0f, amp = 0.0f;

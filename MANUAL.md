@@ -36,7 +36,7 @@ Each button opens a page:
 | **FX** | Filters (press again for filter 1 or 2) |
 | **ENV** | Envelopes: amp and filter (press again to switch) |
 | **LFO** | LFOs (press again for the next one) |
-| **GLO** | Scene and global settings: play mode, glide, volume |
+| **GLO** | Scene and global settings: play mode, glide, volume, tempo and clock |
 | **ARP** | The arpeggiator (press again for the effects, and again to come back) |
 | **SEQ** | The list of modulations in the patch |
 
@@ -64,9 +64,15 @@ Press **ARP**. Turn **K1** to switch it on, then hold some notes: it plays them 
 - Page 1: **ARP** on/off, **MODE** (up, down, up-down, down-up, as played, random, chord), **RATE** (1/1 to 1/32,
   T = triplets), **OCTAVES** (1 to 4).
 - Page 2 (SELECT): **GATE** (how long each note lasts), **LATCH** (keeps playing after you let go; a new chord
-  replaces the old one), **TEMPO** (BPM), **CLOCK** (INTERNAL, or MIDI to follow a computer or drum machine's clock).
+  replaces the old one), **TEMPO** (BPM), **CLOCK**: INTERNAL (TEMPO), EXTERNAL (follow a computer's or drum
+  machine's MIDI clock) or AUTO (follow the clock while it comes, TEMPO when it stops for half a second).
 
 The arpeggiator belongs to the FM-1, not to a patch: it stays as you set it when you change patch.
+
+**Tempo** is one for the whole FM-1: the arpeggiator, the note sequencer, and a patch's tempo-synced LFOs, envelopes,
+glide and effects (delay times, chorus, phaser and flanger rates, as in Surge) all follow it. TEMPO and CLOCK are on
+the GLO page's sixth row too. While the MIDI clock sets the tempo, TEMPO shows EXT and the clock's tempo, and the ARP
+page shows "MIDI" beside it. A tempo-synced delay has room for tempos down to 60 BPM; slower, it stops at that length.
 
 ## Effects (ARP, then ARP again)
 

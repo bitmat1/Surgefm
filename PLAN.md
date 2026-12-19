@@ -44,7 +44,7 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
 | LP/HP/BP 12 and 24 (all subtypes), notch, allpass, legacy ladder, comb ±, S&H | sst-filters | **S1, done**; the other filter types play as the nearest of these (flagged) |
 | Waveshapers: soft, hard, asymmetric, sine, digital | sst-waveshapers | **S1, done**; the XT shapes play as soft (flagged) |
 | ADSR, digital and analog, with shapes | `ADSRModulationSource.h` | **S1, done** |
-| LFOs: 7 shapes, deform, envelope, step sequencer, 6 per voice and 6 per scene | `LFOModulationSource.cpp` | **S1, done**; MSEG and Formula play as sines (flagged); tempo sync at 120 BPM |
+| LFOs: 7 shapes, deform, envelope, step sequencer, 6 per voice and 6 per scene | `LFOModulationSource.cpp` | **S1, done**; MSEG and Formula play as sines (flagged); tempo sync at TEMPO or the MIDI clock (no song position) |
 | Modulation routing: voice and scene sources, macros, pitch bend, wheel, aftertouch | `SurgeSynthesizer` | **S1, done**; MPE and note expressions are not |
 | Unison | `UnisonSetup` | **S1**: up to 4 voices an oscillator (Surge: 16), flagged above that |
 | Wavetable | `WavetableOscillator.cpp`, `Wavetable.cpp` | `sfm_osc.c` `run_wavetable`, `sfm_wt.c`: a step per table sample, morphed, skewed and saturated as Surge's, with polyBLEP steps at 1x (Surge: windowed sinc at 2x: about -27 dB of aliasing at the top octave), the mipmap from pitch and formant, a step a sample at most. Tables int16, shrunk to 1024 samples (`sfm_wt_fit`), mipmaps built in the arena while the render waits (`sfm_poll`). The morph's lag takes its modulation too |

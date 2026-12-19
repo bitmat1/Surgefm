@@ -1,0 +1,20 @@
+# Tempo: GLO twice (global), SELECT to its sixth row (TEMPO and CLOCK, the arpeggiator's settings); K1 the tempo, K2 the
+# clock INTERNAL / EXTERNAL / AUTO; the ARP page shows the tempo playing now
+wait 200
+tap GLO
+wait 60
+tap GLO
+wait 60
+expect page 6
+turn SELECT 5
+wait 60
+shot tempo_row.png
+turn K1 6 120
+wait 60
+shot tempo_up.png
+turn K2 2 120
+wait 60
+shot clock_auto.png
+tap ARP
+wait 60
+shot arp_tempo.png

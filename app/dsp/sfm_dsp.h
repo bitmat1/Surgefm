@@ -32,6 +32,13 @@ F_AI __attribute__((always_inline)) void *sfm_far_ptr(void *fn)
 #define BLK_INV (1.0f / 32.0f)
 #define SFM_UNI 4                       /* unison voices an oscillator plays at most (Surge: 16) */
 
+/* Surge's temposyncratio (SurgeStorage: the tempo / 120) and its inverse, set by sfm_render each call from the tempo
+ * it plays at (sfm_tempo: the arpeggiator's TEMPO, or the MIDI clock's). A parameter saved with temposync=1 (PF_TSYNC)
+ * is a rate multiplied by the ratio, or a time by its inverse, where Surge does so */
+extern float sfm_tsr, sfm_tsr_inv;
+F_AI float ts_rate(uint8_t fl) { return (fl & PF_TSYNC) ? sfm_tsr : 1.0f; }
+F_AI float ts_time(uint8_t fl) { return (fl & PF_TSYNC) ? sfm_tsr_inv : 1.0f; }
+
 /* ---------------------------------------------------------------- Surge's small conversions (SurgeStorage) */
 F_AI float db_to_linear(float db) { return f_exp2(db * 0.16609640474f); }        /* 10^(dB/20) */
 F_AI float amp_to_linear(float x) { x = x < 0.0f ? 0.0f : x; return x * x * x; }

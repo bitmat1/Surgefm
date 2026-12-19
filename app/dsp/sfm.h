@@ -51,7 +51,7 @@ void sfm_clock(int what);               /* MIDI real time: 0 clock tick, 1 start
 
 /* the arpeggiator (SurgeFM's own): the main loop sets single fields, the render reads them each block */
 enum { ARP_UP, ARP_DOWN, ARP_UPDOWN, ARP_DOWNUP, ARP_PLAYED, ARP_RANDOM, ARP_CHORD, ARP_NMODES };
-enum { ARP_INT, ARP_MIDI };
+enum { ARP_INT, ARP_MIDI, ARP_AUTO };    /* the clock: its own TEMPO, MIDI clock, MIDI clock while it comes */
 #define ARP_NRATES 8                    /* 1/1, 1/2, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 */
 typedef struct {
     volatile int8_t on, mode, rate, oct, latch, clock, gate;   /* gate: % of a step, 5..100 */
@@ -60,6 +60,10 @@ typedef struct {
 extern sfm_arp_t sfm_arp;
 int sfm_arp_held(uint8_t *keys, int max);   /* the notes it holds (for the screen) */
 int sfm_arp_playing(void);              /* the note it plays now, -1 none */
+/* the tempo now (BPM): TEMPO, or the MIDI clock's while it is followed; it times the arpeggiator and the sequencer, and
+ * the patch's tempo-synced LFOs, envelopes, portamento and effects (Surge's temposync), as Surge's host tempo does */
+float sfm_tempo(void);
+int sfm_tempo_ext(void);                /* 1: that tempo is the MIDI clock's */
 
 /* the note sequencer (SurgeFM's own, the SEQ page): 64 steps, LEN of them looped at RATE (the arpeggiator's rates),
  * on the arpeggiator's tempo or MIDI clock and its gate; the main loop sets single fields */

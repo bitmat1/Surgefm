@@ -143,6 +143,14 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 - **Combulator (phase 7; not yet heard by the owner):** `sfm_fx.c` `comb_run`: three combs a channel on 16-bit lines
   of 8192 samples (`comb_new`, fewer if the arena is short; down to 5.4 Hz), linear reads at 44.1 kHz. Within 0.1 dB of
   Surge (tone 2.3 dB); about 9 % of a block on the FM-1. (Flash then: 6.1 KB.)
+- **Tempo** (not yet tried on the FM-1): one tempo, `sfm_tempo` (`sfm.c`, set each `sfm_render`): the MIDI clock's
+  (24 ticks a beat, `a_tick_len`) when CLOCK is EXTERNAL (`ARP_MIDI`, stored as 1 as before) or AUTO (`ARP_AUTO`, a tick
+  within half a second, `clk_ext`), else the arpeggiator's TEMPO. Surge's temposync (`PF_TSYNC`) scales by
+  `sfm_tsr` = tempo / 120 (`ts_rate`, `ts_time` in `sfm_dsp.h`) wherever Surge does: LFO rate and envelope, ADSR
+  a/d/r (analog mode multiplies the time's log2, as Surge), portamento, delay times and modulation rate, chorus,
+  phaser, flanger, rotary, Neuron, the frequency shifter's delay, both reverbs' predelay (reverb 1 by the ratio, as
+  Surge). Synced delay lines are sized for 60 BPM (`ts_room`). TEMPO and CLOCK are also on GLO's sixth row (`ui.c`);
+  TEMPO reads "EXT n" while the clock sets it. `host/tempo_test.c`, `host/tests/20_tempo.txt`.
 - **Macro learn** (not yet tried on the FM-1): REC on the Perform page, then a macro's knob arms that macro (its value
   kept); on any page a knob then sets its depth to that target, as REC does with other sources (`ui.c` `input`;
   `host/tests/19_macro_learn.txt`). REC again: off.
@@ -178,7 +186,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `host/compare/make_test_presets.py`, `test_presets.sh`, `test_table.py` | Test presets (Surge's Init Saw with one feature changed each, made by surgepy) and a table of how SurgeFM's engine differs from Surge on each (`build/compare/test_presets.txt`) |
 | `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
 | `host/twist/` | `twist_test.c` against `twist_ref.cc` (Plaits' own voice): every Twist engine, sample for sample (`build.sh`) |
-| `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `fx_test.c`, `arp_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events and patch changes; the newer effects (sound, NaN, level under random settings); the arpeggiator; the bank builder; `.fxp` to SysEx |
+| `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `fx_test.c`, `arp_test.c`, `tempo_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events and patch changes; the newer effects (sound, NaN, level under random settings); the arpeggiator; tempo sync at TEMPO and MIDI clock; the bank builder; `.fxp` to SysEx |
 
 ## Build and test
 
@@ -188,6 +196,7 @@ cc -O2 -std=c99 -I app/dsp host/engine_test.c app/dsp/sfm*.c -lm -o build/engine
 cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxp_test && build/fxp_test PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test && build/click_test -j PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/fxw_test.c app/dsp/sfm_fxp.c app/dsp/sfm_fxw.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxw_test && build/fxw_test PATCHES.fxp
+cc -O2 -std=c99 -I app/dsp host/tempo_test.c app/dsp/sfm*.c -lm -o build/tempo_test && build/tempo_test   # "all ok"
 host/twist/build.sh && build/twist_test   # Twist's engines against Plaits' C++ ("0 differ")
 python3 host/tests/12_receive.py build/host/12_receive.syx   # after the host tests: the .fxp the simulator sent back
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)
