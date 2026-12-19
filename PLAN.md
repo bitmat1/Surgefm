@@ -305,7 +305,23 @@ without it, about): Point, Capacitor, Drive, ButterComp2, Mojo, Pressure4 0-2 %;
 DeRez2 5-6 %; Density, NC-17, IronOxide5 11-14 %; Logical4, ToVinyl4, ToTape6, GrooveWear 21-24 %. No overloads.
 Flash: the image 575,108 B, 6.4 KB left; then FM2/FM3's loops cut from 16 to 4 (FM from another oscillator and the
 stereo copy always run: a multiply-add a sample; 5.9 KB) and the bank to 50 patches: 566,708 B, **14.9 KB left**.
-Distortion (5.6 dB louder than Surge with feedback) now runs four times a sample as Surge's does: within 0.7 dB.
+Distortion (5.6 dB louder than Surge with feedback) now runs four times a sample as Surge's does: within 0.7 dB;
+about 10 % of a block on the FM-1 (its soft and hard shapes computed in place).
+
+**Phase 7, step 4: Resonator and Treemonster (2026-12-19).** Resonator (`reson_run`): three of the voices' 12 dB
+filters a channel at 44.1 kHz (Surge: 88.2 kHz); its input halved (Surge's upsampler, `process_block_U2`, halves the
+level); the band pass is Surge's Legacy Driven: BP24's coefficients on the 12 dB unit (`filt_set` now does this for
+any bp12 subtype 3, 4, and the loader gives patches before revision 27 those subtypes, as SurgePatch.cpp: Fake Ethno
+3.0 -> 2.7 dB log-mel, Snap 5.5 -> 4.8, Labcoat 8.3 -> 8.6). Against Surge: level -2.4 dB, log-mel 2.4 dB. FM-1:
+about 12 % of a block. Treemonster (`tree_run`, sst-effects TreemonsterCore.h): within 0.5 dB of Surge, about 1 %.
+Flash: 571,380 B, 10.2 KB left.
+
+**Phase 7, step 5: Combulator (2026-12-19).** `comb_run`: Surge's three extended combs a channel (feedback the
+square root of FEEDBACK's), input halved as Surge's upsampler does, noise scaled by the input's envelope, bands 2 and 3
+by Surge's pan law, the sum soft-clipped, the tone filters two octaves under their settings (as Surge). At 44.1 kHz
+with linear reads of 16-bit lines of 8192 samples (Surge: 88.2 kHz, 12-tap sinc, lines to 1.5 s): 48 KB of the arena,
+less if it is short. Against Surge: level within 0.1 dB, log-mel 2.3 dB. FM-1: about 9 % of a block. Flash: 575,476 B,
+**6.1 KB left**: the next effects need room (the built-in bank, Window's table, fx_run1's inlining).
 
 ## 5. Open questions
 

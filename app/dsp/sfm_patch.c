@@ -462,8 +462,12 @@ void sfm_patch_migrate(sfm_patch_t *p)
             for (i = 0; i < 12; i++)
                 if (fl[S_LFO + i * L_N + L_MAG] & PF_EXT)
                     v[S_LFO + i * L_N + L_MAG] = v[S_LFO + i * L_N + L_MAG] * 2.0f - 1.0f;
-        /* rev <= 26: bp12 Clean / Driven became the Legacy subtypes (bp12 + bp24 coefficients). SurgeFM plays
-         * them as bp12 Clean / Driven: noted, not changed */
+        if (rev <= 26)                  /* bp12 Clean / Driven became the Legacy subtypes (SurgePatch.cpp) */
+            for (i = 0; i < 2; i++) {
+                float *f = v + S_FILT + i * F_N;
+                if ((int)f[F_TYPE] == FT_BP12 && ((int)f[F_SUBTYPE] == ST_CLEAN || (int)f[F_SUBTYPE] == ST_DRIVEN))
+                    f[F_SUBTYPE] = (int)f[F_SUBTYPE] == ST_CLEAN ? 4.0f : 3.0f;
+            }
         for (i = 0; i < 3; i++) {
             float *o = v + S_OSC + i * O_N;
             int t = (int)o[O_TYPE];

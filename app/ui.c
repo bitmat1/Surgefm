@@ -336,8 +336,13 @@ static void fx_defaults(int type_id, int t)
         [FXT_RINGMOD] = {0, 60, 0.2f, 1, 0.3f, 0.7f, -72, 70, 1},
         [FXT_GEQ] = {0},
         [FXT_WAVESHAPER] = {-72, 70, 1, 0, 0, -72, 70, 0, 1},
-        [FXT_MSTOOL] = {0, -60, 0, -6.63049f, 70, -60, 0, 50.2131f, 70, 0, 0, 0}};
-    static const uint16_t DX[FXT_N] = {[FXT_ROTARY] = 1u << 4, [FXT_WAVESHAPER] = 3u, [FXT_MSTOOL] = 0x176u};
+        [FXT_MSTOOL] = {0, -60, 0, -6.63049f, 70, -60, 0, 50.2131f, 70, 0, 0, 0},
+        [FXT_RESONATOR] = {-18.6305f, 0.75f, 0.7937005f, 8.038216f, 0.75f, 0.7937005f, 35.90135f, 0.75f, 0.7937005f, 1, 0,
+                           1},
+        [FXT_TREEMONSTER] = {-24, 0.5f, -60, 70, 0, 0.5f, 0, 1},
+        [FXT_COMBULATOR] = {0, -9, 0.25f, -0.25f, 0.75f, 0, 0.7937005f, 0.7937005f, 0.7937005f, 0.25f, -0.25f, 1}};
+    static const uint16_t DX[FXT_N] = {[FXT_ROTARY] = 1u << 4, [FXT_WAVESHAPER] = 3u, [FXT_MSTOOL] = 0x176u,
+                                       [FXT_TREEMONSTER] = 0xCu};
     int k;
     if (t < 0 || t >= FXT_N)
         return;

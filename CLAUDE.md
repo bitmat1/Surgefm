@@ -123,6 +123,13 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   LIMITED (`sfm_aw_known`). The FX page's ALGORITHM steps through the ported ones; another takes its start values
   (`ui.c` `aw_defaults`). Test presets `fx_aw_*` (`make_test_presets.py`), `fx_test`, `host/tests/18_airwindows.txt`.
   Flash: 14.9 KB left (FM's loops cut to 4, the bank to 50).
+- **Resonator and Treemonster (phase 7; not yet heard by the owner):** `sfm_fx.c` `reson_run` (the voices' filters,
+  `filt_set`, at 44.1 kHz; the input halved as Surge's upsampler does) and `tree_run`. Within 2.4 dB of Surge
+  (Resonator; its tone 2.4 dB) and 0.5 dB (Treemonster); on the FM-1 about 12 % and 1 % of a block. bp12's Legacy
+  subtypes (3, 4) now use BP24's coefficients on the 12 dB unit, and patches before revision 27 get them, as Surge.
+- **Combulator (phase 7; not yet heard by the owner):** `sfm_fx.c` `comb_run`: three combs a channel on 16-bit lines
+  of 8192 samples (`comb_new`, fewer if the arena is short; down to 5.4 Hz), linear reads at 44.1 kHz. Within 0.1 dB of
+  Surge (tone 2.3 dB); about 9 % of a block on the FM-1. Flash: 6.1 KB left.
 - **Macro learn** (not yet tried on the FM-1): REC on the Perform page, then a macro's knob arms that macro (its value
   kept); on any page a knob then sets its depth to that target, as REC does with other sources (`ui.c` `input`;
   `host/tests/19_macro_learn.txt`). REC again: off.

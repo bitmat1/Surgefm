@@ -301,8 +301,8 @@ static par_t par_scene(const float *sc, int i)
  * one's twelve parameters, in Surge's units */
 static const char *const N_FXT[] = {"OFF", "DELAY", "REVERB 1", "PHASER", "ROTARY", "DISTORTION", "EQ", "FREQ SHIFT",
                                     "CONDITIONER", "CHORUS", "-", "REVERB 2", "FLANGER", "RING MOD",
-                                    "AIRWINDOWS", "NEURON*", "GRAPHIC EQ", "RESONATOR*", "CHOW*", "EXCITER*",
-                                    "ENSEMBLE*", "COMBULATOR*", "NIMBUS*", "TAPE*", "TREEMONSTER*", "WAVESHAPER",
+                                    "AIRWINDOWS", "NEURON*", "GRAPHIC EQ", "RESONATOR", "CHOW*", "EXCITER*",
+                                    "ENSEMBLE*", "COMBULATOR", "NIMBUS*", "TAPE*", "TREEMONSTER", "WAVESHAPER",
                                     "MS TOOL", "SPRING VERB*", "BONSAI*", "-", "FLOATY DLY*", "CONVOLUTION*"};
 #define NFXT ((int)(sizeof N_FXT / sizeof N_FXT[0]))
 static const char *const N_FXWS[] = {"SOFT", "HARD", "ASYM", "SINE", "DIGITAL"};
@@ -317,6 +317,7 @@ static const char *const N_ROM[] = {"SOFT", "HARD", "ASYM", "SINE", "DIGITAL", "
 static const char *const N_FLM[] = {"DRY+COMBS", "COMBS", "DRY+ARP", "ARP"};
 static const char *const N_FLW[] = {"SINE", "TRI", "SAW", "NOISE", "S&H", "SQUARE"};
 static const char *const N_MSM[] = {"LR>MS>LR", "LR>MS", "MS>LR"};
+static const char *const N_RSM[] = {"LOWPASS", "BANDPASS", "BP+NOTCH", "HIGHPASS"};
 static const fxp_t FXP[FXT_N][12] = {
     [FXT_DELAY] = {{"LEFT", -8, 5, T_}, {"RIGHT", -8, 5, T_}, {"FEEDBACK", 0, 1, FM_PCT}, {"CROSSFEED", 0, 1, FM_PCT},
      {"LOW CUT", -72, 70, FM_FREQ}, {"HIGH CUT", -72, 70, FM_FREQ}, {"MOD RATE", -7, 9, FM_RATE},
@@ -369,6 +370,17 @@ static const fxp_t FXP[FXT_N][12] = {
                     {"SIDE LOW CUT", -72, 70, FM_FREQ}, {"SIDE GAIN", -24, 24, FM_DB}, {"SIDE FREQ", -72, 70, FM_FREQ},
                     {"SIDE HI CUT", -72, 70, FM_FREQ}, {"MID LEVEL", -48, 12, FM_DB}, {"SIDE LEVEL", -48, 12, FM_DB},
                     {"BALANCE", -1, 1, FM_BIP}},
+    [FXT_RESONATOR] = {{"FREQ 1", -35, -6, FM_FREQ}, {"RESO 1", 0, 1, FM_PCT}, {"GAIN 1", 0, 1, FM_PCT},
+                       {"FREQ 2", -7, 22, FM_FREQ}, {"RESO 2", 0, 1, FM_PCT}, {"GAIN 2", 0, 1, FM_PCT},
+                       {"FREQ 3", 21, 50, FM_FREQ}, {"RESO 3", 0, 1, FM_PCT}, {"GAIN 3", 0, 1, FM_PCT},
+                       {"MODE", 0, 3, FM_LIST}, {"GAIN", -48, 48, FM_DB}, {"MIX", 0, 1, FM_PCT}},
+    [FXT_COMBULATOR] = {{"NOISE", 0, 1, FM_PCT}, {"FREQ 1", -118, 70, FM_FREQ}, {"OFFSET 2", -60, 60, FM_SEMI},
+                        {"OFFSET 3", -60, 60, FM_SEMI}, {"FEEDBACK", -1, 1, FM_BIP}, {"TONE", -1, 1, FM_BIP},
+                        {"GAIN 1", 0, 1, FM_PCT}, {"GAIN 2", 0, 1, FM_PCT}, {"GAIN 3", 0, 1, FM_PCT},
+                        {"PAN 2", -1, 1, FM_BIP}, {"PAN 3", -1, 1, FM_BIP}, {"MIX", 0, 1, FM_PCT}},
+    [FXT_TREEMONSTER] = {{"THRESHOLD", -96, 0, FM_DB}, {"SPEED", 0, 1, FM_PCT}, {"LOW CUT", -60, 70, FM_FREQ},
+                         {"HIGH CUT", -60, 70, FM_FREQ}, {"PITCH", -60, 60, FM_SEMI}, {"RING MOD", 0, 1, FM_PCT},
+                         {"WIDTH", -1, 1, FM_BIP}, {"MIX", 0, 1, FM_PCT}},
 };
 #undef T_
 
@@ -405,6 +417,7 @@ static par_t par_fx(int i)              /* G_FX + slot * FX_N + k */
     case FXT_FLANGER * 16 + 1: p.n = 6, p.names = N_FLW; break;
     case FXT_WAVESHAPER * 16 + 2: p.n = 6, p.names = N_WS; break;
     case FXT_MSTOOL * 16 + 0: p.n = 3, p.names = N_MSM; break;
+    case FXT_RESONATOR * 16 + 9: p.n = 4, p.names = N_RSM; break;
     default: break;
     }
     return p;

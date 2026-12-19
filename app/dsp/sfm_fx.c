@@ -683,6 +683,12 @@ static void phaser_run(int s, phaser_t *f, float *L, float *R)
 }
 
 /* ---------------------------------------------------------------- Distortion */
+static inline float soft_ws(float x)    /* Surge's wst_soft lookup (the classic soft shaper) */
+{
+    float xx = x * x;
+    return f_clamp(x * (27.0f + xx) / (27.0f + 9.0f * xx), -1.0f, 1.0f);
+}
+
 static void dist_run(int s, dist_t *d, float *L, float *R)
 {
     const float *p = P(s);
@@ -708,8 +714,12 @@ static void dist_run(int s, dist_t *d, float *L, float *R)
                 l = li + fb * l, r = ri + fb * r;
                 if (pre)
                     l = bq_tick(&d->prehc, 0, l), r = bq_tick(&d->prehc, 1, r);
-                l = SFM_FAR(ws_tick)(ws, l, 1.0f);
-                r = SFM_FAR(ws_tick)(ws, r, 1.0f);
+                if (ws == WS_SOFT)      /* (the commonest two here, not a call each: ws_tick's own) */
+                    l = soft_ws(l), r = soft_ws(r);
+                else if (ws == WS_HARD)
+                    l = f_clamp(l, -1.0f, 1.0f), r = f_clamp(r, -1.0f, 1.0f);
+                else
+                    l = SFM_FAR(ws_tick)(ws, l, 1.0f), r = SFM_FAR(ws_tick)(ws, r, 1.0f);
                 if (post)
                     l = bq_tick(&d->posthc, 0, l), r = bq_tick(&d->posthc, 1, r);
                 sl += l, sr += r;
@@ -862,11 +872,6 @@ static void width_k(float *L, float *R, float w)   /* the side times w (sst-effe
 
 static inline float cubic_sat(float x) { return 1.5f * x - 0.5f * x * x * x; }
 
-static inline float soft_ws(float x)    /* Surge's wst_soft lookup (the classic soft shaper) */
-{
-    float xx = x * x;
-    return f_clamp(x * (27.0f + xx) / (27.0f + 9.0f * xx), -1.0f, 1.0f);
-}
 
 /* Surge's half-rate filter (sst-filters HalfRateFilter.h, order 12, steep): two chains of six second-order allpasses,
  * their outputs a sample apart averaged; a low pass at a quarter of the rate, run without decimation */
@@ -1495,6 +1500,253 @@ static void mstool_run(int s, mstool_t *t, float *L, float *R)
     }
 }
 
+/* ---------------------------------------------------------------- Resonator (Surge's ResonatorEffect.cpp) */
+/* Three of Surge's 12 dB filters a channel, in parallel, after the asymmetric shaper (the Polymoog's supply), each
+ * band soft-clipped into the sum. Surge runs it at twice the rate; here at the voices' rate with their filters
+ * (sfm_filter.c: the same caps as the voices'). Its lags (cutoff, resonance, gain) move once a block. */
+enum { RS_F1, RS_R1, RS_G1, RS_MODE = 9, RS_GAIN, RS_MIX };
+typedef struct {
+    sfm_filt_t f[3][2];
+    float cut[3], res[3], gain[3];
+    int on;
+} reson_t;
+
+static void reson_run(int s, reson_t *r, float *L, float *R)
+{
+    static const float LO[3] = {-34.4936f, -6.6305f, 21.23265f}, HI[3] = {-6.6305f, 21.23265f, 49.09578f};
+    static const float RESCOMP[4] = {0.75f, 0.9f, 0.9f, 0.75f};
+    const float *p = P(s);
+    float in[2][BLK], b[3][2][BLK], g = db_to_linear(p[RS_GAIN]);
+    int mode = (int)p[RS_MODE], e, c, k, type, sub = ST_DRIVEN;
+    if (mode < 0 || mode > 3)
+        mode = 1;
+    type = mode == 0 ? FT_LP12 : mode == 3 ? FT_HP12 : FT_BP12;
+    if (type == FT_BP12)
+        sub = 3;                        /* st_bp12_LegacyDriven */
+    for (e = 0; e < 3; e++) {
+        float cu = f_clamp(p[RS_F1 + 3 * e], LO[e], HI[e]), re = p[RS_R1 + 3 * e], ga = p[RS_G1 + 3 * e];
+        if (!fext(s, RS_R1 + 3 * e))
+            re = f_clamp(re, 0.0f, 1.0f);
+        ga = f_max(0.0f, ga), ga = ga * ga * ga;
+        if (!r->on)
+            r->cut[e] = cu, r->res[e] = re, r->gain[e] = ga;
+        else                            /* Surge's lag (0.004 a sample) over a block */
+            r->cut[e] += (cu - r->cut[e]) * 0.12f, r->res[e] += (re - r->res[e]) * 0.12f,
+                r->gain[e] += (ga - r->gain[e]) * 0.12f;
+        for (c = 0; c < 2; c++)
+            SFM_FAR(filt_set)(&r->f[e][c], type, sub, r->cut[e], r->res[e] * RESCOMP[mode]);
+    }
+    r->on = 1;
+    for (k = 0; k < BLK; k++) {
+        in[0][k] = SFM_FAR(ws_tick)(WS_ASYM, 0.5f * L[k], 1.0f);   /* (Surge's upsampler halves the level) */
+        in[1][k] = SFM_FAR(ws_tick)(WS_ASYM, 0.5f * R[k], 1.0f);
+    }
+    for (e = 0; e < 3; e++)
+        for (c = 0; c < 2; c++) {
+            for (k = 0; k < BLK; k++)
+                b[e][c][k] = in[c][k];
+            SFM_FAR(filt_block)(&r->f[e][c], b[e][c]);
+        }
+    {
+        float g0 = r->gain[0], g1 = mode == 2 ? -r->gain[1] : r->gain[1], g2 = r->gain[2];
+        for (c = 0; c < 2; c++)
+            for (k = 0; k < BLK; k++) {
+                float m = soft_ws(b[0][c][k] * g0);
+                m = soft_ws(m + b[1][c][k] * g1);
+                in[c][k] = soft_ws(m + b[2][c][k] * g2) * g;
+            }
+    }
+    mix_block(L, R, in[0], in[1], p[RS_MIX]);
+}
+
+/* ---------------------------------------------------------------- Combulator (Surge's CombulatorEffect.cpp) */
+/* Three of Surge's combs a channel (Coeff_COMB, extended: feedback the square root of FEEDBACK's, up to +-1), their
+ * input the effect's halved (Surge's upsampler) plus noise shaped by the input's envelope; band 2 and 3 panned, the sum
+ * soft-clipped, then its tone filters (two octaves under their settings: Surge sets them so and runs them after
+ * decimating). Surge runs it at twice the rate with 12-tap sinc reads of lines up to 1.5 s; here at 44.1 kHz, linear
+ * reads of 16-bit lines of CB_N (8192: down to 5.4 Hz) or less, as the arena allows. */
+enum { CB_NOISE, CB_F1, CB_F2, CB_F3, CB_FB, CB_TONE, CB_G1, CB_G2, CB_G3, CB_PAN2, CB_PAN3, CB_MIX };
+#define CB_N 8192
+typedef struct {
+    int16_t *line[3][2];
+    int n, wp;
+    float dt[3], gain[3], fb, env[2];
+    bq_t lp, hp;
+    int on;
+} comb_t;
+
+static void *comb_new(int s)
+{
+    comb_t *c;
+    int n = CB_N, e, k;
+    uint32_t room = ar_left() > sizeof(comb_t) + 64u ? ar_left() - sizeof(comb_t) - 64u : 0u;
+    while (n > 512 && (uint32_t)n * 12u > room)
+        n >>= 1;
+    if ((uint32_t)n * 12u > room)
+        return 0;
+    c = (comb_t *)ar_take(sizeof *c);
+    for (e = 0; e < 3; e++)
+        for (k = 0; k < 2; k++)
+            c->line[e][k] = (int16_t *)ar_take((uint32_t)n * 2u);
+    c->n = n;
+    (void)s;
+    return c;
+}
+
+static void pan_law(float pan, float *l, float *r)   /* Surge's table (4096 entries), its index as Surge takes it */
+{
+    int i = (int)((f_clamp(pan, -1.0f, 1.0f) + 1.0f) * (4095.0f / 2.0f)) & 4095;
+    float a = (float)i * (1.0f / 4095.0f) * 1.5707963f;
+    *l = f_sqrt((1.5707963f - a) * (1.0f / 1.5707963f) * f_cos_turn(a * (1.0f / PI2F)));
+    *r = f_sqrt(a * f_sin_turn(a * (1.0f / PI2F)) * (1.0f / 1.5707963f));
+}
+
+static void comb_run(int s, comb_t *c, float *L, float *R)
+{
+    const float *p = P(s);
+    float wL[BLK], wR[BLK], dt[3], ga[3], pn[3][2], fb = p[CB_FB], nm = f_clamp(p[CB_NOISE], 0.0f, 1.0f) * 3.0f;
+    float fbs, mx = (float)(c->n - 4);
+    const float envA = 0.97933f;        /* 0.01 over 5 ms (attack and release alike, as Surge's) */
+    int e, k, n = c->n, m = n - 1;
+    for (e = 0; e < 3; e++) {
+        float f = p[CB_F1], g = f_clamp(p[CB_G1 + e], 0.0f, 2.0f);
+        if (e)
+            f = fext(s, CB_F1 + e) ? p[CB_F1 + e] : p[CB_F1] + p[CB_F1 + e];
+        dt[e] = f_clamp(SFM_SR / (440.0f * f_exp2(f * (1.0f / 12.0f))), 2.0f, mx);
+        ga[e] = g * g * g;
+    }
+    fb = f_clamp(fb, -1.0f, 1.0f);
+    fbs = (fb < 0.0f ? -1.0f : 1.0f) * f_sqrt(f_abs(fb));
+    if (!c->on) {
+        for (e = 0; e < 3; e++)
+            c->dt[e] = dt[e], c->gain[e] = ga[e];
+        c->fb = fbs, c->on = 1;
+    }
+    pn[0][0] = pn[0][1] = 1.0f;         /* band 1 in the middle (0.59 / 0.59); 2 and 3 by Surge's law, over 0.59 */
+    for (e = 1; e < 3; e++) {
+        pan_law(p[CB_PAN2 + e - 1], &pn[e][0], &pn[e][1]);
+        pn[e][0] *= 1.0f / 0.59f, pn[e][1] *= 1.0f / 0.59f;
+    }
+    for (k = 0; k < BLK; k++) {
+        float in[2] = {0.5f * L[k], 0.5f * R[k]}, ml = 0.0f, mr = 0.0f;
+        int ch;
+        for (ch = 0; ch < 2; ch++) {    /* the envelope (Surge's) and the noise it scales */
+            float v = in[ch], ev = c->env[ch];
+            ev = envA * (ev - v) + v;
+            c->env[ch] = ev;
+            in[ch] += nm * ev * rand11();
+        }
+        for (e = 0; e < 3; e++) {
+            float rp = (float)c->wp - c->dt[e], fr, a, b, ol, orr, gg = c->gain[e];
+            int i0;
+            if (rp < 0.0f)
+                rp += (float)n;
+            i0 = (int)rp;
+            fr = rp - (float)i0;
+            a = (float)c->line[e][0][i0 & m], b = (float)c->line[e][0][(i0 + 1) & m];
+            ol = (a + (b - a) * fr) * Q16_INV;
+            a = (float)c->line[e][1][i0 & m], b = (float)c->line[e][1][(i0 + 1) & m];
+            orr = (a + (b - a) * fr) * Q16_INV;
+            c->line[e][0][c->wp] = q16z(softclip(in[0] + ol * c->fb));
+            c->line[e][1][c->wp] = q16z(softclip(in[1] + orr * c->fb));
+            ml += ol * gg * pn[e][0];
+            mr += orr * gg * pn[e][1];
+        }
+        c->wp = (c->wp + 1) & m;
+        wL[k] = soft_ws(ml), wR[k] = soft_ws(mr);
+    }
+    for (e = 0; e < 3; e++)             /* Surge's lags (0.004 a sample) over a block */
+        c->dt[e] += (dt[e] - c->dt[e]) * 0.12f, c->gain[e] += (ga[e] - c->gain[e]) * 0.12f;
+    c->fb += (fbs - c->fb) * 0.12f;
+    if (!deact(s, CB_TONE)) {
+        float t = f_clamp(p[CB_TONE], -1.0f, 1.0f), hpc = -33.0f, lpc = 67.0f;
+        if (t > 0.0f)
+            hpc = t * (67.0f + 33.0f) - 33.0f;
+        else
+            lpc = -t * (-12.0f - 67.0f) + 67.0f;
+        bq_lp(&c->lp, omega(lpc * (1.0f / 12.0f) - 2.0f), 0.707f);
+        bq_hp(&c->hp, omega(hpc * (1.0f / 12.0f) - 2.0f), 0.707f);
+        bq_block(&c->lp, wL, wR);
+        bq_block(&c->hp, wL, wR);
+    }
+    mix_block(L, R, wL, wR, p[CB_MIX]);
+}
+
+/* ---------------------------------------------------------------- Treemonster (sst-effects TreemonsterCore.h) */
+/* A pitch found from the input's rising zero crossings (above the threshold, after its own low and high cuts) plays
+ * a sine, ring modulated with the input; its envelope scales the sine (both channels by the left's, as Surge). */
+enum { TM_THRESH, TM_SPEED, TM_HP, TM_LP, TM_PITCH, TM_RING, TM_WIDTH, TM_MIX };
+typedef struct {
+    bq_t hp, lp;
+    float r[2], i[2], len[2], tgt[2], sm[2], last[2], env[2];
+    int first[2], on;
+} tree_t;
+
+static void tree_run(int s, tree_t *t, float *L, float *R)
+{
+    const float *p = P(s);
+    float tb[2][BLK], wL[BLK], wR[BLK], es[2][BLK], e0[BLK];
+    float thr = db_to_linear(f_clamp(p[TM_THRESH], -96.0f, 0.0f)), qs = f_clamp(p[TM_SPEED], 0.0f, 1.0f), speed;
+    float tp = f_exp2(p[TM_PITCH] * (1.0f / 12.0f)), rm = f_clamp(p[TM_RING], 0.0f, 1.0f);
+    const float envA = 0.97933f, envR = 0.99979f;   /* 0.01 over 5 ms and 500 ms at 44.1 kHz */
+    int c, k;
+    if (!t->on) {
+        for (c = 0; c < 2; c++)
+            t->len[c] = t->tgt[c] = t->sm[c] = 100.0f, t->first[c] = 1, t->env[c] = 0.0f, t->last[c] = 0.0f;
+        t->r[0] = 0.0f, t->i[0] = -1.0f, t->r[1] = 1.0f, t->i[1] = 0.0f;
+        t->on = 1;
+    }
+    for (k = 0; k < BLK; k++)
+        tb[0][k] = L[k], tb[1][k] = R[k];
+    if (!deact(s, TM_HP)) {
+        bq_hp(&t->hp, omega(p[TM_HP] * (1.0f / 12.0f)), 0.707f);
+        bq_block(&t->hp, tb[0], tb[1]);
+    }
+    if (!deact(s, TM_LP)) {
+        bq_lp(&t->lp, omega(p[TM_LP] * (1.0f / 12.0f)), 0.707f);
+        bq_block(&t->lp, tb[0], tb[1]);
+    }
+    qs *= qs * qs * qs;
+    speed = 0.9999f - qs * 0.0999f / 128.0f;
+    for (k = 0; k < 35; k++)            /* (a block's 48 kHz steps: 32 * 48000 / 44100, rounded up as Surge's loop) */
+        for (c = 0; c < 2; c++)
+            t->sm[c] = speed * t->sm[c] + (1.0f - speed) * t->tgt[c];
+    for (c = 0; c < 2; c++) {           /* SurgeQuadrOsc::set_rate: the step, the vector made unit again */
+        float w = PI2F / f_max(2.0f, t->sm[c]) * tp, dc, dsn, n;
+        n = 1.0f / f_sqrt(t->r[c] * t->r[c] + t->i[c] * t->i[c]);
+        t->r[c] *= n, t->i[c] *= n;
+        cs(f_min(w, 3.1f), &dc, &dsn);
+        for (k = 0; k < BLK; k++) {
+            float v = c ? R[k] : L[k], e = t->env[c], lr = t->r[c], li = t->i[c];
+            e = v > e ? envA * (e - v) + v : envR * (e - v) + v;
+            t->env[c] = e;
+            if (!c)
+                e0[k] = e;
+            if (t->last[c] < 0.0f && tb[c][k] >= 0.0f) {
+                if (tb[c][k] > thr && t->len[c] > 16.0f) {
+                    t->tgt[c] = t->len[c] > t->sm[c] * 10.0f ? t->sm[c] : t->len[c];
+                    if (t->first[c])
+                        t->sm[c] = t->len[c];
+                    t->first[c] = 0;
+                }
+                t->len[c] = 0.0f;
+            }
+            t->r[c] = dc * lr - dsn * li, t->i[c] = dc * li + dsn * lr;
+            es[c][k] = t->r[c];
+            t->len[c] += 1.0f;
+            t->last[c] = tb[c][k];
+        }
+    }
+    for (k = 0; k < BLK; k++) {         /* the sine scaled by the envelope (the right's too by the left's: Surge's),
+                                           faded to the sine times the input by RING MOD */
+        float a = es[0][k] * e0[k], b = es[1][k] * e0[k];
+        wL[k] = a + (es[0][k] * L[k] - a) * rm;
+        wR[k] = b + (es[1][k] * R[k] - b) * rm;
+    }
+    width_block(wL, wR, p[TM_WIDTH]);
+    mix_block(L, R, wL, wR, p[TM_MIX]);
+}
+
 /* ---------------------------------------------------------------- Waveshaper (WaveShaperEffect.cpp) */
 enum { WV_PRELC, WV_PREHC, WV_SHAPE, WV_BIAS, WV_DRIVE, WV_POSTLC, WV_POSTHC, WV_GAIN, WV_MIX };
 typedef struct {
@@ -1615,6 +1867,9 @@ static void *fx_new(int s, int t)
     case FXT_GEQ: st = ar_take(sizeof(geq_t)); break;
     case FXT_WAVESHAPER: st = ar_take(sizeof(wshape_t)); break;
     case FXT_MSTOOL: st = ar_take(sizeof(mstool_t)); break;
+    case FXT_RESONATOR: st = ar_take(sizeof(reson_t)); break;
+    case FXT_COMBULATOR: st = comb_new(s); break;
+    case FXT_TREEMONSTER: st = ar_take(sizeof(tree_t)); break;
     case FXT_AIRWIN: st = airwin_new(s); break;
     default: break;
     }
@@ -1708,6 +1963,9 @@ static void fx_run1(int s, float *L, float *R)
     case FXT_GEQ: geq_run(s, (geq_t *)slot[s].st, L, R); break;
     case FXT_WAVESHAPER: wshape_run(s, (wshape_t *)slot[s].st, L, R); break;
     case FXT_MSTOOL: mstool_run(s, (mstool_t *)slot[s].st, L, R); break;
+    case FXT_RESONATOR: reson_run(s, (reson_t *)slot[s].st, L, R); break;
+    case FXT_COMBULATOR: comb_run(s, (comb_t *)slot[s].st, L, R); break;
+    case FXT_TREEMONSTER: tree_run(s, (tree_t *)slot[s].st, L, R); break;
     case FXT_AIRWIN: airwin_run(s, (airwin_t *)slot[s].st, L, R); break;
     default: break;
     }

@@ -218,10 +218,16 @@ void filt_set(sfm_filt_t *f, int type, int sub, float cutoff, float reso)
             f->unit = u[kind][four];
             coeff_svf(f, cutoff, reso, (t == FT_LP24 || t == FT_HP24));
         } else {
-            if (sub > ST_MEDIUM)
-                sub = (sub & 1) ? ST_DRIVEN : ST_CLEAN;   /* bp12's Legacy subtypes */
+            int c4 = four;
+            if (t == FT_BP12 && (sub == 3 || sub == 4)) {   /* bp12's Legacy Driven, Clean: BP24's coefficients
+                                                               (Driven, Clean) on the 12 dB unit, as Surge */
+                sub = sub == 3 ? ST_DRIVEN : ST_CLEAN;
+                c4 = 1;
+            } else if (sub > ST_MEDIUM) {
+                sub = (sub & 1) ? ST_DRIVEN : ST_CLEAN;
+            }
             f->unit = sub == ST_CLEAN ? (four ? FU_B24 : FU_B12) : (four ? FU_CFC24 : FU_CFC12);
-            coeff_biquad(f, kind, four, cutoff, reso, sub);
+            coeff_biquad(f, kind, c4, cutoff, reso, sub);
         }
         break;
     }
