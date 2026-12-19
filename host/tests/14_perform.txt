@@ -3,9 +3,9 @@
 # help card (and no octave); GLO: the mixer, again global; FX: the effects, again filter 1; a parameter's overlay on the filter page
 wait 600
 expect page 12
-spin PRESET 52
+spin PRESET 39
 wait 400
-expect patch 52
+expect patch 39
 expect overlay 0
 shot perform.png
 expect m_1 0

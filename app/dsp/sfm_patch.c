@@ -4,6 +4,7 @@
  * compact form a preset is stored in. Surge XT is Copyright 2018-2024 its authors (and 2004-2018 Claes Johanson,
  * Vember Audio), GPL-3.0-or-later. */
 #include "sfm_patch.h"
+#include "sfm_aw.h"
 
 /* ================================================================ names */
 static const char *const g_names[] = {
@@ -649,8 +650,9 @@ void sfm_patch_limits(sfm_patch_t *p)
     }
     for (i = 0; i < 16; i++)
         if ((int)p->v[G_FX + i * FX_N] != 0 && !((int)p->v[G_FX_DISABLE] >> i & 1) &&
-            !sfm_fx_played((int)p->v[G_FX + i * FX_N]))
-            lim |= LIM_FX;              /* an effect SurgeFM does not play yet */
+            (!sfm_fx_played((int)p->v[G_FX + i * FX_N]) ||
+             ((int)p->v[G_FX + i * FX_N] == FXT_AIRWIN && !sfm_aw_known((int)p->v[G_FX + i * FX_N + FX_P0]))))
+            lim |= LIM_FX;              /* an effect SurgeFM does not play yet (or an Airwindows algorithm) */
     if ((int)p->v[G_POLYLIMIT] > 8)
         lim |= 0;                       /* the FM-1 plays 8 voices: not flagged, every patch would be */
     p->limited = (uint16_t)lim;

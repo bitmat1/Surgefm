@@ -21,6 +21,7 @@
  * reverbs share what is left, and a room larger than that plays smaller. */
 #include "sfm_dsp.h"
 #include "sfm.h"
+#include "sfm_aw.h"
 
 #define PI2F 6.28318531f
 #define DB60 0.001f                     /* -60 dB */
@@ -691,20 +692,31 @@ static void dist_run(int s, dist_t *d, float *L, float *R)
     if (ws < 1 || ws > 5)
         ws = 1;
     bq_peak(&d->pre, omega(p[DI_PREF] * (1.0f / 12.0f)), p[DI_PREBW], p[DI_PREG]);
-    bq_lp(&d->prehc, omega(p[DI_PREHC] * (1.0f / 12.0f)), 0.707f);
+    /* Surge runs the feedback, the high cuts and the shaper four times a sample (DistortionEffect.cpp, distortion_OS),
+       the input held; its high cuts are set two octaves down for that. It decimates with two half-rate filters; here
+       the four are averaged (-0.7 dB at 10 kHz, -3 dB at 20 kHz) */
+    bq_lp(&d->prehc, omega(p[DI_PREHC] * (1.0f / 12.0f) - 2.0f), 0.707f);
+    bq_lp(&d->posthc, omega(p[DI_POSTHC] * (1.0f / 12.0f) - 2.0f), 0.707f);
     bq_peak(&d->post, omega(p[DI_POSTF] * (1.0f / 12.0f)), p[DI_POSTBW], p[DI_POSTG]);
-    bq_lp(&d->posthc, omega(p[DI_POSTHC] * (1.0f / 12.0f)), 0.707f);
     bq_block(&d->pre, L, R);
-    for (k = 0; k < BLK; k++) {
-        float l = L[k] * drive + fb * d->L, r = R[k] * drive + fb * d->R;
-        if (!deact(s, DI_PREHC))
-            l = bq_tick(&d->prehc, 0, l), r = bq_tick(&d->prehc, 1, r);
-        d->L = SFM_FAR(ws_tick)(ws, l, 1.0f);
-        d->R = SFM_FAR(ws_tick)(ws, r, 1.0f);
-        l = d->L, r = d->R;
-        if (!deact(s, DI_POSTHC))
-            l = bq_tick(&d->posthc, 0, l), r = bq_tick(&d->posthc, 1, r);
-        L[k] = l, R[k] = r;
+    {
+        int pre = !deact(s, DI_PREHC), post = !deact(s, DI_POSTHC), o;
+        float l = d->L, r = d->R;
+        for (k = 0; k < BLK; k++) {
+            float li = L[k] * drive, ri = R[k] * drive, sl = 0.0f, sr = 0.0f;
+            for (o = 0; o < 4; o++) {
+                l = li + fb * l, r = ri + fb * r;
+                if (pre)
+                    l = bq_tick(&d->prehc, 0, l), r = bq_tick(&d->prehc, 1, r);
+                l = SFM_FAR(ws_tick)(ws, l, 1.0f);
+                r = SFM_FAR(ws_tick)(ws, r, 1.0f);
+                if (post)
+                    l = bq_tick(&d->posthc, 0, l), r = bq_tick(&d->posthc, 1, r);
+                sl += l, sr += r;
+            }
+            L[k] = 0.25f * sl, R[k] = 0.25f * sr;
+        }
+        d->L = l, d->R = r;
     }
     bq_block(&d->post, L, R);
     for (k = 0; k < BLK; k++)
@@ -1523,6 +1535,50 @@ static void wshape_run(int s, wshape_t *w, float *L, float *R)
     mix_block(L, R, wL, wR, p[WV_MIX]);
 }
 
+/* ---------------------------------------------------------------- Airwindows (AirWindowsEffect.cpp; sfm_aw.c)
+ * The algorithm the slot's first parameter names, its state after this header in the arena. As Surge: blocks of 4
+ * samples, each parameter eased toward its value (Surge's lag: from 0 at the start, 0.016 a sub-block), a whole one
+ * given as is (its value over its largest). */
+#define AW_SUB 4
+typedef struct {
+    const sfm_aw_t *a;
+    float lag[FX_N - 2];
+} airwin_t;
+
+static void *airwin_new(int s)
+{
+    const sfm_aw_t *a = sfm_aw_find((int)P(s)[0]);
+    airwin_t *t;
+    if (!a)
+        return 0;
+    t = (airwin_t *)ar_take((uint32_t)sizeof(airwin_t) + a->size);
+    if (t) {
+        t->a = a;
+        a->init(t + 1);
+    }
+    return t;
+}
+
+static void airwin_run(int s, airwin_t *t, float *L, float *R)
+{
+    const float *p = P(s);
+    const sfm_aw_t *a = t->a;
+    float oL[BLK], oR[BLK];
+    int k, i;
+    for (k = 0; k < BLK; k += AW_SUB) {
+        for (i = 0; i < a->np && i < FX_N - 2; i++) {
+            if (i == a->int_p)
+                a->set(t + 1, i, a->int_max > 0 ? f_clamp(p[1 + i], 0.0f, (float)a->int_max) / (float)a->int_max : 0.0f);
+            else
+                a->set(t + 1, i, t->lag[i]);
+            t->lag[i] = t->lag[i] * (1.0f - 0.016f) + f_clamp(p[1 + i], 0.0f, 1.0f) * 0.016f;
+        }
+        a->run(t + 1, L + k, R + k, oL + k, oR + k, AW_SUB);
+    }
+    for (k = 0; k < BLK; k++)
+        L[k] = oL[k], R[k] = oR[k];
+}
+
 /* ---------------------------------------------------------------- slots and routing */
 static int slot_on(int s)
 {
@@ -1559,6 +1615,7 @@ static void *fx_new(int s, int t)
     case FXT_GEQ: st = ar_take(sizeof(geq_t)); break;
     case FXT_WAVESHAPER: st = ar_take(sizeof(wshape_t)); break;
     case FXT_MSTOOL: st = ar_take(sizeof(mstool_t)); break;
+    case FXT_AIRWIN: st = airwin_new(s); break;
     default: break;
     }
     return st;
@@ -1581,9 +1638,10 @@ int fx_layout(int force, uint32_t comb_bytes, void **comb)
     int t[16], need[16];
     for (s = 0; s < 16; s++) {
         t[s] = slot_on(s);
-        need[s] = t[s] == FXT_DELAY ? delay_need(s) : t[s] == FXT_FREQSHIFT ? line_need(P(s)[FS_TIME]) : 0;
-        if (t[s] != sig_types[s] || need[s] > sig_need[s])
-            same = 0;
+        need[s] = t[s] == FXT_DELAY ? delay_need(s) : t[s] == FXT_FREQSHIFT ? line_need(P(s)[FS_TIME]) :
+                  t[s] == FXT_AIRWIN ? (int)P(s)[0] : 0;
+        if (t[s] != sig_types[s] || need[s] > sig_need[s] || (t[s] == FXT_AIRWIN && need[s] != sig_need[s]))
+            same = 0;                   /* (another Airwindows algorithm: its state anew) */
         nrev += t[s] == FXT_REVERB1 || t[s] == FXT_REVERB2;
     }
     if (same)
@@ -1650,6 +1708,7 @@ static void fx_run1(int s, float *L, float *R)
     case FXT_GEQ: geq_run(s, (geq_t *)slot[s].st, L, R); break;
     case FXT_WAVESHAPER: wshape_run(s, (wshape_t *)slot[s].st, L, R); break;
     case FXT_MSTOOL: mstool_run(s, (mstool_t *)slot[s].st, L, R); break;
+    case FXT_AIRWIN: airwin_run(s, (airwin_t *)slot[s].st, L, R); break;
     default: break;
     }
 }

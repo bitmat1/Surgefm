@@ -1,7 +1,7 @@
 # SurgeFM in fm1-base's host simulator: the factory bank, every page drawn, a chord recorded, a patch saved
 # (./build.sh --host && app/build/host/surgefm_host host/tests/1_smoke.txt build/host)
 wait 600
-expect nfactory 64
+expect nfactory 50
 expect page 12
 shot perform.png
 tap HOME
@@ -9,9 +9,9 @@ wait 60
 expect page 0
 expect cat 255
 shot browser.png
-spin PRESET 52
+spin PRESET 39
 wait 400
-expect patch 52
+expect patch 39
 wav init_chord.wav
 key 0 down
 key 4 down
@@ -32,7 +32,7 @@ expect in_view 1
 turn ALGO 1
 wait 100
 expect cat 251
-expect view_n 64
+expect view_n 50
 turn ALGO 1
 wait 100
 expect cat 252
@@ -119,12 +119,12 @@ shot save.png
 tap SAVE
 wait 300
 expect user_saved 1
-expect patch 64
+expect patch 50
 shot saved.png
 reboot
 wait 800
 expect user_saved 1
-expect patch 64
+expect patch 50
 # HOME on the list: the Perform page; again, the list (USER: the saved patch); ALGO on to ALL, a factory patch; a
 # second user patch: the next empty slot (user 2, the same store object as user 1), SAVE again: a favourite; both
 # kept across a reboot
@@ -160,7 +160,7 @@ wait 60
 tap SAVE
 wait 300
 expect user_saved 2
-expect patch 65
+expect patch 51
 expect fav 0
 tap SAVE
 wait 100
@@ -171,17 +171,17 @@ wait 3500
 reboot
 wait 800
 expect user_saved 2
-expect patch 65
+expect patch 51
 expect bank 1
 expect fav 1
 expect page 12
 tap HOME
 wait 60
 expect cat 255
-expect view_n 66
+expect view_n 52
 turn PRESET -1
 wait 200
-expect patch 64
+expect patch 50
 shot user1_again.png
 turn ALGO 1
 wait 100
@@ -191,7 +191,7 @@ turn ALGO 1
 wait 100
 expect cat 253
 expect view_n 1
-expect patch 65
+expect patch 51
 shot fav_cat.png
 turn ALGO 1
 wait 100

@@ -3,9 +3,9 @@
 # the step's note and moves on, K2 the step's type, K3 the length, PLAY starts and stops it. The LFO page: LFO 1 made
 # a step sequencer by its shape, its fifth row its steps (K2 a step's value, K1 the next step, K4 the loop's end).
 wait 600
-spin PRESET 52
+spin PRESET 39
 wait 400
-expect patch 52
+expect patch 39
 tap EDIT
 wait 60
 expect page 8

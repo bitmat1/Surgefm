@@ -262,6 +262,51 @@ Measured on the FM-1 (8 keys; render = the first core with its wait; `build/comp
 Not done: wavetable (3-5 %) and Classic (8.7 % on FiltMod) have no such loops yet; the effects at half rate, one
 scene and a 22 kHz mode stay untried (their sound changes).
 
+**Phase 7, step 1: the effects SurgeFM doesn't play, costed (2026-12-19).** Patches of Surge's 3,563 that use each
+(Airwindows by algorithm, its stored id read as Surge's registry: 1,025 uses of 60 algorithms); RAM from Surge's
+buffers (Airwindows' are doubles, kept as float or int16 here); CPU estimated from phase 6's costs (some 11 cycles a
+float operation, 1 % of a block about 80 cycles a sample), not measured. What is free: the effects run on the second
+core, beside half the voices; the arena's 254 KB less a patch's wavetables (up to 128 KB).
+
+| Effect | Patches | RAM | CPU (estimate) | Fits? |
+| --- | ---: | --- | --- | --- |
+| Airwindows, the small ones: Logical4 115, Capacitor 75, ToTape6 54, Mojo 34, NCSeventeen 29, Drive 28, DeRez2 25, IronOxide5 20, Air 18, DrumSlam 17, BitGlitter 16, Point 15, Pressure4 14, ButterComp2 14, Density 14, ToVinyl4 13, GrooveWear 10, BussColors4 9, Focus 8 | 528 uses | under 1 KB each (Logical4 24 KB) | 2-8 % each | **as it is**, in float (each checked against Surge: Airwindows is written in double) |
+| Resonator | 114 | small | 3 filters x 2 channels at 2x: ~8-12 % | **as it is** (SurgeFM's own filters) |
+| Treemonster | 24 | small | ~3-5 % | **as it is** |
+| Combulator | 105 | 3 combs x 2 channels, ~100 KB as int16 | ~15-20 % at 2x | **cut down**: int16 lines, in the arena |
+| Airwindows reverbs: Galactic 205, PocketVerbs 51, Chamber 19, MatrixVerb 19, BrightAmbience2 27, Verbity 7, Melt 13, Compresaturator 22, Pop 20, ADClip7 10, StarChild 10 | 403 uses | Galactic 132 K values (264 KB as int16), PocketVerbs 946 K | 5-15 % | the small ones (Compresaturator, Pop, ADClip7: 40-90 KB as float, less as int16) **as they are**; the reverbs only **cut down** (shorter lines: they sound smaller) |
+| Nimbus (Clouds) | 134 | 118 KB + 64 KB | heavy: ~40-80 % | **perhaps, cut down** (fewer grains); last |
+| Tape | 55 | small | its hysteresis oversampled: ~30 %+ | **cut down** (1x, RK2) |
+| Ensemble (BBD) | 50 | small | its BBD filters: ~30 %+ | **cut down** (a simpler BBD: it sounds different) |
+| Spring reverb | 31 | ~30 KB | ~15-20 % | **as it is**, probably |
+| Neuron | 20 | ~20 KB | ~5-8 % | **as it is** |
+| Bonsai | 8 | small | ~10 % | **as it is** |
+| Exciter, CHOW | 9, 3 | small | ~2-5 % | **as they are** |
+| Floaty delay | 0 | ~100 KB | ~5 % | as it is, but no patch uses it |
+| Convolution | 3 | its impulse files | heavy | **no** |
+
+Proposed order (by patches won for the work): 1. the small Airwindows (half of all Airwindows uses; one shared
+framework, each algorithm a few hundred lines), 2. Resonator and Treemonster, 3. Combulator, 4. the small Airwindows
+with buffers, 5. Neuron, Spring, Bonsai, Exciter, CHOW, 6. the Airwindows reverbs cut down, 7. Tape and Ensemble cut
+down, 8. Nimbus. Each is measured on the FM-1 as it lands.
+
+**Phase 7, step 3: the small Airwindows built (2026-12-19).** 18 algorithms (BussColors4 left out: its convolutions
+are 20 KB of code, for 9 patches), 509 of Surge's patch uses: `app/tools/airwin_port.py` translates Surge's
+`libs/airwindows` sources to float C (`app/dsp/sfm_aw.c`, `sfm_aw.h`): each one's state as a struct (double as
+float), its constructor, setParameter and processReplacing, the maths through `fmath.h`; its quantisers that step one
+step at a time (BitGlitter, DeRez2: up to 600 a sample) as one division. The slot (`sfm_fx.c` `airwin_run`): Surge's
+`AirWindowsEffect.cpp`: blocks of 4, each parameter eased from 0 (Surge's lag, 0.016 a sub-block), a whole one as
+is. The FX page names the algorithm and its parameters (Surge's names; another algorithm takes its own start
+values, `ui.c` `aw_defaults`); a patch naming one not ported is LIMITED and the slot passes its sound through.
+Against Surge (`fx_aw_*` test presets: each algorithm with its parameters at 0.7): within 0.6 dB of level, log-mel
+within 1.5 dB beyond Surge's own spread, but for the soft passage of DrumSlam (3.2) and Density (3.0), both
+saturators. `fx_test`: no NaN in 50 random settings each. On the FM-1 (3 keys, the second core's load less a patch
+without it, about): Point, Capacitor, Drive, ButterComp2, Mojo, Pressure4 0-2 %; BitGlitter, Focus, DrumSlam, Air,
+DeRez2 5-6 %; Density, NC-17, IronOxide5 11-14 %; Logical4, ToVinyl4, ToTape6, GrooveWear 21-24 %. No overloads.
+Flash: the image 575,108 B, 6.4 KB left; then FM2/FM3's loops cut from 16 to 4 (FM from another oscillator and the
+stereo copy always run: a multiply-add a sample; 5.9 KB) and the bank to 50 patches: 566,708 B, **14.9 KB left**.
+Distortion (5.6 dB louder than Surge with feedback) now runs four times a sample as Surge's does: within 0.7 dB.
+
 ## 5. Open questions
 
 - **CPU.** On a Mac, a factory patch's three-note chord takes 0.4 % of real time on average and 2.2 % at most. The

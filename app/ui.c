@@ -348,6 +348,21 @@ static void fx_defaults(int type_id, int t)
     }
 }
 
+/* an Airwindows algorithm's own start values, as Surge gives a newly picked one (its constructor's) */
+static void aw_defaults(int type_id, int algo)
+{
+    const sfm_aw_t *a = sfm_aw_find(algo);
+    int k;
+    sfm_patch.v[type_id + FX_P0] = (float)algo;
+    for (k = 1; k < 12; k++) {
+        float d = a && k - 1 < a->np ? a->def[k - 1] : 0.0f;
+        if (a && k - 1 == a->int_p)
+            d = (float)(int)(d * (float)a->int_max + 0.5f);
+        sfm_patch.v[type_id + FX_P0 + k] = d, sfm_patch.fl[type_id + FX_P0 + k] = 0, sfm_patch.dt[type_id + FX_P0 + k] = 0;
+    }
+    sfm_edited();
+}
+
 /* the name of a patch that uses the table like w (the playing bank's first, else a user slot's), "" none */
 static const char *wt_user_name(const sfm_wt_t *w)
 {
@@ -483,6 +498,8 @@ static int hidden(int id, float v)
     int i = id >= SC_A && id < SFM_NP ? (id - SC_A) % S_N : -1;
     if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
         return (int)v != FXT_OFF && !sfm_fx_played((int)v);
+    if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_P0 && (int)sfm_patch.v[id - FX_P0 + FX_TYPE] == FXT_AIRWIN)
+        return !sfm_aw_known((int)v);   /* an Airwindows algorithm not ported */
     if (i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_P0 && (int)*pv(id - O_P0 + O_TYPE) == OT_ALIAS)
         return (int)v == 9;             /* Alias's AUDIO IN wave */
     return i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_TYPE && (int)v == OT_AUDIOIN;
@@ -528,8 +545,18 @@ static void edit(int e, int32_t d, float sp)
         return;
     }
     if (v != sfm_patch.v[id]) {
-        if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
+        if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE) {
             fx_defaults(id, (int)v);    /* a new effect: Surge's defaults for it */
+            if ((int)v == FXT_AIRWIN) { /* (Airwindows: the first algorithm SurgeFM plays) */
+                int i, lo = 999;
+                for (i = 0; i < sfm_aw_n; i++)
+                    lo = sfm_aw_algos[i].id < lo ? sfm_aw_algos[i].id : lo;
+                aw_defaults(id, lo);
+            }
+        }
+        if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_P0 &&
+            (int)sfm_patch.v[id - FX_P0 + FX_TYPE] == FXT_AIRWIN)
+            aw_defaults(id - FX_P0 + FX_TYPE, (int)v);   /* another algorithm: its own start values */
         if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
             ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && (int)v == OT_STRING && (int)sfm_patch.v[id] != OT_STRING) {
             static const float sd[7] = {0.0f, 1.0f, 0.95f, 0.95f, 0.1f, 0.0f, 0.0f};
@@ -1206,11 +1233,15 @@ static void input(void)
         ui.hold_btn = B_SEL, ui.hold_at = now, ui.hold_pg = ui.page, ui.hold_sub = ui.sub[PG_OSC];
     if (press & 1u << B_REC) {          /* modulation: on, with the source on screen armed; off */
         ui.mod_on = !ui.mod_on;
-        if (ui.mod_on) {
+        if (ui.mod_on && ui.page == PG_PERF) {   /* macro learn: a macro's knob picks it, a target's knob its depth */
+            app_say("MACRO LEARN", "TURN A MACRO'S KNOB");
+        } else if (ui.mod_on) {
             char t[24];
             mod_arm();
             src_name(t, ui.mod_src);
             app_say("MOD: K1-K4 SET DEPTH", t);
+        } else {
+            app_say("MODULATION OFF", "");
         }
         ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
     }
@@ -1378,6 +1409,11 @@ static void input(void)
                 browse(d);
             else
                 list_edit(j);
+        } else if (ui.page == PG_PERF && ui.mod_on) {   /* macro learn: this macro armed, its value kept */
+            char t[24];
+            ui.mod_src = MS_CTRL1 + j + 4 * ui.mbank;
+            app_say(macro_name(j + 4 * ui.mbank, t), "ARMED: TURN A TARGET");
+            ui.dirty_main = ui.dirty_foot = 1;
         } else if (ui.page == PG_PERF) {
             macro_edit(j, d, knob_speed(EN_K1 + j, d));
         } else if (ui.page == PG_SAVE) {
@@ -1876,7 +1912,7 @@ static const char *const HELP[NB][4] = {
     [B_ARP] = {"ARPEGGIATOR", "PLAYS THE KEYS HELD IN", "TURN. ITS SETTINGS ARE", "KEPT, NOT IN THE PATCH."},
     [B_SEQ] = {"NOTE SEQUENCER, 64 STEPS", "KEYS: A NOTE. SEQ AGAIN: A REST", "K1 STEP  K2 TYPE", "K3 LENGTH  K4 RATE"},
     [B_PLAY] = {"PLAY", "STARTS THE NOTE", "SEQUENCER; AGAIN STOPS.", "(SEL HELD: SCENE A / B)"},
-    [B_REC] = {"MODULATION", "ARMS THE SOURCE SHOWN:", "K1-K4 SET ITS DEPTH.", "ALGO: ANOTHER SOURCE."},
+    [B_REC] = {"MODULATION", "ARMS THE SOURCE SHOWN, K1-K4", "ITS DEPTH; ALGO ANOTHER. ON", "PERFORM: A MACRO'S KNOB."},
 };
 
 static void draw_help(void)
@@ -2626,6 +2662,8 @@ int app_expect(const char *what, int *got)
         *got = ui.scene;
     } else if (ui_eq(what, "row")) {        /* the page's row (SELECT) */
         *got = ui.row[ui.page];
+    } else if (ui_eq(what, "armed")) {      /* the source REC arms (MS_*) */
+        *got = ui.mod_src;
     } else if (ui_eq(what, "mod_src")) {    /* the routing chosen: its source (MS_*), -1 none */
         int *l = mod_l;
         int n = mods_list(l);

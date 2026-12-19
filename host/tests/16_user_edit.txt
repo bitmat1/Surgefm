@@ -25,7 +25,7 @@ wait 100
 expect cat 252
 turn PRESET 1
 wait 400
-expect patch 64
+expect patch 50
 turn K3 3 30
 wait 100
 expect user_saved 0
@@ -34,12 +34,12 @@ wait 400
 turn K3 1
 wait 400
 expect user_saved 1
-expect patch 64
+expect patch 50
 shot user_pasted.png
 reboot
 wait 800
 expect user_saved 1
-expect patch 64
+expect patch 50
 tap HOME
 wait 100
 expect page 0

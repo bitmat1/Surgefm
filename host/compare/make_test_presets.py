@@ -95,7 +95,26 @@ def variants():
     for t in ("delay", "reverb1", "reverb2", "chorus", "phaser", "flanger", "distortion", "eq", "rotary",
               "freqshift", "conditioner", "ringmod", "geq", "waveshaper"):
         v += [("fx_" + t, [(["fx", 0, "type"], float(FX[t]))])]
+    for name, sid, n in airwindows():   # each Airwindows algorithm SurgeFM plays, its parameters at 0.7
+        v += [("fx_aw_" + name.lower(), [(["fx", 0, "type"], 14.0), (["fx", 0, "p", 0], float(sid))] +
+               [(["fx", 0, "p", i + 1], 0.7) for i in range(n)])]
     return v
+
+
+def airwindows():
+    """(name, Surge's id, its parameters) of each algorithm app/tools/airwin_port.py ports"""
+    import re
+    src = "build/surge/libs/airwindows/src/"
+    reg = open(src + "AirWinBaseClass_pluginRegistry.cpp").read()
+    reg = reg[reg.index("std::string gnPitch"):]
+    names = [n.split("::")[0] for n in re.findall(r"reg\.emplace_back\(create<([\w:]+)>, id\+\+", reg)]
+    port = open("app/tools/airwin_port.py").read()
+    algos = re.findall(r'"(\w+)"', port[port.index("ALGOS = ["):port.index("]", port.index("ALGOS = ["))])
+    out = []
+    for a in algos:
+        h = open(src + a + ".h").read()
+        out.append((a, names.index(a), int(re.search(r"kNumParameters\s*=\s*(\d+)", h).group(1))))
+    return out
 
 
 def param(patch, path):
@@ -113,9 +132,9 @@ def main(out):
         for _ in range(4):
             s.process()
         patch = s.getPatch()
-        for first in (True, False):     # types first: a new type sets its own parameters' defaults as the engine runs
-            for path, val in sets:
-                if (path[-1] == "type") == first:
+        for stage in (0, 1, 2):         # types first: a new type sets its own parameters' defaults as the engine runs;
+            for path, val in sets:      # then an effect's first parameter (Airwindows: its algorithm, its defaults)
+                if (0 if path[-1] == "type" else 1 if path[-2:] == ["fx", 0][:0] + ["p", 0] else 2) == stage:
                     if val == "on":     # (a deactivatable parameter turned on, an extendable one extended)
                         s.setDeactivated(param(patch, path), False)
                     elif val == "ext":

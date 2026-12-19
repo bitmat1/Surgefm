@@ -1,0 +1,32 @@
+# Macro learn: REC on the Perform page, a macro's knob (K2: macro 2) arms it and keeps its value; then filter 1's
+# cutoff (FX twice, K3) gets a routing from macro 2; REC again: off
+wait 600
+expect page 12
+expect nmod 7
+tap REC
+wait 60
+expect mod_on 1
+shot learn_rec.png
+turn K2 3
+wait 60
+expect m_2 0
+shot learn_armed.png
+tap FX
+wait 60
+tap FX
+wait 100
+expect armed 8
+expect nmod 7
+turn K3 6
+wait 100
+expect nmod 8
+shot learn_target.png
+tap REC
+wait 60
+expect mod_on 0
+tap HOME
+wait 60
+tap HOME
+wait 100
+expect page 12
+shot learn_perform.png

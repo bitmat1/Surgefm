@@ -756,7 +756,7 @@ F_AI float sin_tab(float t)
  * constants, the state in locals (phase 6: the FM-1 pays for each test in its loop, and for each reload) */
 F_AI void fm_loop(sfm_osc_t *o, sfm_uni_t *u, float r1, float r2, float r3, float d1, float d2, float d3, float phoff,
                   float fbv, float fmd, float om0, float dom, const float *fm, float *L, float *R, const int F3,
-                  const int FI, const int ST, const int MO)
+                  const int MO)
 {
     float p1 = o->ph_rm1, p2 = o->ph_rm2, p3 = o->ph_am, ph = u->ph, last = u->last, last2 = u->last2;
     int k;
@@ -776,8 +776,7 @@ F_AI void fm_loop(sfm_osc_t *o, sfm_uni_t *u, float r1, float r2, float r3, floa
                 p3 -= PI2;
             x += d3 * sin_tab(p3 * (1.0f / PI2));
         }
-        if (FI)
-            x += fmd * fm[k];
+        x += fmd * fm[k];
         last2 = last;
         y = sin_tab(x * (1.0f / PI2));
         last = y;
@@ -785,8 +784,7 @@ F_AI void fm_loop(sfm_osc_t *o, sfm_uni_t *u, float r1, float r2, float r3, floa
         if (ph > PI2)
             ph -= PI2;
         L[k] += y;
-        if (ST)
-            R[k] += y;
+        R[k] += y;
     }
     o->ph_rm1 = p1, o->ph_rm2 = p2, o->ph_am = p3, u->ph = ph, u->last = last, u->last2 = last2;
 }
@@ -821,10 +819,19 @@ __attribute__((noinline)) static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float p
     }
     fbv = ext(q.p[O_P6], q.fl[O_P6] & PF_EXT, 4.0f);
     fmd = 32.0f * F_PI * fmdepth * fmdepth * fmdepth;
-    c = (o->type == OT_FM3 ? 8 : 0) | (fm ? 4 : 0) | (stereo ? 2 : 0) | (q.dt[O_P6] != 0 ? 1 : 0);
-#define FL(c) case c: fm_loop(o, u, r1, r2, r3, d1, d2, d3, phoff, fbv, fmd, om0, dom, fm, L, R, (c) >> 3, ((c) >> 2) & 1, \
-                              ((c) >> 1) & 1, (c) & 1); break;
-    switch (c) { FL(0) FL(1) FL(2) FL(3) FL(4) FL(5) FL(6) FL(7) FL(8) FL(9) FL(10) FL(11) FL(12) FL(13) FL(14) FL(15) }
+    /* (FM from another oscillator and the stereo copy cost a multiply-add each a sample, far less than the flash of a
+       loop for each: one loop for each of FM2/FM3 and feedback's two kinds) */
+    {
+        static const float zero[BLK];
+        static float dump[BLK];
+        const float *f = fm ? fm : zero;
+        float *r = stereo ? R : dump;
+        if (!fm)
+            fmd = 0.0f;
+        c = (o->type == OT_FM3 ? 2 : 0) | (q.dt[O_P6] != 0 ? 1 : 0);
+#define FL(c) case c: fm_loop(o, u, r1, r2, r3, d1, d2, d3, phoff, fbv, fmd, om0, dom, f, L, r, (c) >> 1, (c) & 1); break;
+        switch (c) { FL(0) FL(1) FL(2) FL(3) }
+    }
 #undef FL
 }
 

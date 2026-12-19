@@ -33,6 +33,7 @@
 #include "dsp/sfm_dsp.h"
 #include "dsp/sfm_fxp.h"
 #include "dsp/sfm_fxw.h"
+#include "dsp/sfm_aw.h"
 #include "dsp/fmath.h"
 #include "par.h"
 

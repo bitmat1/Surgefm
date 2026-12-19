@@ -221,8 +221,8 @@ sysex F07D53460250754500470049004B2F004E0052005700575C0060006500683F0069006A0069
 sysex F07D534603F7
 sysex F07D534607F7
 wait 300
-expect nfactory 67
-expect patch 64
+expect nfactory 53
+expect patch 50
 wav bank_wt.wav
 key 12 down
 wait 800
@@ -240,7 +240,7 @@ wait 60
 shot bank_wt_browse.png
 turn PRESET 2
 wait 300
-expect patch 66
+expect patch 52
 tap GLO
 wait 60
 tap GLO
@@ -251,4 +251,4 @@ wait 100
 shot bank_wt_osc3.png
 sysex F07D534608F7
 wait 300
-expect nfactory 64
+expect nfactory 50

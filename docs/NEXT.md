@@ -51,6 +51,11 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
   loops (a sine table for FM), C the filter block's other routings over whole blocks. Pad 6 6 voices to 8, FiltMod 4
   to 8, Quantization Choice 4 to 5 (`PLAN.md`). Window and the filters render the same, bit for bit; FM2/FM3 differ by
   -59 dB. Ask the owner whether FM patches sound the same and how many notes the heavy pads now hold.
+- **2026-12-19, installed, not yet tried by the owner:** macro learn (REC on Perform, a macro's knob, then a target's
+  knob), the 50-patch bank, Distortion run four times a sample, FM2/FM3 with 4 loops (should sound the same).
+- **Phase 7: the small Airwindows** (2026-12-19; installed, not yet heard by the owner): 18 algorithms (`sfm_aw.c`
+  from `app/tools/airwin_port.py`), measured on the FM-1 (`PLAN.md`). Ask the owner to try a patch with Airwindows
+  (the FX page: ALGORITHM and its parameters). Flash is nearly full (6.4 KB): Resonator and Treemonster need room.
 - **User presets on the browser** (not yet tried on the FM-1): K2 copy, K3 paste, K4 delete, a second turn confirms.
 
 **Rules for every phase**

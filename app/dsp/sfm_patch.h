@@ -31,7 +31,7 @@ enum { FXT_OFF, FXT_DELAY, FXT_REVERB1, FXT_PHASER, FXT_ROTARY, FXT_DIST, FXT_EQ
 static inline int sfm_fx_played(int t)
 {
     return (t >= FXT_DELAY && t <= FXT_CHORUS) || t == FXT_REVERB2 || t == FXT_FLANGER || t == FXT_RINGMOD ||
-           t == FXT_GEQ || t == FXT_WAVESHAPER || t == FXT_MSTOOL;
+           t == FXT_GEQ || t == FXT_WAVESHAPER || t == FXT_MSTOOL || t == FXT_AIRWIN;
 }
 enum { SM_SINGLE, SM_SPLIT, SM_DUAL, SM_CHSPLIT };
 

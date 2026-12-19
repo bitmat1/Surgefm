@@ -301,7 +301,7 @@ static par_t par_scene(const float *sc, int i)
  * one's twelve parameters, in Surge's units */
 static const char *const N_FXT[] = {"OFF", "DELAY", "REVERB 1", "PHASER", "ROTARY", "DISTORTION", "EQ", "FREQ SHIFT",
                                     "CONDITIONER", "CHORUS", "-", "REVERB 2", "FLANGER", "RING MOD",
-                                    "AIRWINDOWS*", "NEURON*", "GRAPHIC EQ", "RESONATOR*", "CHOW*", "EXCITER*",
+                                    "AIRWINDOWS", "NEURON*", "GRAPHIC EQ", "RESONATOR*", "CHOW*", "EXCITER*",
                                     "ENSEMBLE*", "COMBULATOR*", "NIMBUS*", "TAPE*", "TREEMONSTER*", "WAVESHAPER",
                                     "MS TOOL", "SPRING VERB*", "BONSAI*", "-", "FLOATY DLY*", "CONVOLUTION*"};
 #define NFXT ((int)(sizeof N_FXT / sizeof N_FXT[0]))
@@ -378,6 +378,18 @@ static par_t par_fx(int i)              /* G_FX + slot * FX_N + k */
     par_t p = {"-", 0, 1, FM_PCT, 0, 0};
     if (k == FX_TYPE) {
         p.name = "TYPE", p.hi = (float)(NFXT - 1), p.fmt = FM_LIST, p.n = NFXT, p.names = N_FXT;
+        return p;
+    }
+    if (t == FXT_AIRWIN) {              /* its algorithm, then that one's own parameters (sfm_aw.c) */
+        const sfm_aw_t *a = sfm_aw_find((int)sfm_patch.v[G_FX + s * FX_N + FX_P0]);
+        if (k == FX_P0) {
+            p.name = "ALGORITHM", p.hi = (float)(SFM_AW_IDS - 1), p.fmt = FM_LIST, p.n = SFM_AW_IDS;
+            p.names = sfm_aw_names;
+        } else if (a && k - FX_P0 - 1 < a->np) {
+            p.name = a->pn[k - FX_P0 - 1];
+            if (k - FX_P0 - 1 == a->int_p)
+                p.hi = (float)a->int_max, p.fmt = FM_INT;
+        }
         return p;
     }
     if (t < 0 || t >= FXT_N || !FXP[t][k - 1].name)

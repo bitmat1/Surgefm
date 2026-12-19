@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include "sfm.h"
 #include "sfm_patch.h"
+#include "sfm_aw.h"
 static uint8_t ar[SFM_ARENA_BYTES]; static sfm_patch_t pa; static int32_t lr[2*44100*3];
 static const int T[] = {FXT_ROTARY, FXT_FREQSHIFT, FXT_REVERB2, FXT_FLANGER, FXT_RINGMOD, FXT_GEQ, FXT_WAVESHAPER, FXT_MSTOOL};
 static const char *N[] = {"rotary","freqshift","reverb2","flanger","ringmod","geq","waveshaper","mstool"};
@@ -27,4 +28,10 @@ int main(void){ sfm_init(ar,sizeof ar); double pk,s0,s1; int bad;
  for(int e=0;e<8;e++){ setup(e,0); double e1=run(&pk,&bad,&s1); int nan=bad; double pk0=pk;
   int worst=0; double wpk=0; for(int r=0;r<200;r++){ setup(e,1); double x=run(&pk,&bad,&s0); (void)x; if(bad) worst++; if(pk>wpk) wpk=pk; }
   printf("%-11s change %+6.1f dB, peak %.2f, nan %d, cost %+.1f ms/2s (%.1f%% of a core) | 200 random: %d with nan, worst peak %.2f\n",
-   N[e],10*log10((e1+1e-12)/(e0+1e-12)),pk0,nan,(s1-s0)*1000,(s1-s0)/2*100,worst,wpk); }}
+   N[e],10*log10((e1+1e-12)/(e0+1e-12)),pk0,nan,(s1-s0)*1000,(s1-s0)/2*100,worst,wpk); }
+ /* Airwindows: each algorithm at 0.7, then 50 random settings (0..1, a whole parameter 0..its largest) */
+ for(int a=0;a<sfm_aw_n;a++){ const sfm_aw_t *w=&sfm_aw_algos[a]; int worst=0; double wpk=0, e1;
+  for(int r=0;r<=50;r++){ sfm_patch_init(&pa); pa.v[G_FX+6*FX_N]=FXT_AIRWIN; pa.v[G_FX+6*FX_N+1]=w->id;
+   for(int k=0;k<w->np;k++){ float v=r? rand()/(float)RAND_MAX : 0.7f; pa.v[G_FX+6*FX_N+2+k]= k==w->int_p? (float)(int)(v*w->int_max+0.5f) : v; }
+   double x=run(&pk,&bad,&s1); if(!r){ e1=x; printf("aw %-3d %5u B change %+6.1f dB, peak %.2f, nan %d, cost %.1f%% of a core",w->id,w->size,10*log10((e1+1e-12)/(e0+1e-12)),pk,bad,(s1-s0)/2*100);} else { if(bad) worst++; if(pk>wpk) wpk=pk; } }
+  printf(" | 50 random: %d with nan, worst peak %.2f\n",worst,wpk); }}
