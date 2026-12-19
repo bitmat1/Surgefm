@@ -1,0 +1,28 @@
+# LFO SYNC: LFO page row 2's fourth knob turns the rate's tempo sync on (the rate snaps to a note: 1 Hz is 1/2 at
+# 120 BPM); RATE then steps through notes, dotted and triplet; anticlockwise SYNC off (the rate kept, in Hz)
+wait 200
+tap LFO
+wait 60
+turn SELECT 1
+wait 60
+shot lfo_sync_off.png
+turn K4 1 120
+wait 60
+shot lfo_sync_on.png
+turn SELECT 3
+wait 60
+shot lfo_rate_note.png
+turn K2 1 120
+wait 60
+shot lfo_rate_up1.png
+turn K2 1 120
+wait 60
+shot lfo_rate_up2.png
+turn K2 -4 120
+wait 60
+shot lfo_rate_down.png
+turn SELECT 1
+wait 60
+turn K4 -1 120
+wait 60
+shot lfo_sync_off2.png

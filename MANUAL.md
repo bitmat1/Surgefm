@@ -74,6 +74,12 @@ glide and effects (delay times, chorus, phaser and flanger rates, as in Surge) a
 the GLO page's sixth row too. While the MIDI clock sets the tempo, TEMPO shows EXT and the clock's tempo, and the ARP
 page shows "MIDI" beside it. A tempo-synced delay has room for tempos down to 60 BPM; slower, it stops at that length.
 
+**LFO SYNC** (the LFO page's second row, K4) ties an LFO's RATE to the tempo, as Surge's Tempo Sync does. On, RATE
+shows a note value (1/4, 1/8 DOT for dotted, 1/16 TRIP for triplet, 1/1 a bar of 4/4, 2/1 two) and steps from one to
+the next; the rate snaps to the nearest when you switch it on. Off, RATE is in Hz again. The LFO's TRIGGER (FREERUN,
+KEYTRIG, RANDOM) is separate: a synced FREERUN LFO keeps the tempo but is not lined up with the beat. Any other time a
+patch has synced in Surge (an envelope stage, glide, a delay time) shows as a note value too.
+
 ## Effects (ARP, then ARP again)
 
 Press **ARP** twice for Surge's effect slots, shown as a grid: inserts for scene A and B, sends, and global effects.

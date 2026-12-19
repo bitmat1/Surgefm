@@ -5,6 +5,7 @@
 #define GLB(i) (0x4000 | (i))           /* a global parameter (else a scene's, by its number in the scene) */
 #define ARPE(i) (0x2000 | (i))          /* an arpeggiator setting (par.h ID_ARP) */
 #define WTE(o) (0x1000 | (o))           /* a Wavetable oscillator's TABLE (par.h ID_WT) */
+#define TSE(i) (0x0800 | (i))           /* SYNC: the tempo sync of the scene's parameter i (par.h ID_TS) */
 #define NONE_ (-1)
 #define MAXROWS 6
 
@@ -101,11 +102,12 @@ static rows_t page_rows(int pg, int sub)
     }
     case PG_LFO: {
         int b = S_LFO + sub * L_N;
-        static const int8_t l[4][4] = {{L_SHAPE, L_RATE, L_MAG, L_DEFORM}, {L_PHASE, L_TRIG, L_UNI, -1},
+        static const int8_t l[4][4] = {{L_SHAPE, L_RATE, L_MAG, L_DEFORM}, {L_PHASE, L_TRIG, L_UNI, -2},
                                        {L_DELAY, L_ATTACK, L_HOLD, L_DECAY}, {L_SUSTAIN, L_RELEASE, -1, -1}};
         for (i = 0; i < 4; i++)
             for (j = 0; j < 4; j++)
-                r.p[i][j] = l[i][j] < 0 ? NONE_ : (int16_t)(b + l[i][j]);
+                r.p[i][j] = l[i][j] == -2 ? (int16_t)TSE(b + L_RATE)   /* SYNC: the rate's tempo sync */
+                            : l[i][j] < 0 ? NONE_ : (int16_t)(b + l[i][j]);
         r.rows = (int)sfm_patch.v[SFM_SC(ui.scene) + b + L_SHAPE] == LT_STEPSEQ ? 5 : 4;   /* the fifth: its steps */
         break;
     }
@@ -157,6 +159,8 @@ static int entry_id(int e)
         return ID_ARP + (e & 0xFF);
     if (e & 0x1000)
         return ID_WT + (e & 3);
+    if (e & 0x0800)
+        return ID_TS + SFM_SC(ui.scene) + (e & 0x7FF);
     return SFM_SC(ui.scene) + e;
 }
 
@@ -209,6 +213,46 @@ static char *put_fix(char *d, float v, int dec)
         *d = 0;
     }
     return d;
+}
+
+/* Surge's Parameter::tempoSyncNotationValue (f: log2 of the time in half notes at 120 BPM): "1/4", "1/8 DOT",
+ * "1/16 TRIP", "1/1" (whole), "2/1" (double whole), "3/1", "3/1 TRIP" (Surge's "3 whole triplets") */
+static void ts_note(char *d, float f)
+{
+    float a = (float)(int)f, b = f - a, q, n;
+    int t;                              /* 0 note, 1 triplet, 2 dotted */
+    if (b >= 0.0f)
+        b -= 1.0f, a += 1.0f;
+    if (f >= 1.0f) {
+        q = f_exp2(f - 1.0f), n = 1.0f;
+        if (q >= 3.0f) {
+            if (f_abs(q - f_floor(q + 0.01f)) < 0.01f)
+                put(put_int(d, (int32_t)f_floor(q + 0.01f)), "/1");
+            else
+                put(put_int(d, (int32_t)f_floor(q * 1.5f + 0.02f)), "/1 TRIP");
+            return;
+        }
+        if (q >= 2.0f)
+            n = 2.0f, q *= 0.5f;
+        t = q < 1.3f ? 0 : q < 1.4f ? 1 : 2;
+        if (t == 1) {
+            if (n == 1.0f)
+                n = 2.0f;
+            else {
+                put(put_int(d, (int32_t)f_floor(f_exp2(f - 1.0f) * 1.5f + 0.02f)), "/1 TRIP");
+                return;
+            }
+        }
+        d = put(put_int(d, (int32_t)n), "/1");
+    } else {
+        float dv = f_exp2(2.0f - a);
+        q = f_exp2(b + 1.0f);
+        t = q < 1.3f ? 0 : q < 1.4f ? 1 : 2;
+        if (t == 1)
+            dv *= 0.5f;
+        d = dv <= 1.0f ? put(d, "1/1") : put_int(put(d, "1/"), (int32_t)(dv + 0.5f));
+    }
+    put(d, t == 1 ? " TRIP" : t == 2 ? " DOT" : "");
 }
 
 static void fmt_val(char *d, const par_t *p, float v)
@@ -280,6 +324,9 @@ static void fmt_val(char *d, const par_t *p, float v)
         put(put_fix(d, hz, hz < 10.0f ? 2 : 1), " HZ");
         break;
     }
+    case FM_TSR: case FM_TST:           /* a note value, as Surge's Parameter::tempoSyncNotationValue */
+        ts_note(d, p->fmt == FM_TSR ? -v : v);
+        break;
     case FM_KEY: {
         static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         int k = (int)(v + 0.5f);
@@ -408,7 +455,7 @@ static struct {
     int on, sc, o, at;                  /* a pick waiting: place at for scene sc's oscillator o */
     uint32_t due;
 } wtp;
-static float wt_v;
+static float wt_v, ts_v;
 
 static int wt_count(void) { return -1 - wt_walk(-1, 0, 0); }
 
@@ -500,7 +547,34 @@ static float *pv(int id)
         wt_v = a < 0 ? 0.0f : (float)a;
         return &wt_v;
     }
+    if (id >= ID_TS) {                  /* SYNC: on or off */
+        ts_v = (sfm_patch.fl[id - ID_TS] & PF_TSYNC) ? 1.0f : 0.0f;
+        return &ts_v;
+    }
     return id >= ID_ARP ? &arp_v[id - ID_ARP] : &sfm_patch.v[id];
+}
+
+/* Surge's tempo-synced values (Parameter::bound_value): whole octaves, each also dotted (x 1.5) and triplet (x 4/3);
+ * k counts them, three an octave */
+#define TS_TRIP 0.4150375f              /* log2(4/3) */
+#define TS_DOT 0.5849625f               /* log2(1.5) */
+static int ts_index(float v)
+{
+    float a = f_floor(v), b = f_exp2(v - a);
+    return 3 * (int)a + (b > 1.41f ? 2 : b > 1.167f ? 1 : 0);
+}
+static float ts_value(int k)
+{
+    int a = k >= 0 ? k / 3 : -((-k + 2) / 3), r = k - 3 * a;
+    return (float)a + (r == 2 ? TS_DOT : r == 1 ? TS_TRIP : 0.0f);
+}
+/* a parameter's tempo sync on or off; on, its value snaps to a note as Surge's does */
+static void ts_set(int id, int on)
+{
+    if (on)
+        sfm_patch.fl[id] |= PF_TSYNC, sfm_patch.v[id] = ts_value(ts_index(sfm_patch.v[id]));
+    else
+        sfm_patch.fl[id] &= (uint8_t)~PF_TSYNC;
 }
 
 /* choices left out of a list: the Audio In oscillator (the FM-1 has no input) and the effects not played */
@@ -527,9 +601,24 @@ static void edit(int e, int32_t d, float sp)
         wt_turn(id - ID_WT, d);
         return;
     }
+    if (id >= ID_TS) {                  /* SYNC: clockwise on, anticlockwise off */
+        if ((d > 0) != ((sfm_patch.fl[id - ID_TS] & PF_TSYNC) != 0)) {
+            ts_set(id - ID_TS, d > 0);
+            sfm_edited();
+            ui.dirty_main = ui.dirty_foot = 1;
+        }
+        return;
+    }
     p = par_of(id);
     v = *pv(id);
-    if (stepped(&p)) {                  /* a choice or a whole number: 1 a detent; a wide range faster when quick */
+    if (p.fmt == FM_TSR || p.fmt == FM_TST) {   /* tempo-synced: a note a detent (faster when quick) */
+        int k = ts_index(v) + d * (sp > 3.0f ? 3 : 1);
+        while (ts_value(k) > p.hi + 1e-4f)
+            k--;
+        while (ts_value(k) < p.lo - 1e-4f)
+            k++;
+        v = ts_value(k), step = 0.0f;   /* (the note itself: no step below) */
+    } else if (stepped(&p)) {           /* a choice or a whole number: 1 a detent; a wide range faster when quick */
         float most = (float)(int)((p.hi - p.lo) * (1.0f / 24.0f));
         step = sp < most ? sp : most;
         step = step < 1.0f ? 1.0f : (float)(int)step;
@@ -711,7 +800,7 @@ static void fmt_depth(char *d, const par_t *p, float v)
     switch (p->fmt) {
     case FM_SEMI: case FM_FREQ: dec = 1, u = " ST"; break;
     case FM_SHIFT: a *= 10.0f, dec = 1, u = " HZ"; break;
-    case FM_TIME: case FM_RATE: u = " OCT"; break;
+    case FM_TIME: case FM_RATE: case FM_TSR: case FM_TST: u = " OCT"; break;
     case FM_DB: dec = 1, u = " DB"; break;
     case FM_CENT: dec = 0, u = " CT"; break;
     case FM_PCT: case FM_BIP: case FM_AMP: a *= 100.0f, dec = 1, u = "%"; break;

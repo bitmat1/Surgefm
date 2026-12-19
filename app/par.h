@@ -18,7 +18,9 @@ enum { FM_PCT,          /* 0..1 as % */
        FM_KEY,          /* a MIDI note */
        FM_CENT,         /* 0..1 as cents x 100 */
        FM_RATIO,        /* a ratio, x n */
-       FM_SHIFT };      /* the frequency shifter's: x10 Hz */
+       FM_SHIFT,        /* the frequency shifter's: x10 Hz */
+       FM_TSR,          /* FM_RATE tempo-synced: a note value (Surge's tempoSyncNotationValue of -v) */
+       FM_TST };        /* FM_TIME tempo-synced: a note value (of v) */
 
 typedef struct {
     const char *name;
@@ -454,25 +456,34 @@ static par_t par_global(int i)
 
 /* a parameter by its number in sfm_patch_t (global or scene) */
 #define ID_ARP 0x2000                   /* the arpeggiator's settings as page entries (past SFM_NP) */
+#define ID_TS 0x2400                    /* SYNC: the tempo sync of the patch's parameter ID_TS + id (PF_TSYNC) */
 #define ID_WT 0x2800                    /* a Wavetable oscillator's TABLE (ui.c wt_turn): ID_WT + oscillator */
 static par_t par_arp(int i);
 static int wt_count(void);
 static par_t par_of(int id)
 {
+    par_t p;
     if (id >= ID_WT) {
-        par_t p = {"TABLE", 0, 1, FM_INT, 0, 0};
+        par_t t = {"TABLE", 0, 1, FM_INT, 0, 0};
         int n = wt_count();
-        p.hi = n > 1 ? (float)(n - 1) : 1.0f;
-        return p;
+        t.hi = n > 1 ? (float)(n - 1) : 1.0f;
+        return t;
+    }
+    if (id >= ID_TS) {
+        par_t t = {"SYNC", 0, 1, FM_ONOFF, 0, 0};
+        return t;
     }
     if (id >= ID_ARP)
         return par_arp(id - ID_ARP);
     if (id < G_N)
-        return par_global(id);
-    {
+        p = par_global(id);
+    else {
         int sc = id >= SC_B;
-        return par_scene(sfm_patch.v + SFM_SC(sc), id - SFM_SC(sc));
+        p = par_scene(sfm_patch.v + SFM_SC(sc), id - SFM_SC(sc));
     }
+    if (sfm_patch.fl[id] & PF_TSYNC)    /* tempo-synced (Surge's temposync): a note value */
+        p.fmt = p.fmt == FM_RATE ? FM_TSR : p.fmt == FM_TIME ? FM_TST : p.fmt;
+    return p;
 }
 
 /* the arpeggiator's settings (the FM-1's own, kept with the settings, not in a patch): page entries ID_ARP + i */

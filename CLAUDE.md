@@ -150,7 +150,11 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   a/d/r (analog mode multiplies the time's log2, as Surge), portamento, delay times and modulation rate, chorus,
   phaser, flanger, rotary, Neuron, the frequency shifter's delay, both reverbs' predelay (reverb 1 by the ratio, as
   Surge). Synced delay lines are sized for 60 BPM (`ts_room`). TEMPO and CLOCK are also on GLO's sixth row (`ui.c`);
-  TEMPO reads "EXT n" while the clock sets it. `host/tempo_test.c`, `host/tests/20_tempo.txt`.
+  TEMPO reads "EXT n" while the clock sets it. `host/tempo_test.c`, `host/tests/20_tempo.txt`. The LFO page's SYNC
+  (row 2, K4: `TSE`, `ID_TS` + the parameter, `ts_set`) sets the rate's `PF_TSYNC` (stored in the packed patch's
+  flags); any synced rate or time shows as Surge's note values (`FM_TSR`, `FM_TST`, `ts_note`: tempoSyncNotationValue)
+  and steps through Surge's snapped values (`ts_index`, `ts_value`: bound_value's octaves, dotted, triplets).
+  `host/tests/21_lfo_sync.txt`.
 - **Macro learn** (not yet tried on the FM-1): REC on the Perform page, then a macro's knob arms that macro (its value
   kept); on any page a knob then sets its depth to that target, as REC does with other sources (`ui.c` `input`;
   `host/tests/19_macro_learn.txt`). REC again: off.
