@@ -13,9 +13,10 @@ import os
 import re
 import sys
 
+FAST = ["Logical4", "ToTape6"]   # (Surge's patches use them most: 115 and 54; minsize cost them 20 %)
 ALGOS = ["Logical4", "Capacitor", "ToTape6", "Mojo", "NCSeventeen", "Drive", "DeRez2", "IronOxide5", "Air",
          "DrumSlam", "BitGlitter", "Point", "Pressure4", "ButterComp2", "Density", "ToVinyl4", "GrooveWear",
-         "Focus"]
+         "Focus", "Compresaturator", "Pop", "ADClip7"]   # (the last three: 80-180 KB of buffers, in the arena)
 # Left out: BussColors4 (9 patches): its convolutions are 20 KB of code, more than the flash has room for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -179,7 +180,10 @@ def algo(name, sid):
         ub = strip_comments(braced(c, c.index("::parameterIntegralUpperBound(")))
         m = re.search(r"kParam(\w)", ib)
         u = re.search(r"return\s+(\d+)", ub)
-        integ = (ord(m.group(1)) - ord("A"), int(u.group(1)))
+        if m:
+            integ = (ord(m.group(1)) - ord("A"), int(u.group(1)))
+        else:                           # (ADClip7: "index == 3")
+            integ = (int(re.search(r"index\s*==\s*(\d+)", ib).group(1)), int(u.group(1)))
     # processReplacing, without its in/out set-up
     body = braced(p, p.index("::processReplacing("))
     body = re.sub(r"float\s*\*\s*(in1|in2|out1|out2)\s*=\s*(inputs|outputs)\[\d\]\s*;", "", body)
@@ -238,6 +242,11 @@ HEAD = """/* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <stdint.h>
 #include "fmath.h"
 #include "sfm_aw.h"
+#if SFM_DEVICE                          /* (flash is short: every function here for size) */
+#define AW_OS __attribute__((minsize))
+#else
+#define AW_OS
+#endif
 
 #define AW_RAND_MAX 32767
 static uint32_t aw_seed = 22222u;
@@ -296,7 +305,8 @@ HEADER = """/* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <stdint.h>
 
 typedef struct {
-    uint16_t id, size;                  /* Surge's id; the state's bytes */
+    uint16_t id;                        /* Surge's id */
+    uint32_t size;                      /* the state's bytes */
     int8_t np, int_p, int_max;          /* parameters; the one that is whole (-1: none), its largest value */
     void (*init)(void *st);             /* the state's start values (on zeroed memory) */
     void (*set)(void *st, int i, float v);   /* parameter i, 0..1 */
@@ -342,8 +352,12 @@ def main():
                  "const char *const sfm_aw_names[SFM_AW_IDS] = {\n" +
                  "\n".join("    \"%s\"," % n.upper()[:15] for n in shown) + "\n};\n\n"
                  "const sfm_aw_t *sfm_aw_find(int id)\n{\n    for (int i = 0; i < sfm_aw_n; i++)\n"
-                 "        if (sfm_aw_algos[i].id == id)\n            return &sfm_aw_algos[i];\n    return 0;\n}\n")
-    open(OUT, "w").write("\n".join(parts))
+                 "        if (sfm_aw_algos[i].id == id)\n            return &sfm_aw_algos[i];\n    return 0;\n}\n"
+                 "")
+    text = "\n".join(parts).replace("\nstatic void aw_", "\nAW_OS static void aw_")
+    for a in FAST:                      # the most used of the heavy ones: their sample loop at full speed
+        text = text.replace("\nAW_OS static void aw_%s_run(" % a, "\nstatic void aw_%s_run(" % a)
+    open(OUT, "w").write(text)
     ids = sorted(reg.index(a) for a in ALGOS)
     open(OUTH, "w").write(HEADER % (len(reg), "\n".join("    case %d: /* %s */" % (i, reg[i]) for i in ids)))
     print("wrote", OUT, len(ALGOS), "algorithms")

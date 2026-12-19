@@ -5,6 +5,11 @@
 #include <stdint.h>
 #include "fmath.h"
 #include "sfm_aw.h"
+#if SFM_DEVICE                          /* (flash is short: every function here for size) */
+#define AW_OS __attribute__((minsize))
+#else
+#define AW_OS
+#endif
 
 #define AW_RAND_MAX 32767
 static uint32_t aw_seed = 22222u;
@@ -138,7 +143,7 @@ typedef struct {
     float E;
 } aw_Logical4_t;
 
-static void aw_Logical4_init(void *st)
+AW_OS static void aw_Logical4_init(void *st)
 {
     aw_Logical4_t *w = (aw_Logical4_t *)st;
 
@@ -212,7 +217,7 @@ static void aw_Logical4_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_Logical4_set(void *st, int i, float v)
+AW_OS static void aw_Logical4_set(void *st, int i, float v)
 {
     aw_Logical4_t *w = (aw_Logical4_t *)st;
     switch (i) {
@@ -1106,7 +1111,7 @@ typedef struct {
     float C;
 } aw_Capacitor_t;
 
-static void aw_Capacitor_init(void *st)
+AW_OS static void aw_Capacitor_init(void *st)
 {
     aw_Capacitor_t *w = (aw_Capacitor_t *)st;
 
@@ -1153,7 +1158,7 @@ static void aw_Capacitor_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_Capacitor_set(void *st, int i, float v)
+AW_OS static void aw_Capacitor_set(void *st, int i, float v)
 {
     aw_Capacitor_t *w = (aw_Capacitor_t *)st;
     switch (i) {
@@ -1164,7 +1169,7 @@ static void aw_Capacitor_set(void *st, int i, float v)
     }
 }
 
-static void aw_Capacitor_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Capacitor_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Capacitor_t *w = (aw_Capacitor_t *)st;
 
@@ -1346,7 +1351,7 @@ typedef struct {
     float F;
 } aw_ToTape6_t;
 
-static void aw_ToTape6_init(void *st)
+AW_OS static void aw_ToTape6_init(void *st)
 {
     aw_ToTape6_t *w = (aw_ToTape6_t *)st;
 
@@ -1384,7 +1389,7 @@ static void aw_ToTape6_init(void *st)
 	w->fpd = 17;
 }
 
-static void aw_ToTape6_set(void *st, int i, float v)
+AW_OS static void aw_ToTape6_set(void *st, int i, float v)
 {
     aw_ToTape6_t *w = (aw_ToTape6_t *)st;
     switch (i) {
@@ -1730,7 +1735,7 @@ typedef struct {
     float A;
 } aw_Mojo_t;
 
-static void aw_Mojo_init(void *st)
+AW_OS static void aw_Mojo_init(void *st)
 {
     aw_Mojo_t *w = (aw_Mojo_t *)st;
 
@@ -1738,7 +1743,7 @@ static void aw_Mojo_init(void *st)
 	w->fpd = 17;
 }
 
-static void aw_Mojo_set(void *st, int i, float v)
+AW_OS static void aw_Mojo_set(void *st, int i, float v)
 {
     aw_Mojo_t *w = (aw_Mojo_t *)st;
     switch (i) {
@@ -1747,7 +1752,7 @@ static void aw_Mojo_set(void *st, int i, float v)
     }
 }
 
-static void aw_Mojo_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Mojo_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Mojo_t *w = (aw_Mojo_t *)st;
 
@@ -1806,7 +1811,7 @@ typedef struct {
     float B;
 } aw_NCSeventeen_t;
 
-static void aw_NCSeventeen_init(void *st)
+AW_OS static void aw_NCSeventeen_init(void *st)
 {
     aw_NCSeventeen_t *w = (aw_NCSeventeen_t *)st;
 
@@ -1831,7 +1836,7 @@ static void aw_NCSeventeen_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_NCSeventeen_set(void *st, int i, float v)
+AW_OS static void aw_NCSeventeen_set(void *st, int i, float v)
 {
     aw_NCSeventeen_t *w = (aw_NCSeventeen_t *)st;
     switch (i) {
@@ -1841,7 +1846,7 @@ static void aw_NCSeventeen_set(void *st, int i, float v)
     }
 }
 
-static void aw_NCSeventeen_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_NCSeventeen_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_NCSeventeen_t *w = (aw_NCSeventeen_t *)st;
 
@@ -2166,7 +2171,7 @@ typedef struct {
     float D;
 } aw_Drive_t;
 
-static void aw_Drive_init(void *st)
+AW_OS static void aw_Drive_init(void *st)
 {
     aw_Drive_t *w = (aw_Drive_t *)st;
 
@@ -2183,7 +2188,7 @@ static void aw_Drive_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_Drive_set(void *st, int i, float v)
+AW_OS static void aw_Drive_set(void *st, int i, float v)
 {
     aw_Drive_t *w = (aw_Drive_t *)st;
     switch (i) {
@@ -2195,7 +2200,7 @@ static void aw_Drive_set(void *st, int i, float v)
     }
 }
 
-static void aw_Drive_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Drive_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Drive_t *w = (aw_Drive_t *)st;
 
@@ -2309,7 +2314,7 @@ typedef struct {
     float D;
 } aw_DeRez2_t;
 
-static void aw_DeRez2_init(void *st)
+AW_OS static void aw_DeRez2_init(void *st)
 {
     aw_DeRez2_t *w = (aw_DeRez2_t *)st;
 
@@ -2333,7 +2338,7 @@ static void aw_DeRez2_init(void *st)
 	w->fpd = 17;
 }
 
-static void aw_DeRez2_set(void *st, int i, float v)
+AW_OS static void aw_DeRez2_set(void *st, int i, float v)
 {
     aw_DeRez2_t *w = (aw_DeRez2_t *)st;
     switch (i) {
@@ -2345,7 +2350,7 @@ static void aw_DeRez2_set(void *st, int i, float v)
     }
 }
 
-static void aw_DeRez2_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_DeRez2_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_DeRez2_t *w = (aw_DeRez2_t *)st;
 
@@ -2562,7 +2567,7 @@ typedef struct {
     float G;
 } aw_IronOxide5_t;
 
-static void aw_IronOxide5_init(void *st)
+AW_OS static void aw_IronOxide5_init(void *st)
 {
     aw_IronOxide5_t *w = (aw_IronOxide5_t *)st;
 
@@ -2603,7 +2608,7 @@ static void aw_IronOxide5_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_IronOxide5_set(void *st, int i, float v)
+AW_OS static void aw_IronOxide5_set(void *st, int i, float v)
 {
     aw_IronOxide5_t *w = (aw_IronOxide5_t *)st;
     switch (i) {
@@ -2618,7 +2623,7 @@ static void aw_IronOxide5_set(void *st, int i, float v)
     }
 }
 
-static void aw_IronOxide5_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_IronOxide5_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_IronOxide5_t *w = (aw_IronOxide5_t *)st;
 
@@ -3056,7 +3061,7 @@ typedef struct {
     float F;
 } aw_Air_t;
 
-static void aw_Air_init(void *st)
+AW_OS static void aw_Air_init(void *st)
 {
     aw_Air_t *w = (aw_Air_t *)st;
 
@@ -3113,7 +3118,7 @@ static void aw_Air_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_Air_set(void *st, int i, float v)
+AW_OS static void aw_Air_set(void *st, int i, float v)
 {
     aw_Air_t *w = (aw_Air_t *)st;
     switch (i) {
@@ -3127,7 +3132,7 @@ static void aw_Air_set(void *st, int i, float v)
     }
 }
 
-static void aw_Air_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Air_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Air_t *w = (aw_Air_t *)st;
 
@@ -3381,7 +3386,7 @@ typedef struct {
     float E;
 } aw_DrumSlam_t;
 
-static void aw_DrumSlam_init(void *st)
+AW_OS static void aw_DrumSlam_init(void *st)
 {
     aw_DrumSlam_t *w = (aw_DrumSlam_t *)st;
 
@@ -3413,7 +3418,7 @@ static void aw_DrumSlam_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_DrumSlam_set(void *st, int i, float v)
+AW_OS static void aw_DrumSlam_set(void *st, int i, float v)
 {
     aw_DrumSlam_t *w = (aw_DrumSlam_t *)st;
     switch (i) {
@@ -3424,7 +3429,7 @@ static void aw_DrumSlam_set(void *st, int i, float v)
     }
 }
 
-static void aw_DrumSlam_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_DrumSlam_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_DrumSlam_t *w = (aw_DrumSlam_t *)st;
 
@@ -3637,7 +3642,7 @@ typedef struct {
     float D;
 } aw_BitGlitter_t;
 
-static void aw_BitGlitter_init(void *st)
+AW_OS static void aw_BitGlitter_init(void *st)
 {
     aw_BitGlitter_t *w = (aw_BitGlitter_t *)st;
 
@@ -3668,7 +3673,7 @@ static void aw_BitGlitter_init(void *st)
 	w->lastOutputSampleR = 0.0f;
 }
 
-static void aw_BitGlitter_set(void *st, int i, float v)
+AW_OS static void aw_BitGlitter_set(void *st, int i, float v)
 {
     aw_BitGlitter_t *w = (aw_BitGlitter_t *)st;
     switch (i) {
@@ -3680,7 +3685,7 @@ static void aw_BitGlitter_set(void *st, int i, float v)
     }
 }
 
-static void aw_BitGlitter_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_BitGlitter_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_BitGlitter_t *w = (aw_BitGlitter_t *)st;
 
@@ -3905,7 +3910,7 @@ typedef struct {
     float C;
 } aw_Point_t;
 
-static void aw_Point_init(void *st)
+AW_OS static void aw_Point_init(void *st)
 {
     aw_Point_t *w = (aw_Point_t *)st;
 
@@ -3926,7 +3931,7 @@ static void aw_Point_init(void *st)
 	w->fpFlip = 1;
 }
 
-static void aw_Point_set(void *st, int i, float v)
+AW_OS static void aw_Point_set(void *st, int i, float v)
 {
     aw_Point_t *w = (aw_Point_t *)st;
     switch (i) {
@@ -3937,7 +3942,7 @@ static void aw_Point_set(void *st, int i, float v)
     }
 }
 
-static void aw_Point_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Point_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Point_t *w = (aw_Point_t *)st;
 
@@ -4048,7 +4053,7 @@ typedef struct {
     float D;
 } aw_Pressure4_t;
 
-static void aw_Pressure4_init(void *st)
+AW_OS static void aw_Pressure4_init(void *st)
 {
     aw_Pressure4_t *w = (aw_Pressure4_t *)st;
 
@@ -4066,7 +4071,7 @@ static void aw_Pressure4_init(void *st)
 	w->flip = 0;
 }
 
-static void aw_Pressure4_set(void *st, int i, float v)
+AW_OS static void aw_Pressure4_set(void *st, int i, float v)
 {
     aw_Pressure4_t *w = (aw_Pressure4_t *)st;
     switch (i) {
@@ -4078,7 +4083,7 @@ static void aw_Pressure4_set(void *st, int i, float v)
     }
 }
 
-static void aw_Pressure4_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Pressure4_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Pressure4_t *w = (aw_Pressure4_t *)st;
 
@@ -4261,7 +4266,7 @@ typedef struct {
     float C;
 } aw_ButterComp2_t;
 
-static void aw_ButterComp2_init(void *st)
+AW_OS static void aw_ButterComp2_init(void *st)
 {
     aw_ButterComp2_t *w = (aw_ButterComp2_t *)st;
 
@@ -4289,7 +4294,7 @@ static void aw_ButterComp2_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_ButterComp2_set(void *st, int i, float v)
+AW_OS static void aw_ButterComp2_set(void *st, int i, float v)
 {
     aw_ButterComp2_t *w = (aw_ButterComp2_t *)st;
     switch (i) {
@@ -4300,7 +4305,7 @@ static void aw_ButterComp2_set(void *st, int i, float v)
     }
 }
 
-static void aw_ButterComp2_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_ButterComp2_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_ButterComp2_t *w = (aw_ButterComp2_t *)st;
 
@@ -4507,7 +4512,7 @@ typedef struct {
     float D;
 } aw_Density_t;
 
-static void aw_Density_init(void *st)
+AW_OS static void aw_Density_init(void *st)
 {
     aw_Density_t *w = (aw_Density_t *)st;
 
@@ -4524,7 +4529,7 @@ static void aw_Density_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_Density_set(void *st, int i, float v)
+AW_OS static void aw_Density_set(void *st, int i, float v)
 {
     aw_Density_t *w = (aw_Density_t *)st;
     switch (i) {
@@ -4536,7 +4541,7 @@ static void aw_Density_set(void *st, int i, float v)
     }
 }
 
-static void aw_Density_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Density_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Density_t *w = (aw_Density_t *)st;
 
@@ -4743,7 +4748,7 @@ typedef struct {
     float D;
 } aw_ToVinyl4_t;
 
-static void aw_ToVinyl4_init(void *st)
+AW_OS static void aw_ToVinyl4_init(void *st)
 {
     aw_ToVinyl4_t *w = (aw_ToVinyl4_t *)st;
 
@@ -4835,7 +4840,7 @@ static void aw_ToVinyl4_init(void *st)
         w->fpdR = aw_rand32();
 }
 
-static void aw_ToVinyl4_set(void *st, int i, float v)
+AW_OS static void aw_ToVinyl4_set(void *st, int i, float v)
 {
     aw_ToVinyl4_t *w = (aw_ToVinyl4_t *)st;
     switch (i) {
@@ -4847,7 +4852,7 @@ static void aw_ToVinyl4_set(void *st, int i, float v)
     }
 }
 
-static void aw_ToVinyl4_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_ToVinyl4_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_ToVinyl4_t *w = (aw_ToVinyl4_t *)st;
 
@@ -5566,7 +5571,7 @@ typedef struct {
     float B;
 } aw_GrooveWear_t;
 
-static void aw_GrooveWear_init(void *st)
+AW_OS static void aw_GrooveWear_init(void *st)
 {
     aw_GrooveWear_t *w = (aw_GrooveWear_t *)st;
 
@@ -5598,7 +5603,7 @@ static void aw_GrooveWear_init(void *st)
 	w->fpNShapeR = 0.0f;
 }
 
-static void aw_GrooveWear_set(void *st, int i, float v)
+AW_OS static void aw_GrooveWear_set(void *st, int i, float v)
 {
     aw_GrooveWear_t *w = (aw_GrooveWear_t *)st;
     switch (i) {
@@ -5608,7 +5613,7 @@ static void aw_GrooveWear_set(void *st, int i, float v)
     }
 }
 
-static void aw_GrooveWear_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_GrooveWear_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_GrooveWear_t *w = (aw_GrooveWear_t *)st;
 
@@ -6017,7 +6022,7 @@ typedef struct {
     float E;
 } aw_Focus_t;
 
-static void aw_Focus_init(void *st)
+AW_OS static void aw_Focus_init(void *st)
 {
     aw_Focus_t *w = (aw_Focus_t *)st;
 
@@ -6030,7 +6035,7 @@ static void aw_Focus_init(void *st)
 	w->fpd = 17;
 }
 
-static void aw_Focus_set(void *st, int i, float v)
+AW_OS static void aw_Focus_set(void *st, int i, float v)
 {
     aw_Focus_t *w = (aw_Focus_t *)st;
     switch (i) {
@@ -6043,7 +6048,7 @@ static void aw_Focus_set(void *st, int i, float v)
     }
 }
 
-static void aw_Focus_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+AW_OS static void aw_Focus_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
 {
     aw_Focus_t *w = (aw_Focus_t *)st;
 
@@ -6173,6 +6178,1027 @@ static void aw_Focus_run(void *st, float *in1, float *in2, float *out1, float *o
     }
 }
 
+/* ---------------------------------------------------------------- Compresaturator (id 3, Compresaturator.h, CompresaturatorProc.cpp) */
+typedef struct {
+    uint32_t fpd;
+    int dCount;
+    float dL[11000];
+    int lastWidthL;
+    float padFactorL;
+    float dR[11000];
+    int lastWidthR;
+    float padFactorR;
+    float A;
+    float B;
+    float C;
+    float D;
+    float E;
+} aw_Compresaturator_t;
+
+AW_OS static void aw_Compresaturator_init(void *st)
+{
+    aw_Compresaturator_t *w = (aw_Compresaturator_t *)st;
+
+	w->A = 0.5f; 
+	w->B = 0.5f; 
+	w->C = 0.5f; 
+	w->D = 1.0f;
+	w->E = 1.0f;
+	
+	for(int count = 0; count < 10990; count++) {w->dL[count] = 0.0f; w->dR[count] = 0.0f;}
+	w->dCount = 0;
+	w->lastWidthL = 500;
+	w->padFactorL = 0;
+	w->lastWidthR = 500;
+	w->padFactorR = 0;
+	
+		w->fpd = 17;
+}
+
+AW_OS static void aw_Compresaturator_set(void *st, int i, float v)
+{
+    aw_Compresaturator_t *w = (aw_Compresaturator_t *)st;
+    switch (i) {
+    case 0: w->A = v; break;
+    case 1: w->B = v; break;
+    case 2: w->C = v; break;
+    case 3: w->D = v; break;
+    case 4: w->E = v; break;
+    default: break;
+    }
+}
+
+AW_OS static void aw_Compresaturator_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+{
+    aw_Compresaturator_t *w = (aw_Compresaturator_t *)st;
+
+    
+    
+    
+    
+
+	float inputgain = aw_pow(10.0f,((w->A*24.0f)-12.0f)/20.0f);
+	float satComp = w->B*2.0f;
+	int widestRange = w->C*w->C*w->C*5000;
+	if (widestRange < 50) widestRange = 50;
+	satComp += (((float)widestRange/3000.0f)*satComp);
+	
+	float output = w->D;
+	float wet = w->E;
+	    
+    while (--sampleFrames >= 0)
+    {
+		float inputSampleL = *in1;
+		float inputSampleR = *in2;
+		float drySampleL = inputSampleL;
+		float drySampleR = inputSampleR;
+		
+		if (w->dCount < 1 || w->dCount > 5000) {w->dCount = 5000;}
+		
+		
+		float temp = inputSampleL;
+		float variSpeed = 1.0f + ((w->padFactorL/w->lastWidthL)*satComp);
+		if (variSpeed < 1.0f) variSpeed = 1.0f;
+		float totalgain = inputgain / variSpeed;
+		if (totalgain != 1.0f) {
+			inputSampleL *= totalgain;
+			if (totalgain < 1.0f) {
+				temp *= totalgain;
+				
+			}
+		}
+		
+		float bridgerectifier = f_abs(inputSampleL);
+		float overspill = 0;
+		int targetWidth = widestRange;
+		
+		if (bridgerectifier < 0.01f) w->padFactorL *= 0.9999f;
+		
+		if (bridgerectifier > 1.57079633f) {
+			bridgerectifier = 1.57079633f;
+			targetWidth = 8;
+		}
+		
+		
+		
+		bridgerectifier = aw_sin(bridgerectifier);
+		if (inputSampleL > 0) {
+			inputSampleL = bridgerectifier;
+			overspill = temp - bridgerectifier;
+		}
+		
+		if (inputSampleL < 0) {
+			inputSampleL = -bridgerectifier;
+			overspill = (-temp) - bridgerectifier;
+		} 
+		
+		
+		
+		temp = inputSampleR;
+		variSpeed = 1.0f + ((w->padFactorR/w->lastWidthR)*satComp);
+		if (variSpeed < 1.0f) variSpeed = 1.0f;
+		totalgain = inputgain / variSpeed;
+		if (totalgain != 1.0f) {
+			inputSampleR *= totalgain;
+			if (totalgain < 1.0f) {
+				temp *= totalgain;
+				
+			}
+		}
+		
+		bridgerectifier = f_abs(inputSampleR);
+		overspill = 0;
+		targetWidth = widestRange;
+		
+		if (bridgerectifier < 0.01f) w->padFactorR *= 0.9999f;
+		
+		if (bridgerectifier > 1.57079633f) {
+			bridgerectifier = 1.57079633f;
+			targetWidth = 8;
+		}
+		
+		
+		
+		bridgerectifier = aw_sin(bridgerectifier);
+		if (inputSampleR > 0) {
+			inputSampleR = bridgerectifier;
+			overspill = temp - bridgerectifier;
+		}
+		
+		if (inputSampleR < 0) {
+			inputSampleR = -bridgerectifier;
+			overspill = (-temp) - bridgerectifier;
+		} 
+		
+		
+		
+		w->dL[w->dCount + 5000] = w->dL[w->dCount] = overspill * satComp;
+		w->dR[w->dCount + 5000] = w->dR[w->dCount] = overspill * satComp;
+		w->dCount--;
+		
+		
+		
+		w->padFactorL += w->dL[w->dCount];
+		float randy = (aw_rand()/AW_RAND_MAX);
+		if ((targetWidth*randy) > w->lastWidthL) {
+			
+			w->lastWidthL += 1;
+		} else {
+			w->padFactorL -= w->dL[w->dCount+w->lastWidthL];
+			
+			if (targetWidth < w->lastWidthL) {
+				w->lastWidthL -= 1;
+				if (w->lastWidthL < 2) w->lastWidthL = 2;
+				
+				w->padFactorL -= w->dL[w->dCount+w->lastWidthL];
+			}
+		}
+		
+		
+		if (w->padFactorL < 0) w->padFactorL = 0;
+		
+		
+		
+		w->padFactorR += w->dR[w->dCount];
+		randy = (aw_rand()/AW_RAND_MAX);
+		if ((targetWidth*randy) > w->lastWidthR) {
+			
+			w->lastWidthR += 1;
+		} else {
+			w->padFactorR -= w->dR[w->dCount+w->lastWidthR];
+			
+			if (targetWidth < w->lastWidthR) {
+				w->lastWidthR -= 1;
+				if (w->lastWidthR < 2) w->lastWidthR = 2;
+				
+				w->padFactorR -= w->dR[w->dCount+w->lastWidthR];
+			}
+		}
+		
+		
+		if (w->padFactorR < 0) w->padFactorR = 0;
+		
+				
+		if (output < 1.0f) {
+			inputSampleL *= output;
+			inputSampleR *= output;
+		}
+		
+		if (wet < 1.0f) {
+			inputSampleL = (inputSampleL * wet) + (drySampleL * (1.0f-wet));
+			inputSampleR = (inputSampleR * wet) + (drySampleR * (1.0f-wet));
+		}
+		
+		
+		*out1 = inputSampleL;
+		*out2 = inputSampleR;
+
+		in1++;
+		in2++;
+		out1++;
+		out2++;
+    }
+}
+
+/* ---------------------------------------------------------------- Pop (id 8, Pop.h, PopProc.cpp) */
+typedef struct {
+    float fpNShapeL;
+    float fpNShapeR;
+    float muVaryL;
+    float muAttackL;
+    float muNewSpeedL;
+    float muSpeedAL;
+    float muSpeedBL;
+    float muCoefficientAL;
+    float muCoefficientBL;
+    float thickenL;
+    float previousL;
+    float previous2L;
+    float previous3L;
+    float previous4L;
+    float previous5L;
+    float dL[10001];
+    float muVaryR;
+    float muAttackR;
+    float muNewSpeedR;
+    float muSpeedAR;
+    float muSpeedBR;
+    float muCoefficientAR;
+    float muCoefficientBR;
+    float thickenR;
+    float previousR;
+    float previous2R;
+    float previous3R;
+    float previous4R;
+    float previous5R;
+    float dR[10001];
+    int delay;
+    int flip;
+    float A;
+    float B;
+    float C;
+} aw_Pop_t;
+
+AW_OS static void aw_Pop_init(void *st)
+{
+    aw_Pop_t *w = (aw_Pop_t *)st;
+
+	w->A = 0.3f;
+	w->B = 1.0f;
+	w->C = 1.0f;
+	w->fpNShapeL = 0.0f;
+	w->fpNShapeR = 0.0f;
+	
+	for(int count = 0; count < 10000; count++) {w->dL[count] = 0; w->dR[count] = 0;}
+	w->delay = 0;
+	w->flip = 0;
+	
+	w->muSpeedAL = 10000;
+	w->muSpeedBL = 10000;
+	w->muCoefficientAL = 1;
+	w->muCoefficientBL = 1;
+	w->thickenL = 1;
+	w->muVaryL = 1;
+	w->previousL = 0.0f;
+	w->previous2L = 0.0f;
+	w->previous3L = 0.0f;
+	w->previous4L = 0.0f;
+	w->previous5L = 0.0f;
+
+	w->muSpeedAR = 10000;
+	w->muSpeedBR = 10000;
+	w->muCoefficientAR = 1;
+	w->muCoefficientBR = 1;
+	w->thickenR = 1;
+	w->muVaryR = 1;
+	w->previousR = 0.0f;
+	w->previous2R = 0.0f;
+	w->previous3R = 0.0f;
+	w->previous4R = 0.0f;
+	w->previous5R = 0.0f;
+}
+
+AW_OS static void aw_Pop_set(void *st, int i, float v)
+{
+    aw_Pop_t *w = (aw_Pop_t *)st;
+    switch (i) {
+    case 0: w->A = v; break;
+    case 1: w->B = v; break;
+    case 2: w->C = v; break;
+    default: break;
+    }
+}
+
+AW_OS static void aw_Pop_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+{
+    aw_Pop_t *w = (aw_Pop_t *)st;
+
+    
+    
+    
+    
+
+	float overallscale = 1.0f;
+	overallscale /= 44100.0f;
+	overallscale *= 44100.0f;
+
+	float highGainOffset = aw_pow(w->A,2)*0.023f;
+	float threshold = 1.001f - (1.0f-aw_pow(1.0f-w->A,5));
+	float muMakeupGain = aw_sqrt(1.0f / threshold);
+	
+	float release = (w->A*100000.0f) + 300000.0f;
+	int maxdelay = (int)(1450.0f * overallscale);
+	if (maxdelay > 9999) maxdelay = 9999;
+	release /= overallscale;
+	float fastest = aw_sqrt(release);
+	
+	float output = w->B;
+	float wet = w->C;
+	
+    
+    while (--sampleFrames >= 0)
+    {
+		float inputSampleL = *in1;
+		float inputSampleR = *in2;
+		float drySampleL = inputSampleL;
+		float drySampleR = inputSampleR;
+		
+		w->dL[w->delay] = inputSampleL;
+		w->dR[w->delay] = inputSampleR;
+		w->delay--;
+		if (w->delay < 0 || w->delay > maxdelay) {w->delay = maxdelay;}
+		
+		inputSampleL = (inputSampleL * w->thickenL) + (w->dL[w->delay] * (1.0f-w->thickenL));
+		inputSampleR = (inputSampleR * w->thickenR) + (w->dR[w->delay] * (1.0f-w->thickenR));
+				
+		float lowestSampleL = inputSampleL;
+		if (f_abs(inputSampleL) > f_abs(w->previousL)) lowestSampleL = w->previousL;
+		if (f_abs(lowestSampleL) > f_abs(w->previous2L)) lowestSampleL = (lowestSampleL + w->previous2L) / 1.99f;
+		if (f_abs(lowestSampleL) > f_abs(w->previous3L)) lowestSampleL = (lowestSampleL + w->previous3L) / 1.98f;
+		if (f_abs(lowestSampleL) > f_abs(w->previous4L)) lowestSampleL = (lowestSampleL + w->previous4L) / 1.97f;
+		if (f_abs(lowestSampleL) > f_abs(w->previous5L)) lowestSampleL = (lowestSampleL + w->previous5L) / 1.96f;
+		w->previous5L = w->previous4L;
+		w->previous4L = w->previous3L;
+		w->previous3L = w->previous2L;
+		w->previous2L = w->previousL;
+		w->previousL = inputSampleL;
+		inputSampleL *= muMakeupGain;
+		float punchinessL = 0.95f-f_abs(inputSampleL*0.08f);
+		if (punchinessL < 0.65f) punchinessL = 0.65f;
+		
+		float lowestSampleR = inputSampleR;
+		if (f_abs(inputSampleR) > f_abs(w->previousR)) lowestSampleR = w->previousR;
+		if (f_abs(lowestSampleR) > f_abs(w->previous2R)) lowestSampleR = (lowestSampleR + w->previous2R) / 1.99f;
+		if (f_abs(lowestSampleR) > f_abs(w->previous3R)) lowestSampleR = (lowestSampleR + w->previous3R) / 1.98f;
+		if (f_abs(lowestSampleR) > f_abs(w->previous4R)) lowestSampleR = (lowestSampleR + w->previous4R) / 1.97f;
+		if (f_abs(lowestSampleR) > f_abs(w->previous5R)) lowestSampleR = (lowestSampleR + w->previous5R) / 1.96f;
+		w->previous5R = w->previous4R;
+		w->previous4R = w->previous3R;
+		w->previous3R = w->previous2R;
+		w->previous2R = w->previousR;
+		w->previousR = inputSampleR;
+		inputSampleR *= muMakeupGain;
+		float punchinessR = 0.95f-f_abs(inputSampleR*0.08f);
+		if (punchinessR < 0.65f) punchinessR = 0.65f;
+		
+		
+		if (w->flip)
+		{
+			if (f_abs(lowestSampleL) > threshold)
+			{
+				w->muVaryL = threshold / f_abs(lowestSampleL);
+				w->muAttackL = aw_sqrt(f_abs(w->muSpeedAL));
+				w->muCoefficientAL = w->muCoefficientAL * (w->muAttackL-1.0f);
+				if (w->muVaryL < threshold)
+				{
+					w->muCoefficientAL = w->muCoefficientAL + threshold;
+				}
+				else
+				{
+					w->muCoefficientAL = w->muCoefficientAL + w->muVaryL;
+				}
+				w->muCoefficientAL = w->muCoefficientAL / w->muAttackL;
+			}
+			else
+			{
+				w->muCoefficientAL = w->muCoefficientAL * ((w->muSpeedAL * w->muSpeedAL)-1.0f);
+				w->muCoefficientAL = w->muCoefficientAL + 1.0f;
+				w->muCoefficientAL = w->muCoefficientAL / (w->muSpeedAL * w->muSpeedAL);
+			}
+			w->muNewSpeedL = w->muSpeedAL * (w->muSpeedAL-1);
+			w->muNewSpeedL = w->muNewSpeedL + f_abs(lowestSampleL*release)+fastest;
+			w->muSpeedAL = w->muNewSpeedL / w->muSpeedAL;
+		}
+		else
+		{
+			if (f_abs(lowestSampleL) > threshold)
+			{
+				w->muVaryL = threshold / f_abs(lowestSampleL);
+				w->muAttackL = aw_sqrt(f_abs(w->muSpeedBL));
+				w->muCoefficientBL = w->muCoefficientBL * (w->muAttackL-1);
+				if (w->muVaryL < threshold)
+				{
+					w->muCoefficientBL = w->muCoefficientBL + threshold;
+				}
+				else
+				{
+					w->muCoefficientBL = w->muCoefficientBL + w->muVaryL;
+				}
+				w->muCoefficientBL = w->muCoefficientBL / w->muAttackL;
+			}
+			else
+			{
+				w->muCoefficientBL = w->muCoefficientBL * ((w->muSpeedBL * w->muSpeedBL)-1.0f);
+				w->muCoefficientBL = w->muCoefficientBL + 1.0f;
+				w->muCoefficientBL = w->muCoefficientBL / (w->muSpeedBL * w->muSpeedBL);
+			}
+			w->muNewSpeedL = w->muSpeedBL * (w->muSpeedBL-1);
+			w->muNewSpeedL = w->muNewSpeedL + f_abs(lowestSampleL*release)+fastest;
+			w->muSpeedBL = w->muNewSpeedL / w->muSpeedBL;
+		}
+		
+		
+		
+		if (w->flip)
+		{
+			if (f_abs(lowestSampleR) > threshold)
+			{
+				w->muVaryR = threshold / f_abs(lowestSampleR);
+				w->muAttackR = aw_sqrt(f_abs(w->muSpeedAR));
+				w->muCoefficientAR = w->muCoefficientAR * (w->muAttackR-1.0f);
+				if (w->muVaryR < threshold)
+				{
+					w->muCoefficientAR = w->muCoefficientAR + threshold;
+				}
+				else
+				{
+					w->muCoefficientAR = w->muCoefficientAR + w->muVaryR;
+				}
+				w->muCoefficientAR = w->muCoefficientAR / w->muAttackR;
+			}
+			else
+			{
+				w->muCoefficientAR = w->muCoefficientAR * ((w->muSpeedAR * w->muSpeedAR)-1.0f);
+				w->muCoefficientAR = w->muCoefficientAR + 1.0f;
+				w->muCoefficientAR = w->muCoefficientAR / (w->muSpeedAR * w->muSpeedAR);
+			}
+			w->muNewSpeedR = w->muSpeedAR * (w->muSpeedAR-1);
+			w->muNewSpeedR = w->muNewSpeedR + f_abs(lowestSampleR*release)+fastest;
+			w->muSpeedAR = w->muNewSpeedR / w->muSpeedAR;
+		}
+		else
+		{
+			if (f_abs(lowestSampleR) > threshold)
+			{
+				w->muVaryR = threshold / f_abs(lowestSampleR);
+				w->muAttackR = aw_sqrt(f_abs(w->muSpeedBR));
+				w->muCoefficientBR = w->muCoefficientBR * (w->muAttackR-1);
+				if (w->muVaryR < threshold)
+				{
+					w->muCoefficientBR = w->muCoefficientBR + threshold;
+				}
+				else
+				{
+					w->muCoefficientBR = w->muCoefficientBR + w->muVaryR;
+				}
+				w->muCoefficientBR = w->muCoefficientBR / w->muAttackR;
+			}
+			else
+			{
+				w->muCoefficientBR = w->muCoefficientBR * ((w->muSpeedBR * w->muSpeedBR)-1.0f);
+				w->muCoefficientBR = w->muCoefficientBR + 1.0f;
+				w->muCoefficientBR = w->muCoefficientBR / (w->muSpeedBR * w->muSpeedBR);
+			}
+			w->muNewSpeedR = w->muSpeedBR * (w->muSpeedBR-1);
+			w->muNewSpeedR = w->muNewSpeedR + f_abs(lowestSampleR*release)+fastest;
+			w->muSpeedBR = w->muNewSpeedR / w->muSpeedBR;
+		}
+		
+		
+		float coefficientL = highGainOffset;
+		if (w->flip) coefficientL += aw_pow(w->muCoefficientAL,2);
+		else coefficientL += aw_pow(w->muCoefficientBL,2);
+		inputSampleL *= coefficientL;
+		w->thickenL = (coefficientL/5)+punchinessL;
+		w->thickenL = (1.0f-wet)+(wet*w->thickenL);
+
+		float coefficientR = highGainOffset;
+		if (w->flip) coefficientR += aw_pow(w->muCoefficientAR,2);
+		else coefficientR += aw_pow(w->muCoefficientBR,2);
+		inputSampleR *= coefficientR;
+		w->thickenR = (coefficientR/5)+punchinessR;
+		w->thickenR = (1.0f-wet)+(wet*w->thickenR);
+		
+		
+		
+		float bridgerectifier = f_abs(inputSampleL);
+		if (bridgerectifier > 1.2533141373155f) bridgerectifier = 1.2533141373155f;
+		bridgerectifier = aw_sin(bridgerectifier * f_abs(bridgerectifier)) / ((bridgerectifier == 0.0f) ?1:f_abs(bridgerectifier));
+		
+		if (inputSampleL > 0) inputSampleL = (inputSampleL*coefficientL)+(bridgerectifier*(1-coefficientL));
+		else inputSampleL = (inputSampleL*coefficientL)-(bridgerectifier*(1-coefficientL));
+		
+
+		bridgerectifier = f_abs(inputSampleR);
+		if (bridgerectifier > 1.2533141373155f) bridgerectifier = 1.2533141373155f;
+		bridgerectifier = aw_sin(bridgerectifier * f_abs(bridgerectifier)) / ((bridgerectifier == 0.0f) ?1:f_abs(bridgerectifier));
+		
+		if (inputSampleR > 0) inputSampleR = (inputSampleR*coefficientR)+(bridgerectifier*(1-coefficientR));
+		else inputSampleR = (inputSampleR*coefficientR)-(bridgerectifier*(1-coefficientR));
+		
+		
+		w->flip = !w->flip;
+		
+		if (output < 1.0f) {inputSampleL *= output;inputSampleR *= output;}
+		if (wet<1.0f) {
+			inputSampleL = (drySampleL*(1.0f-wet))+(inputSampleL*wet);
+			inputSampleR = (drySampleR*(1.0f-wet))+(inputSampleR*wet);
+		}
+				
+		
+		*out1 = inputSampleL;
+		*out2 = inputSampleR;
+
+		in1++;
+		in2++;
+		out1++;
+		out2++;
+    }
+}
+
+/* ---------------------------------------------------------------- ADClip7 (id 0, ADClip7.h, ADClip7Proc.cpp) */
+typedef struct {
+    float fpNShapeL;
+    float fpNShapeR;
+    float lastSampleL;
+    float lastSampleR;
+    float bL[22200];
+    float bR[22200];
+    int gcount;
+    float lowsL;
+    float lowsR;
+    float iirLowsAL;
+    float iirLowsAR;
+    float iirLowsBL;
+    float iirLowsBR;
+    float refclipL;
+    float refclipR;
+    float A;
+    float B;
+    float C;
+    float D;
+} aw_ADClip7_t;
+
+AW_OS static void aw_ADClip7_init(void *st)
+{
+    aw_ADClip7_t *w = (aw_ADClip7_t *)st;
+
+	w->A = 0.0f;
+	w->B = 0.5f;
+	w->C = 0.5f;
+	w->D = 0.0f;
+
+	w->lastSampleL = 0.0f;
+	w->lastSampleR = 0.0f;
+	for(int count = 0; count < 22199; count++) {w->bL[count] = 0; w->bR[count] = 0;}
+	w->gcount = 0;
+	w->lowsL = 0;
+	w->lowsR = 0;
+	w->refclipL = 0.99f;
+	w->refclipR = 0.99f;
+	w->iirLowsAL = 0.0f;
+	w->iirLowsAR = 0.0f;
+	w->iirLowsBL = 0.0f;	
+	w->iirLowsBR = 0.0f;	
+	
+	w->fpNShapeL = 0.0f;
+	w->fpNShapeR = 0.0f;
+}
+
+AW_OS static void aw_ADClip7_set(void *st, int i, float v)
+{
+    aw_ADClip7_t *w = (aw_ADClip7_t *)st;
+    switch (i) {
+    case 0: w->A = v; break;
+    case 1: w->B = v; break;
+    case 2: w->C = v; break;
+    case 3: w->D = v; break;
+    default: break;
+    }
+}
+
+AW_OS static void aw_ADClip7_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)
+{
+    aw_ADClip7_t *w = (aw_ADClip7_t *)st;
+
+    
+    
+    
+    
+
+	float overallscale = 1.0f;
+	overallscale /= 44100.0f;
+	overallscale *= 44100.0f;
+	float fpOld = 0.618033988749894848204586f; 
+	float fpNew = 1.0f - fpOld;
+	float inputGain = aw_pow(10.0f,(w->A*18.0f)/20.0f);
+	float softness = w->B * fpNew;
+	float hardness = 1.0f - softness;
+	float highslift = 0.307f * w->C;
+	float adjust = aw_pow(highslift,3) * 0.416f;
+	float subslift = 0.796f * w->C;
+	float calibsubs = subslift/53;
+	float invcalibsubs = 1.0f - calibsubs;
+	float subs = 0.81f + (calibsubs*2);
+	float bridgerectifier;
+	int mode = (int) f_floor(w->D*2.999f)+1;
+	float overshootL;
+	float overshootR;
+	float offsetH1 = 1.84f;
+	offsetH1 *= overallscale;
+	float offsetH2 = offsetH1 * 1.9f;
+	float offsetH3 = offsetH1 * 2.7f;
+	float offsetL1 = 612;
+	offsetL1 *= overallscale;
+	float offsetL2 = offsetL1 * 2.0f;
+	int refH1 = (int)f_floor(offsetH1);
+	int refH2 = (int)f_floor(offsetH2);
+	int refH3 = (int)f_floor(offsetH3);
+	int refL1 = (int)f_floor(offsetL1);
+	int refL2 = (int)f_floor(offsetL2);
+	int temp;
+	float fractionH1 = offsetH1 - f_floor(offsetH1);
+	float fractionH2 = offsetH2 - f_floor(offsetH2);
+	float fractionH3 = offsetH3 - f_floor(offsetH3);
+	float minusH1 = 1.0f - fractionH1;
+	float minusH2 = 1.0f - fractionH2;
+	float minusH3 = 1.0f - fractionH3;
+	float highsL = 0.0f;
+	float highsR = 0.0f;
+	int count = 0;
+	
+	float inputSampleL;
+	float inputSampleR;
+	
+    while (--sampleFrames >= 0)
+    {
+		inputSampleL = *in1;
+		inputSampleR = *in2;
+		
+		if (inputGain != 1.0f) {
+			inputSampleL *= inputGain;
+			inputSampleR *= inputGain;
+		}
+		
+		overshootL = f_abs(inputSampleL) - w->refclipL;
+		overshootR = f_abs(inputSampleR) - w->refclipR;
+		if (overshootL < 0.0f) overshootL = 0.0f;
+		if (overshootR < 0.0f) overshootR = 0.0f;
+		
+		if (w->gcount < 0 || w->gcount > 11020) {w->gcount = 11020;}
+		count = w->gcount;
+		w->bL[count+11020] = w->bL[count] = overshootL;
+		w->bR[count+11020] = w->bR[count] = overshootR;
+		w->gcount--;
+		
+		if (highslift > 0.0f)
+		{
+			
+			temp = count+refH3;
+			highsL = -(w->bL[temp] * minusH3); 
+			highsL -= w->bL[temp+1]; 
+			highsL -= (w->bL[temp+2] * fractionH3); 
+			highsL += (((w->bL[temp]-w->bL[temp+1])-(w->bL[temp+1]-w->bL[temp+2]))/50); 
+			highsL *= adjust; 
+			
+			highsR = -(w->bR[temp] * minusH3); 
+			highsR -= w->bR[temp+1]; 
+			highsR -= (w->bR[temp+2] * fractionH3); 
+			highsR += (((w->bR[temp]-w->bR[temp+1])-(w->bR[temp+1]-w->bR[temp+2]))/50); 
+			highsR *= adjust; 
+			
+			temp = count+refH2;
+			highsL += (w->bL[temp] * minusH2); 
+			highsL += w->bL[temp+1]; 
+			highsL += (w->bL[temp+2] * fractionH2); 
+			highsL -= (((w->bL[temp]-w->bL[temp+1])-(w->bL[temp+1]-w->bL[temp+2]))/50); 
+			highsL *= adjust; 
+			
+			highsR += (w->bR[temp] * minusH2); 
+			highsR += w->bR[temp+1]; 
+			highsR += (w->bR[temp+2] * fractionH2); 
+			highsR -= (((w->bR[temp]-w->bR[temp+1])-(w->bR[temp+1]-w->bR[temp+2]))/50); 
+			highsR *= adjust; 
+			
+			temp = count+refH1;
+			highsL -= (w->bL[temp] * minusH1); 
+			highsL -= w->bL[temp+1]; 
+			highsL -= (w->bL[temp+2] * fractionH1); 
+			highsL += (((w->bL[temp]-w->bL[temp+1])-(w->bL[temp+1]-w->bL[temp+2]))/50); 
+			highsL *= adjust; 
+			
+			highsR -= (w->bR[temp] * minusH1); 
+			highsR -= w->bR[temp+1]; 
+			highsR -= (w->bR[temp+2] * fractionH1); 
+			highsR += (((w->bR[temp]-w->bR[temp+1])-(w->bR[temp+1]-w->bR[temp+2]))/50); 
+			highsR *= adjust; 
+			
+			
+		}
+		
+		bridgerectifier = aw_sin(f_abs(highsL) * hardness);
+		
+		
+		if (highsL > 0) highsL = bridgerectifier;
+		else highsL = -bridgerectifier;
+		
+		bridgerectifier = aw_sin(f_abs(highsR) * hardness);
+		
+		
+		if (highsR > 0) highsR = bridgerectifier;
+		else highsR = -bridgerectifier;
+		
+		if (subslift > 0.0f) 
+		{
+			w->lowsL *= subs;
+			w->lowsR *= subs;
+			
+			temp = count+refL1;
+			
+			w->lowsL -= w->bL[temp+127];
+			w->lowsL -= w->bL[temp+113];
+			w->lowsL -= w->bL[temp+109];
+			w->lowsL -= w->bL[temp+107];
+			w->lowsL -= w->bL[temp+103];
+			w->lowsL -= w->bL[temp+101];
+			w->lowsL -= w->bL[temp+97];
+			w->lowsL -= w->bL[temp+89];
+			w->lowsL -= w->bL[temp+83];
+			w->lowsL -= w->bL[temp+79];
+			w->lowsL -= w->bL[temp+73];
+			w->lowsL -= w->bL[temp+71];
+			w->lowsL -= w->bL[temp+67];
+			w->lowsL -= w->bL[temp+61];
+			w->lowsL -= w->bL[temp+59];
+			w->lowsL -= w->bL[temp+53];
+			w->lowsL -= w->bL[temp+47];
+			w->lowsL -= w->bL[temp+43];
+			w->lowsL -= w->bL[temp+41];
+			w->lowsL -= w->bL[temp+37];
+			w->lowsL -= w->bL[temp+31];
+			w->lowsL -= w->bL[temp+29];
+			w->lowsL -= w->bL[temp+23];
+			w->lowsL -= w->bL[temp+19];
+			w->lowsL -= w->bL[temp+17];
+			w->lowsL -= w->bL[temp+13];
+			w->lowsL -= w->bL[temp+11];
+			w->lowsL -= w->bL[temp+7];
+			w->lowsL -= w->bL[temp+5];
+			w->lowsL -= w->bL[temp+3];
+			w->lowsL -= w->bL[temp+2];
+			w->lowsL -= w->bL[temp+1];
+			
+			
+			w->lowsR -= w->bR[temp+127];
+			w->lowsR -= w->bR[temp+113];
+			w->lowsR -= w->bR[temp+109];
+			w->lowsR -= w->bR[temp+107];
+			w->lowsR -= w->bR[temp+103];
+			w->lowsR -= w->bR[temp+101];
+			w->lowsR -= w->bR[temp+97];
+			w->lowsR -= w->bR[temp+89];
+			w->lowsR -= w->bR[temp+83];
+			w->lowsR -= w->bR[temp+79];
+			w->lowsR -= w->bR[temp+73];
+			w->lowsR -= w->bR[temp+71];
+			w->lowsR -= w->bR[temp+67];
+			w->lowsR -= w->bR[temp+61];
+			w->lowsR -= w->bR[temp+59];
+			w->lowsR -= w->bR[temp+53];
+			w->lowsR -= w->bR[temp+47];
+			w->lowsR -= w->bR[temp+43];
+			w->lowsR -= w->bR[temp+41];
+			w->lowsR -= w->bR[temp+37];
+			w->lowsR -= w->bR[temp+31];
+			w->lowsR -= w->bR[temp+29];
+			w->lowsR -= w->bR[temp+23];
+			w->lowsR -= w->bR[temp+19];
+			w->lowsR -= w->bR[temp+17];
+			w->lowsR -= w->bR[temp+13];
+			w->lowsR -= w->bR[temp+11];
+			w->lowsR -= w->bR[temp+7];
+			w->lowsR -= w->bR[temp+5];
+			w->lowsR -= w->bR[temp+3];
+			w->lowsR -= w->bR[temp+2];
+			w->lowsR -= w->bR[temp+1];
+			
+			
+			w->lowsL *= subs;
+			w->lowsL *= subs;
+			w->lowsR *= subs;
+			w->lowsR *= subs;
+			
+			temp = count+refL2;
+			
+			w->lowsL += w->bL[temp+127];
+			w->lowsL += w->bL[temp+113];
+			w->lowsL += w->bL[temp+109];
+			w->lowsL += w->bL[temp+107];
+			w->lowsL += w->bL[temp+103];
+			w->lowsL += w->bL[temp+101];
+			w->lowsL += w->bL[temp+97];
+			w->lowsL += w->bL[temp+89];
+			w->lowsL += w->bL[temp+83];
+			w->lowsL += w->bL[temp+79];
+			w->lowsL += w->bL[temp+73];
+			w->lowsL += w->bL[temp+71];
+			w->lowsL += w->bL[temp+67];
+			w->lowsL += w->bL[temp+61];
+			w->lowsL += w->bL[temp+59];
+			w->lowsL += w->bL[temp+53];
+			w->lowsL += w->bL[temp+47];
+			w->lowsL += w->bL[temp+43];
+			w->lowsL += w->bL[temp+41];
+			w->lowsL += w->bL[temp+37];
+			w->lowsL += w->bL[temp+31];
+			w->lowsL += w->bL[temp+29];
+			w->lowsL += w->bL[temp+23];
+			w->lowsL += w->bL[temp+19];
+			w->lowsL += w->bL[temp+17];
+			w->lowsL += w->bL[temp+13];
+			w->lowsL += w->bL[temp+11];
+			w->lowsL += w->bL[temp+7];
+			w->lowsL += w->bL[temp+5];
+			w->lowsL += w->bL[temp+3];
+			w->lowsL += w->bL[temp+2];
+			w->lowsL += w->bL[temp+1];
+			
+
+			w->lowsR += w->bR[temp+127];
+			w->lowsR += w->bR[temp+113];
+			w->lowsR += w->bR[temp+109];
+			w->lowsR += w->bR[temp+107];
+			w->lowsR += w->bR[temp+103];
+			w->lowsR += w->bR[temp+101];
+			w->lowsR += w->bR[temp+97];
+			w->lowsR += w->bR[temp+89];
+			w->lowsR += w->bR[temp+83];
+			w->lowsR += w->bR[temp+79];
+			w->lowsR += w->bR[temp+73];
+			w->lowsR += w->bR[temp+71];
+			w->lowsR += w->bR[temp+67];
+			w->lowsR += w->bR[temp+61];
+			w->lowsR += w->bR[temp+59];
+			w->lowsR += w->bR[temp+53];
+			w->lowsR += w->bR[temp+47];
+			w->lowsR += w->bR[temp+43];
+			w->lowsR += w->bR[temp+41];
+			w->lowsR += w->bR[temp+37];
+			w->lowsR += w->bR[temp+31];
+			w->lowsR += w->bR[temp+29];
+			w->lowsR += w->bR[temp+23];
+			w->lowsR += w->bR[temp+19];
+			w->lowsR += w->bR[temp+17];
+			w->lowsR += w->bR[temp+13];
+			w->lowsR += w->bR[temp+11];
+			w->lowsR += w->bR[temp+7];
+			w->lowsR += w->bR[temp+5];
+			w->lowsR += w->bR[temp+3];
+			w->lowsR += w->bR[temp+2];
+			w->lowsR += w->bR[temp+1];
+			
+			
+			w->lowsL *= subs;
+			w->lowsR *= subs;
+			
+		}
+		
+		bridgerectifier = aw_sin(f_abs(w->lowsL) * softness);
+		
+		
+		if (w->lowsL > 0) w->lowsL = bridgerectifier;
+		else w->lowsL = -bridgerectifier;
+
+		bridgerectifier = aw_sin(f_abs(w->lowsR) * softness);
+		
+		
+		if (w->lowsR > 0) w->lowsR = bridgerectifier;
+		else w->lowsR = -bridgerectifier;
+		
+		w->iirLowsAL = (w->iirLowsAL * invcalibsubs) + (w->lowsL * calibsubs);
+		w->lowsL = w->iirLowsAL;
+		bridgerectifier = aw_sin(f_abs(w->lowsL));
+		if (w->lowsL > 0) w->lowsL = bridgerectifier;
+		else w->lowsL = -bridgerectifier;
+
+		w->iirLowsAR = (w->iirLowsAR * invcalibsubs) + (w->lowsR * calibsubs);
+		w->lowsR = w->iirLowsAR;
+		bridgerectifier = aw_sin(f_abs(w->lowsR));
+		if (w->lowsR > 0) w->lowsR = bridgerectifier;
+		else w->lowsR = -bridgerectifier;
+		
+		w->iirLowsBL = (w->iirLowsBL * invcalibsubs) + (w->lowsL * calibsubs);
+		w->lowsL = w->iirLowsBL;
+		bridgerectifier = aw_sin(f_abs(w->lowsL)) * 2.0f;
+		if (w->lowsL > 0) w->lowsL = bridgerectifier;
+		else w->lowsL = -bridgerectifier;
+		
+		w->iirLowsBR = (w->iirLowsBR * invcalibsubs) + (w->lowsR * calibsubs);
+		w->lowsR = w->iirLowsBR;
+		bridgerectifier = aw_sin(f_abs(w->lowsR)) * 2.0f;
+		if (w->lowsR > 0) w->lowsR = bridgerectifier;
+		else w->lowsR = -bridgerectifier;
+		
+		if (highslift > 0.0f) inputSampleL += (highsL * (1.0f-f_abs(inputSampleL*hardness)));
+		if (subslift > 0.0f) inputSampleL += (w->lowsL * (1.0f-f_abs(inputSampleL*softness)));
+
+		if (highslift > 0.0f) inputSampleR += (highsR * (1.0f-f_abs(inputSampleR*hardness)));
+		if (subslift > 0.0f) inputSampleR += (w->lowsR * (1.0f-f_abs(inputSampleR*softness)));
+
+		if (inputSampleL > w->refclipL && w->refclipL > 0.9f) w->refclipL -= 0.01f;
+		if (inputSampleL < -w->refclipL && w->refclipL > 0.9f) w->refclipL -= 0.01f;
+		if (w->refclipL < 0.99f) w->refclipL += 0.00001f;
+		
+
+		if (inputSampleR > w->refclipR && w->refclipR > 0.9f) w->refclipR -= 0.01f;
+		if (inputSampleR < -w->refclipR && w->refclipR > 0.9f) w->refclipR -= 0.01f;
+		if (w->refclipR < 0.99f) w->refclipR += 0.00001f;
+		
+		
+		if (w->lastSampleL >= w->refclipL)
+		{
+			if (inputSampleL < w->refclipL) w->lastSampleL = ((w->refclipL*hardness) + (inputSampleL * softness));
+			else w->lastSampleL = w->refclipL;
+		}
+
+		if (w->lastSampleR >= w->refclipR)
+		{
+			if (inputSampleR < w->refclipR) w->lastSampleR = ((w->refclipR*hardness) + (inputSampleR * softness));
+			else w->lastSampleR = w->refclipR;
+		}
+		
+		if (w->lastSampleL <= -w->refclipL)
+		{
+			if (inputSampleL > -w->refclipL) w->lastSampleL = ((-w->refclipL*hardness) + (inputSampleL * softness));
+			else w->lastSampleL = -w->refclipL;
+		}
+		
+		if (w->lastSampleR <= -w->refclipR)
+		{
+			if (inputSampleR > -w->refclipR) w->lastSampleR = ((-w->refclipR*hardness) + (inputSampleR * softness));
+			else w->lastSampleR = -w->refclipR;
+		}
+		
+		if (inputSampleL > w->refclipL)
+		{
+			if (w->lastSampleL < w->refclipL) inputSampleL = ((w->refclipL*hardness) + (w->lastSampleL * softness));
+			else inputSampleL = w->refclipL;
+		}
+		
+		if (inputSampleR > w->refclipR)
+		{
+			if (w->lastSampleR < w->refclipR) inputSampleR = ((w->refclipR*hardness) + (w->lastSampleR * softness));
+			else inputSampleR = w->refclipR;
+		}
+		
+		if (inputSampleL < -w->refclipL)
+		{
+			if (w->lastSampleL > -w->refclipL) inputSampleL = ((-w->refclipL*hardness) + (w->lastSampleL * softness));
+			else inputSampleL = -w->refclipL;
+		}
+		
+		if (inputSampleR < -w->refclipR)
+		{
+			if (w->lastSampleR > -w->refclipR) inputSampleR = ((-w->refclipR*hardness) + (w->lastSampleR * softness));
+			else inputSampleR = -w->refclipR;
+		}
+		w->lastSampleL = inputSampleL;
+		w->lastSampleR = inputSampleR;
+		
+		switch (mode)
+		{
+			case 1:; break; 
+			case 2:; inputSampleL /= inputGain; inputSampleR /= inputGain; break; 
+			case 3:; inputSampleL = overshootL + highsL + w->lowsL; inputSampleR = overshootR + highsR + w->lowsR; break; 
+		}
+		
+		
+		if (inputSampleL > w->refclipL) inputSampleL = w->refclipL;
+		if (inputSampleL < -w->refclipL) inputSampleL = -w->refclipL;
+		if (inputSampleR > w->refclipR) inputSampleR = w->refclipR;
+		if (inputSampleR < -w->refclipR) inputSampleR = -w->refclipR;
+		
+		
+		*out1 = inputSampleL;
+		*out2 = inputSampleR;
+
+		in1++;
+		in2++;
+		out1++;
+		out2++;
+    }
+}
+
 const sfm_aw_t sfm_aw_algos[] = {
     {4, sizeof(aw_Logical4_t), 5, -1, 0, aw_Logical4_init, aw_Logical4_set, aw_Logical4_run, {"THRESHOLD", "RATIO", "ATTACK", "MAKEUP GAIN", "MIX"}, {0.5f, 0.2f, 0.19202f, 0.5f, 1.0f}},
     {46, sizeof(aw_Capacitor_t), 3, -1, 0, aw_Capacitor_init, aw_Capacitor_set, aw_Capacitor_run, {"LOWPASS", "HIGHPASS", "MIX"}, {1.0f, 0.0f, 1.0f}},
@@ -6192,6 +7218,9 @@ const sfm_aw_t sfm_aw_algos[] = {
     {68, sizeof(aw_ToVinyl4_t), 4, -1, 0, aw_ToVinyl4_init, aw_ToVinyl4_set, aw_ToVinyl4_run, {"MID HIGHPASS", "SIDE HIGHPASS", "HF LIMITER", "GROOVE WEAR"}, {0.203419f, 0.342405f, 0.33f, 0.1f}},
     {18, sizeof(aw_GrooveWear_t), 2, -1, 0, aw_GrooveWear_init, aw_GrooveWear_set, aw_GrooveWear_run, {"AMOUNT", "MIX"}, {0.064f, 1.0f}},
     {31, sizeof(aw_Focus_t), 5, 2, 4, aw_Focus_init, aw_Focus_set, aw_Focus_run, {"BOOST", "FOCUS", "MODE", "BOOST OUTPUT", "MIX"}, {0.0f, 0.5f, 0.0f, 1.0f, 1.0f}},
+    {3, sizeof(aw_Compresaturator_t), 5, -1, 0, aw_Compresaturator_init, aw_Compresaturator_set, aw_Compresaturator_run, {"DRIVE", "CLAMP", "EXPAND", "OUTPUT", "MIX"}, {0.5f, 0.5f, 0.5f, 1.0f, 1.0f}},
+    {8, sizeof(aw_Pop_t), 3, -1, 0, aw_Pop_init, aw_Pop_set, aw_Pop_run, {"AMOUNT", "OUTPUT", "MIX"}, {0.3f, 1.0f, 1.0f}},
+    {0, sizeof(aw_ADClip7_t), 4, 3, 2, aw_ADClip7_init, aw_ADClip7_set, aw_ADClip7_run, {"BOOST", "SOFTEN", "ENHANCE", "MODE"}, {0.0f, 0.5f, 0.5f, 0.0f}},
 };
 const int sfm_aw_n = (int)(sizeof sfm_aw_algos / sizeof sfm_aw_algos[0]);
 

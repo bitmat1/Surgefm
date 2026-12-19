@@ -1672,6 +1672,170 @@ static void comb_run(int s, comb_t *c, float *L, float *R)
     mix_block(L, R, wL, wR, p[CB_MIX]);
 }
 
+/* ---------------------------------------------------------------- Exciter (Surge's chowdsp ExciterEffect.cpp) */
+/* The input times DRIVE, high-passed at TONE, times its level (a diode-like detector: one for both channels, as
+ * Surge's, which feeds it the left then the right), through tanh; added to the dry by MIX. Surge runs it at twice the
+ * rate (its upsampler halving the level): here each sample twice, the input held, the two averaged. */
+enum { EX_DRIVE, EX_TONE, EX_ATT, EX_REL, EX_MIX };
+typedef struct {
+    bq_t hp;
+    float z;
+} excite_t;
+
+static inline float tanh_f(float x)
+{
+    float e;
+    x = f_clamp(x, -9.0f, 9.0f);
+    e = f_exp2(2.8853901f * x);
+    return (e - 1.0f) / (e + 1.0f);
+}
+
+static void excite_run(int s, excite_t *x, float *L, float *R)
+{
+    const float *p = P(s);
+    float tone = f_clamp(p[EX_TONE], 0.0f, 1.0f), cut, drive, att, rel, ta, tr, mix = f_clamp(p[EX_MIX], 0.0f, 1.0f);
+    int k, o;
+    cut = f_clamp(500.0f * f_pow(20.0f, tone), 10.0f, 0.48f * SFM_SR);
+    bq_hp(&x->hp, cut * PI2F * SFM_SR_INV * 0.5f, 0.7071f);   /* (set for twice the rate, as Surge's) */
+    drive = 8.0f * f_pow(f_clamp(p[EX_DRIVE], 0.0f, 1.0f), 1.5f) * f_pow(0.2f, 1.0f - tone);
+    att = f_clamp(f_exp2(6.6438562f * p[EX_ATT]), 2.5f, 40.0f);
+    rel = f_clamp(10.0f * f_exp2(6.6438562f * p[EX_REL]), 25.0f, 400.0f);
+    /* exp(-2 pi 1000 / 44100 / ms): Surge's time constants, from the base rate though run at twice it */
+    ta = f_exp2(-0.20554f / att), tr = f_exp2(-0.20554f / rel);
+    for (k = 0; k < BLK; k++) {
+        float il = 0.5f * drive * L[k], ir = 0.5f * drive * R[k], sl = 0.0f, sr = 0.0f;
+        for (o = 0; o < 2; o++) {
+            float l = bq_tick(&x->hp, 0, il), r = bq_tick(&x->hp, 1, ir), d, lv;
+            d = 5.0f * (f_exp2(2.7856f * l) - 1.0f);      /* 25 * 0.2 * (exp(0.05 / 0.0259 x) - 1) */
+            x->z = d + (d > x->z ? ta : tr) * (x->z - d);
+            lv = x->z;
+            sl += tanh_f(l) * lv;
+            d = 5.0f * (f_exp2(2.7856f * r) - 1.0f);
+            x->z = d + (d > x->z ? ta : tr) * (x->z - d);
+            sr += tanh_f(r) * x->z;
+        }
+        L[k] += 0.5f * sl * mix, R[k] += 0.5f * sr * mix;
+    }
+}
+
+/* ---------------------------------------------------------------- Neuron (Surge's chowdsp NeuronEffect.cpp) */
+/* A gated recurrent unit a channel, its past output read back through a short delay (a comb, tuned by COMB FREQ and
+ * SEPARATION, the LFO moving it); then a 5.6 Hz high pass, the makeup gain, the width and the gain. Surge runs it at
+ * four times the rate (its two upsamplers each halving the level: the input a quarter): here too, each sample four
+ * times, the input held, the four averaged (its recurrence is a one-pole filter a step: at 44.1 kHz it is 9 dB dull). Its LFO
+ * (sst FXModControl) is stepped four times a sample against a block's interpolation; here it moves across each block
+ * as written. */
+enum { NE_DRIVE, NE_SQUASH, NE_STAB, NE_ASYM, NE_BIAS, NE_FREQ, NE_SEP, NE_WAVE, NE_RATE, NE_DEPTH, NE_WIDTH, NE_GAIN };
+#define NE_N 2048                       /* (at four times the rate: COMB FREQ's lowest, LFO at 1.5, 1,535) */
+typedef struct {
+    float line[2][NE_N];
+    int wp;
+    float y[2], wf, wh, uf, uh, bf, d[2], ph, lfo;
+    bq_t dc;
+    int on;
+} neuron_t;
+
+static inline float sigm(float x) { return 1.0f / (1.0f + f_exp2(-1.4426950f * f_clamp(x, -60.0f, 60.0f))); }
+
+static void neuron_run(int s, neuron_t *n, float *L, float *R)
+{
+    const float *p = P(s);
+    float wf = f_clamp(p[NE_SQUASH], 0.0f, 1.0f) * 20.0f, whc = f_clamp(p[NE_DRIVE], 0.0f, 1.0f);
+    float wh = db_to_linear(whc), uf = f_clamp(p[NE_STAB], 0.0f, 1.0f) * 5.0f;
+    float uh = f_clamp(p[NE_ASYM], 0.0f, 1.0f) * 0.9f, bfc = f_clamp(p[NE_BIAS], 0.0f, 1.0f), bf = bfc * 6.0f - 1.0f;
+    float d[2], lfo0, lfo1, depth = f_clamp(p[NE_DEPTH], 0.0f, 2.0f), mk;
+    int k, c;
+    d[0] = 2.0f * SFM_SR / (PI2F * 440.0f * f_exp2(p[NE_FREQ] * (1.0f / 12.0f)));
+    d[1] = 2.0f * SFM_SR / (PI2F * 440.0f * f_exp2((p[NE_FREQ] + p[NE_SEP]) * (1.0f / 12.0f)));
+    if (deact(s, NE_RATE))              /* off: RATE places the phase (its range -8..10) */
+        n->ph = f_clamp((p[NE_RATE] + 8.0f) * (1.0f / 18.0f), 0.0f, 1.0f);
+    else
+        n->ph += env_rate(-f_clamp(p[NE_RATE], -8.0f, 10.0f));
+    n->ph -= f_floor(n->ph);
+    lfo1 = depth * ph_wave((int)p[NE_WAVE], n->ph);
+    if (!n->on) {
+        n->wf = wf, n->wh = wh, n->uf = uf, n->uh = uh, n->bf = bf, n->d[0] = d[0], n->d[1] = d[1], n->lfo = lfo1;
+        n->on = 1;
+    }
+    lfo0 = n->lfo;
+    /* (Surge's smoothing: 200 steps at four times the rate, 50 samples: 0.64 of the way a block) */
+    n->wf += (wf - n->wf) * 0.64f, n->wh += (wh - n->wh) * 0.64f, n->uf += (uf - n->uf) * 0.64f;
+    n->uh += (uh - n->uh) * 0.64f, n->bf += (bf - n->bf) * 0.64f;
+    for (c = 0; c < 2; c++)
+        n->d[c] += (d[c] - n->d[c]) * 0.64f;
+    for (k = 0; k < BLK; k++) {
+        float lv = 1.0f + 0.5f * (lfo0 + (lfo1 - lfo0) * (float)k * BLK_INV);
+        float x0 = 0.25f * L[k], x1 = 0.25f * R[k], a0 = 0.0f, a1 = 0.0f;
+        int o;
+        for (o = 0; o < 4; o++) {
+            for (c = 0; c < 2; c++) {
+                float x = c ? x1 : x0, yp = n->y[c], f, out, dt, rp, fr, *ln = n->line[c];
+                int i0;
+                f = sigm(n->wf * x + n->uf * yp + n->bf);
+                out = f * yp + (1.0f - f) * tanh_f(n->wh * x + n->uh * f * yp);
+                ln[n->wp] = out;
+                dt = f_clamp(n->d[c] * lv, 0.0f, (float)NE_N - 2.0f);   /* 0: the sample just written */
+                rp = (float)n->wp - dt;
+                if (rp < 0.0f)
+                    rp += (float)NE_N;
+                i0 = (int)rp;
+                fr = rp - (float)i0;
+                n->y[c] = ln[i0 & (NE_N - 1)] + (ln[(i0 - 1) & (NE_N - 1)] - ln[i0 & (NE_N - 1)]) * fr;
+                if (c)
+                    a1 += out;
+                else
+                    a0 += out;
+            }
+            n->wp = (n->wp + 1) & (NE_N - 1);
+        }
+        L[k] = 0.25f * a0, R[k] = 0.25f * a1;
+    }
+    n->lfo = lfo1;
+    bq_hp(&n->dc, 35.0f * SFM_SR_INV, 0.707f);   /* (Surge's coeff_HP(35 / samplerate): an omega of that, 5.6 Hz) */
+    bq_block(&n->dc, L, R);
+    mk = (f_exp2(-0.11898f * 1.4426950f * whc) + 1.0f) * (6.0f * f_pow(bfc, 7.5f) + 0.9f);
+    for (k = 0; k < BLK; k++)
+        L[k] *= mk, R[k] *= mk;
+    width_block(L, R, p[NE_WIDTH]);
+    mk = db_to_linear(p[NE_GAIN]);
+    for (k = 0; k < BLK; k++)
+        L[k] *= mk, R[k] *= mk;
+}
+
+/* ---------------------------------------------------------------- CHOW (Surge's chowdsp CHOWEffect.cpp) */
+/* Above THRESHOLD (below its negative with FLIP) the level rises 1/RATIO as fast; then a makeup gain and MIX. Surge
+ * runs it at four times the rate, its input a quarter and its output four times: the same, here at 44.1 kHz, as a
+ * threshold four times higher (the knee alone aliases more). */
+enum { CW_THRESH, CW_RATIO, CW_FLIP, CW_MIX };
+typedef struct {
+    float th, ra;
+    int on;
+} chow_t;
+
+static void chow_run(int s, chow_t *c, float *L, float *R)
+{
+    const float *p = P(s);
+    float thdb = f_clamp(p[CW_THRESH], -96.0f, 0.0f), th = 4.0f * db_to_linear(thdb), ra = f_clamp(p[CW_RATIO], 1.0f, 20.0f);
+    float mk = db_to_linear((thdb / 12.0f) * (1.0f / ra - 1.0f) - 1.0f), wL[BLK], wR[BLK], ir;
+    int k, flip = p[CW_FLIP] > 0.5f;
+    if (!c->on)
+        c->th = th, c->ra = ra, c->on = 1;
+    c->th += (th - c->th) * 0.12f, c->ra += (ra - c->ra) * 0.12f;
+    th = c->th, ir = 1.0f / c->ra;
+    for (k = 0; k < BLK; k++) {
+        float l = L[k], r = R[k];
+        if (!flip) {
+            if (l > th) l = th + (l - th) * ir;
+            if (r > th) r = th + (r - th) * ir;
+        } else {
+            if (l < -th) l = -th + (l + th) * ir;
+            if (r < -th) r = -th + (r + th) * ir;
+        }
+        wL[k] = l * mk, wR[k] = r * mk;
+    }
+    mix_block(L, R, wL, wR, p[CW_MIX]);
+}
+
 /* ---------------------------------------------------------------- Treemonster (sst-effects TreemonsterCore.h) */
 /* A pitch found from the input's rising zero crossings (above the threshold, after its own low and high cuts) plays
  * a sine, ring modulated with the input; its envelope scales the sine (both channels by the left's, as Surge). */
@@ -1869,6 +2033,9 @@ static void *fx_new(int s, int t)
     case FXT_MSTOOL: st = ar_take(sizeof(mstool_t)); break;
     case FXT_RESONATOR: st = ar_take(sizeof(reson_t)); break;
     case FXT_COMBULATOR: st = comb_new(s); break;
+    case FXT_EXCITER: st = ar_take(sizeof(excite_t)); break;
+    case FXT_NEURON: st = ar_take(sizeof(neuron_t)); break;
+    case FXT_CHOW: st = ar_take(sizeof(chow_t)); break;
     case FXT_TREEMONSTER: st = ar_take(sizeof(tree_t)); break;
     case FXT_AIRWIN: st = airwin_new(s); break;
     default: break;
@@ -1965,6 +2132,9 @@ static void fx_run1(int s, float *L, float *R)
     case FXT_MSTOOL: mstool_run(s, (mstool_t *)slot[s].st, L, R); break;
     case FXT_RESONATOR: reson_run(s, (reson_t *)slot[s].st, L, R); break;
     case FXT_COMBULATOR: comb_run(s, (comb_t *)slot[s].st, L, R); break;
+    case FXT_EXCITER: excite_run(s, (excite_t *)slot[s].st, L, R); break;
+    case FXT_NEURON: neuron_run(s, (neuron_t *)slot[s].st, L, R); break;
+    case FXT_CHOW: chow_run(s, (chow_t *)slot[s].st, L, R); break;
     case FXT_TREEMONSTER: tree_run(s, (tree_t *)slot[s].st, L, R); break;
     case FXT_AIRWIN: airwin_run(s, (airwin_t *)slot[s].st, L, R); break;
     default: break;

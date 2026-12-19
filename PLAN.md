@@ -340,3 +340,15 @@ less if it is short. Against Surge: level within 0.1 dB, log-mel 2.3 dB. FM-1: a
 - **Sync in float.** Modern's sync takes a second difference divided by dp²: about -56 dB of noise at 55 Hz.
 
 **Engine fixes found while porting Window (2026-12-17):** the output's soft clip shaped every level (a tanh), so chords intermodulated (third-order products at -30 dB): now linear to 0.8 and a soft knee above (`out_knee`). The host phrase renderer (`engine_test --phrase`) lost the rest of a 32-sample block at each note event, a click in every comparison's run and the note-off clicks seen in Piano Bass; it now renders whole blocks. With both, Sine matches Surge exactly.
+
+**Phase 7, step 5 (2026-12-19).** Exciter (9 patches; its 2x as each sample twice, within 0.1 dB of Surge, 5 % of a
+block on the FM-1), Neuron (20; 4x as Surge, as its GRU is a one-pole filter a step: at 1x it was 9 dB dull above
+1.6 kHz; within 0.2 dB, 23 %), CHOW (3; Surge's 4x with the input a quarter and the output 4x is a threshold 4x
+higher at 1x; within 0.1 dB, 1 %). Spring reverb (31) is **left out**: 16 nested allpass pairs on 4 lanes, each a
+Thiran-interpolated line (128 a sample), plus 4 reflection lines of up to 12,800 samples a channel: far past the
+FM-1's CPU and the arena. Bonsai (8 patches, about 1,000 lines of one-pole filters) is not done yet. Step 4's
+Airwindows with buffers: Compresaturator (22; 10 %), Pop (20; 17 %), ADClip7 (10; 37 %), their buffers float in the
+arena (88, 80, 178 KB); ADClip7's quiet passage is 4 dB of log-mel from Surge's (its 40 Hz +12 dB), the rest within
+1.7 dB. Flash: the cold units (`sfm_fxp.c`, `sfm_fxw.c`, `sfm_patch.c`) made minsize by an IR pass
+(`app/tools/size_fns.py`) freed 26 KB; the Airwindows minsize but Logical4's and ToTape6's sample loops, 9.7 KB.
+27.5 KB left.

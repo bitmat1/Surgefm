@@ -6,7 +6,8 @@
 #include <stdint.h>
 
 typedef struct {
-    uint16_t id, size;                  /* Surge's id; the state's bytes */
+    uint16_t id;                        /* Surge's id */
+    uint32_t size;                      /* the state's bytes */
     int8_t np, int_p, int_max;          /* parameters; the one that is whole (-1: none), its largest value */
     void (*init)(void *st);             /* the state's start values (on zeroed memory) */
     void (*set)(void *st, int i, float v);   /* parameter i, 0..1 */
@@ -25,10 +26,13 @@ const sfm_aw_t *sfm_aw_find(int id);    /* 0: not played */
 static inline int sfm_aw_known(int id)
 {
     switch (id) {
+    case 0: /* ADClip7 */
     case 2: /* ButterComp2 */
+    case 3: /* Compresaturator */
     case 4: /* Logical4 */
     case 5: /* Mojo */
     case 7: /* Point */
+    case 8: /* Pop */
     case 9: /* Pressure4 */
     case 13: /* BitGlitter */
     case 15: /* DeRez2 */

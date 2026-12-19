@@ -6,7 +6,8 @@ usb_manufacturer = "surgefm-fm1"
 usb_product = "SurgeFM1"           # the USB MIDI port's and audio device's name
 usb_serial = true              # a serial from the chip: macOS names the device afresh (it kept "h1" by its port)
 o2 = ["dsp/*.c"]               # the DSP at -O2, apart from the unity build
-o2_cflags = ["-DSFM_DEVICE=1", "-DF_ALL_INLINE=1"]   # the render's hot code in RAM (sfm_dsp.h SFM_HOT), its helpers inline
+o2_cflags = ["-DSFM_DEVICE=1", "-DF_ALL_INLINE=1"]
+ir_pass = "tools/size_fns.py"   # the cold units (loading, saving, packing a patch) minsize   # the render's hot code in RAM (sfm_dsp.h SFM_HOT), its helpers inline
 cpu2 = true                    # the second core renders half the voices (base docs/SECOND-CORE.md)
 cpu2_fallback = true           # a second core that fails: one core until power-off, not a restart
 cpu2_stack = 4096              # its jobs' stack (the voice's block and the oscillators')

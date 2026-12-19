@@ -127,9 +127,17 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   `filt_set`, at 44.1 kHz; the input halved as Surge's upsampler does) and `tree_run`. Within 2.4 dB of Surge
   (Resonator; its tone 2.4 dB) and 0.5 dB (Treemonster); on the FM-1 about 12 % and 1 % of a block. bp12's Legacy
   subtypes (3, 4) now use BP24's coefficients on the 12 dB unit, and patches before revision 27 get them, as Surge.
+- **Exciter, Neuron, CHOW; Airwindows Compresaturator, Pop, ADClip7 (phase 7; not yet heard by the owner):**
+  `sfm_fx.c` `excite_run` (2x as Surge, each sample twice), `neuron_run` (4x as Surge: its recurrence is a one-pole a
+  step), `chow_run` (its 4x as a threshold 4x higher). Within 0.1 dB, 0.2 dB, 0.1 dB of Surge. The three Airwindows
+  keep their buffers in float in the arena (80-180 KB: with a wavetable patch they may not fit, the slot then off);
+  ADClip7's quiet passage 4 dB from Surge's (log-mel, 40 Hz). On the FM-1: Exciter 5 %, Neuron 23 %, CHOW 1 %,
+  Compresaturator 10 %, Pop 17 %, ADClip7 37 % of a block. Spring reverb left out (128 interpolated allpasses a sample
+  and 200 KB of lines). The loader, the writer and the patch code are minsize (`app/tools/size_fns.py`, fm1.toml's
+  `ir_pass`): 26 KB of flash. Flash: 27.5 KB left.
 - **Combulator (phase 7; not yet heard by the owner):** `sfm_fx.c` `comb_run`: three combs a channel on 16-bit lines
   of 8192 samples (`comb_new`, fewer if the arena is short; down to 5.4 Hz), linear reads at 44.1 kHz. Within 0.1 dB of
-  Surge (tone 2.3 dB); about 9 % of a block on the FM-1. Flash: 6.1 KB left.
+  Surge (tone 2.3 dB); about 9 % of a block on the FM-1. (Flash then: 6.1 KB.)
 - **Macro learn** (not yet tried on the FM-1): REC on the Perform page, then a macro's knob arms that macro (its value
   kept); on any page a knob then sets its depth to that target, as REC does with other sources (`ui.c` `input`;
   `host/tests/19_macro_learn.txt`). REC again: off.

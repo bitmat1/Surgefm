@@ -13,8 +13,8 @@ OSC = dict(classic=0, sine=1, wavetable=2, shnoise=3, fm3=5, fm2=6, window=7, mo
 FT = dict(lp12=1, lp24=2, ladder=3, hp12=4, hp24=5, bp12=6, notch=7, comb=8, snh=9)
 WS = dict(soft=1, hard=2, asym=3, sine=4, digital=5)
 FBC = dict(serial1=0, serial2=1, serial3=2, dual1=3, dual2=4, stereo=5, ring=6, wide=7)
-FX = dict(delay=1, reverb1=2, phaser=3, rotary=4, distortion=5, eq=6, freqshift=7, conditioner=8, chorus=9,
-          reverb2=11, flanger=12, ringmod=13, geq=16, resonator=17, combulator=21, treemonster=24, waveshaper=25, mstool=26)
+FX = dict(neuron=15, chow=18, delay=1, reverb1=2, phaser=3, rotary=4, distortion=5, eq=6, freqshift=7, conditioner=8, chorus=9,
+          reverb2=11, flanger=12, ringmod=13, geq=16, resonator=17, exciter=19, combulator=21, treemonster=24, waveshaper=25, mstool=26)
 
 
 def variants():
@@ -93,7 +93,7 @@ def variants():
     v += [("env_slow", [(["scene", 0, "adsr", 0, "a"], 0.0), (["scene", 0, "adsr", 0, "d"], 0.0),
                         (["scene", 0, "adsr", 0, "s"], 0.5), (["scene", 0, "adsr", 0, "r"], 1.0)])]
     for t in ("delay", "reverb1", "reverb2", "chorus", "phaser", "flanger", "distortion", "eq", "rotary",
-              "freqshift", "conditioner", "ringmod", "geq", "waveshaper", "resonator", "treemonster", "combulator"):
+              "freqshift", "conditioner", "ringmod", "geq", "waveshaper", "resonator", "treemonster", "combulator", "exciter", "neuron", "chow"):
         v += [("fx_" + t, [(["fx", 0, "type"], float(FX[t]))])]
     for name, sid, n in airwindows():   # each Airwindows algorithm SurgeFM plays, its parameters at 0.7
         v += [("fx_aw_" + name.lower(), [(["fx", 0, "type"], 14.0), (["fx", 0, "p", 0], float(sid))] +

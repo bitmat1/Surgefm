@@ -301,7 +301,7 @@ static par_t par_scene(const float *sc, int i)
  * one's twelve parameters, in Surge's units */
 static const char *const N_FXT[] = {"OFF", "DELAY", "REVERB 1", "PHASER", "ROTARY", "DISTORTION", "EQ", "FREQ SHIFT",
                                     "CONDITIONER", "CHORUS", "-", "REVERB 2", "FLANGER", "RING MOD",
-                                    "AIRWINDOWS", "NEURON*", "GRAPHIC EQ", "RESONATOR", "CHOW*", "EXCITER*",
+                                    "AIRWINDOWS", "NEURON", "GRAPHIC EQ", "RESONATOR", "CHOW", "EXCITER",
                                     "ENSEMBLE*", "COMBULATOR", "NIMBUS*", "TAPE*", "TREEMONSTER", "WAVESHAPER",
                                     "MS TOOL", "SPRING VERB*", "BONSAI*", "-", "FLOATY DLY*", "CONVOLUTION*"};
 #define NFXT ((int)(sizeof N_FXT / sizeof N_FXT[0]))
@@ -378,6 +378,13 @@ static const fxp_t FXP[FXT_N][12] = {
                         {"OFFSET 3", -60, 60, FM_SEMI}, {"FEEDBACK", -1, 1, FM_BIP}, {"TONE", -1, 1, FM_BIP},
                         {"GAIN 1", 0, 1, FM_PCT}, {"GAIN 2", 0, 1, FM_PCT}, {"GAIN 3", 0, 1, FM_PCT},
                         {"PAN 2", -1, 1, FM_BIP}, {"PAN 3", -1, 1, FM_BIP}, {"MIX", 0, 1, FM_PCT}},
+    [FXT_EXCITER] = {{"DRIVE", 0, 1, FM_PCT}, {"TONE", 0, 1, FM_PCT}, {"ATTACK", 0, 1, FM_PCT}, {"RELEASE", 0, 1, FM_PCT},
+                     {"MIX", 0, 1, FM_PCT}},
+    [FXT_NEURON] = {{"DRIVE", -24, 24, FM_DB}, {"SQUASH", 0, 1, FM_PCT}, {"STABILITY", 0, 1, FM_PCT},
+                    {"ASYMMETRY", 0, 1, FM_PCT}, {"BIAS", 0, 1, FM_PCT}, {"COMB FREQ", -60, 70, FM_FREQ},
+                    {"SEPARATION", -60, 60, FM_SEMI}, {"LFO WAVE", 0, 6, FM_LIST}, {"LFO RATE", -7, 9, FM_RATE},
+                    {"LFO DEPTH", 0, 1, FM_PCT}, {"WIDTH", -24, 24, FM_DB}, {"GAIN", -24, 24, FM_DB}},
+    [FXT_CHOW] = {{"THRESHOLD", -96, 0, FM_DB}, {"RATIO", 1, 20, FM_RATIO}, {"FLIP", 0, 1, FM_ONOFF}, {"MIX", 0, 1, FM_PCT}},
     [FXT_TREEMONSTER] = {{"THRESHOLD", -96, 0, FM_DB}, {"SPEED", 0, 1, FM_PCT}, {"LOW CUT", -60, 70, FM_FREQ},
                          {"HIGH CUT", -60, 70, FM_FREQ}, {"PITCH", -60, 60, FM_SEMI}, {"RING MOD", 0, 1, FM_PCT},
                          {"WIDTH", -1, 1, FM_BIP}, {"MIX", 0, 1, FM_PCT}},
@@ -418,6 +425,7 @@ static par_t par_fx(int i)              /* G_FX + slot * FX_N + k */
     case FXT_WAVESHAPER * 16 + 2: p.n = 6, p.names = N_WS; break;
     case FXT_MSTOOL * 16 + 0: p.n = 3, p.names = N_MSM; break;
     case FXT_RESONATOR * 16 + 9: p.n = 4, p.names = N_RSM; break;
+    case FXT_NEURON * 16 + 7: p.n = 7, p.names = N_PHW; break;
     default: break;
     }
     return p;

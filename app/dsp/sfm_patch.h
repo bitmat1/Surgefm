@@ -32,7 +32,8 @@ static inline int sfm_fx_played(int t)
 {
     return (t >= FXT_DELAY && t <= FXT_CHORUS) || t == FXT_REVERB2 || t == FXT_FLANGER || t == FXT_RINGMOD ||
            t == FXT_GEQ || t == FXT_WAVESHAPER || t == FXT_MSTOOL || t == FXT_AIRWIN ||
-           t == FXT_RESONATOR || t == FXT_TREEMONSTER || t == FXT_COMBULATOR;
+           t == FXT_RESONATOR || t == FXT_TREEMONSTER || t == FXT_COMBULATOR ||
+           t == FXT_EXCITER || t == FXT_NEURON || t == FXT_CHOW;
 }
 enum { SM_SINGLE, SM_SPLIT, SM_DUAL, SM_CHSPLIT };
 
