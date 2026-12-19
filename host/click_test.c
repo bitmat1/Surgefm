@@ -19,6 +19,7 @@
 #define SR 44100
 #define LEN (3 * SR)
 #define WIN 160                         /* 3.6 ms */
+#define LAT 32                          /* the engine's output, a block behind (sfm.c: the effects' pipeline) */
 static int32_t lr[2 * LEN];
 static uint8_t comb[SFM_ARENA_BYTES];
 static sfm_patch_t pa;
@@ -121,7 +122,7 @@ int main(int argc, char **argv)
         n++;
         memset(in_ev, 0, sizeof in_ev);
         for (k = 0; k < nev; k++)       /* (the render takes an event at its next block: the window starts there) */
-            for (i = ev_at[k]; i < ev_at[k] + WIN && i < LEN; i++)
+            for (i = ev_at[k] + LAT; i < ev_at[k] + LAT + WIN && i < LEN; i++)
                 in_ev[i] = 1;
         y[0] = y[1] = 0;
         for (i = 2; i < LEN; i++) {
@@ -132,12 +133,12 @@ int main(int argc, char **argv)
         }
         for (k = 0; k < nev; k++) {
             double m = 0;
-            for (i = ev_at[k]; i < ev_at[k] + WIN && i < LEN; i++)
+            for (i = ev_at[k] + LAT; i < ev_at[k] + LAT + WIN && i < LEN; i++)
                 if (y[i] > m)
                     m = y[i];
             if (verbose && m > 2.5 * base && m > 1e-3) {
-                int at = ev_at[k];
-                for (i = ev_at[k]; i < ev_at[k] + WIN && i < LEN; i++)
+                int at = ev_at[k] + LAT;
+                for (i = ev_at[k] + LAT; i < ev_at[k] + LAT + WIN && i < LEN; i++)
                     if (y[i] == m)
                         at = i;
                 printf("  %s at %d: +%d samples, base %.4f max %.4f; L:", EN[ev_ty[k]], ev_at[k], at - ev_at[k], base, m);

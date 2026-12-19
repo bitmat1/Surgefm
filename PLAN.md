@@ -213,6 +213,22 @@ voice's 3.0 KB (8), the patch 9.2 KB (two copies). Estimates are marked ~; the r
 **Recommended order:** A (no sound change, about a voice), then B on Window and FM3 (measured each), then C; D only
 if a heavy effects chain still limits voices; E or J only if phase 5's effects need the RAM. F is not worth doing.
 
+**Phase 6, option A built (2026-12-19): the effects on the second core.** The effects run a block behind, beside the
+voices (`sfm.c` `fx_job`, `fx_in`, `fxo`, `dry`: the sound comes out one block, 0.7 ms, later, effects or none); the
+voice limit learns each core's base apart and a voice's cost from the first core's own time (`app.c` `vc_learn`,
+`sfm_cpu1_wait`). Measured on the FM-1 (8 keys; render = the first core with its wait):
+
+| Patch (effects) | before: voices, render, core 2 | after: voices, render, core 2 |
+| --- | --- | --- |
+| FiltMod (delay, EQ, reverb: 27 %) | 4, 58.5 %, 22 % | **7**, 64.2 %, 58.8 % |
+| Sawteeth (delay, reverb: 24 %) | 4, 66.3 %, 33 % | **5**, 64.2 %, 59.1 % |
+| Pad 6 (delay: 10 %) | 6, 82.4 %, 62 % | 6, 74.3 %, 69 % |
+| Quantization Choice (delay) | 4, 78.0 %, 58 % | 4, 72.2 %, 67 % |
+| Digibass (mono; EQ, conditioner) | 1, 28.1 % | 1, 16.2 % |
+
+A patch with heavy effects gains voices; a light one gains headroom only (a Pad 6 voice is 23 %, a fourth on one core
+does not fit 85 %). `click_test`: the same 6 of 641 click as before (its windows now start a block after each event).
+
 ## 5. Open questions
 
 - **CPU.** On a Mac, a factory patch's three-note chord takes 0.4 % of real time on average and 2.2 % at most. The

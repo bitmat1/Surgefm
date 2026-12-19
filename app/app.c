@@ -622,27 +622,29 @@ static struct {                        /* app_overload's: the load's average (% 
 
 /* The voices the CPU allows (sfm_voice_cap), so that a chord never runs the render late (a block late: the audio runs
  * dry, a click): the patch's load with no voice (base) and a voice's (per), both measured as it plays, % x 256.
- * With the second core, the first renders half the voices (rounded up) and waits for the other half: per is then a
- * pair's, and the voices come in pairs. New notes get as many voices as fit in VC_BUDGET %, the oldest given up (faded) past that. A voice's cost is
+ * With the second core, the first renders half the voices (rounded up), the second the rest and the effects (sfm.c
+ * fx_job): each core's base is learnt apart (the first's own time, without its wait for the second), per is a voice's
+ * on the first core, and the voices are as many as both cores take within the budget. New notes get as many voices as fit in VC_BUDGET %, the oldest given up (faded) past that. A voice's cost is
  * learnt faster upward than downward; a new patch starts from a guess (sfm_voice_guess). */
 #define VC_BUDGET 85u
 static struct {
-    uint32_t base, per, idle;           /* idle: blocks with no voice since the patch loaded */
+    uint32_t base, base2, per, idle;    /* idle: blocks with no voice since the patch loaded; base2 the second core's */
     int cap, logged;
-} vc = {0, 8u * 256u, 0, SFM_VOICES, -1};
+} vc = {0, 0, 8u * 256u, 0, SFM_VOICES, -1};
 
 static void vc_reset(void)              /* a new patch: its costs to learn again, a voice's guessed from what it plays */
 {
     uint32_t g = sfm_voice_guess();
-    vc.base = 0, vc.per = g < 256u ? 256u : g, vc.idle = 0;
+    vc.base = vc.base2 = 0, vc.per = g < 256u ? 256u : g, vc.idle = 0;
 }
 
-static void vc_learn(uint32_t pct, int v, int two)
+static void vc_learn(uint32_t pct, uint32_t pct2, int v, int two)
 {
-    uint32_t p = (pct > 200u ? 200u : pct) * 256u;
+    uint32_t p = (pct > 200u ? 200u : pct) * 256u, p2 = (pct2 > 200u ? 200u : pct2) * 256u;
     int cap;
     if (v == 0) {
         vc.base = vc.idle ? vc.base - (vc.base >> 2) + (p >> 2) : p;
+        vc.base2 = vc.idle ? vc.base2 - (vc.base2 >> 2) + (p2 >> 2) : p2;
         vc.idle += vc.idle < 1000u;
     } else if (vc.idle) {
         uint32_t c = p > vc.base ? (p - vc.base) / (uint32_t)(two ? (v + 1) / 2 : v) : 0u;
@@ -653,7 +655,13 @@ static void vc_learn(uint32_t pct, int v, int two)
         if (vc.per < 256u)
             vc.per = 256u;          /* (1 %: a voice costs something) */
     }
-    cap = vc.base >= VC_BUDGET * 256u ? 1 : (int)((VC_BUDGET * 256u - vc.base) / vc.per) * (two ? 2 : 1);
+    if (!two)
+        cap = vc.base >= VC_BUDGET * 256u ? 1 : (int)((VC_BUDGET * 256u - vc.base) / vc.per);
+    else {                              /* the first core takes (v + 1) / 2 voices, the second v / 2 and the effects */
+        int k1 = vc.base >= VC_BUDGET * 256u ? 0 : (int)((VC_BUDGET * 256u - vc.base) / vc.per),
+            k2 = vc.base2 >= VC_BUDGET * 256u ? 0 : (int)((VC_BUDGET * 256u - vc.base2) / vc.per);
+        cap = 2 * k1 < 2 * k2 + 1 ? 2 * k1 : 2 * k2 + 1;
+    }
     cap = cap < 1 ? 1 : cap > (int)SFM_VOICES ? (int)SFM_VOICES : cap;
     if (cap != vc.cap) {
         vc.cap = cap;
@@ -672,7 +680,7 @@ static int app_voices(void)
     return pl >= 1 && pl < vc.cap ? pl : vc.cap;
 }
 
-static void dbg_cpu(uint32_t t0, uint32_t t1, uint32_t n)
+static void dbg_cpu(uint32_t t0, uint32_t t1, uint32_t wait, uint32_t n)
 {
     uint32_t b = n * (PLAT_TICKS_PER_US * 1000000u / 44100u), p0, p1;
     uint8_t v = (uint8_t)sfm_active();
@@ -682,7 +690,7 @@ static void dbg_cpu(uint32_t t0, uint32_t t1, uint32_t n)
     if (dbg.loaded_blk)
         vc_reset();
     else
-        vc_learn(p0, v, plat_cpu2_on());
+        vc_learn((t0 > wait ? t0 - wait : 0u) * 100u / b, p1, v, plat_cpu2_on());
     ov.avg = ov.avg - (ov.avg >> 3) + (p0 > 255u ? 255u : p0) * 32u;   /* (% x 256, over about 8 blocks) */
     if (p0 < 90u)
         ov.run = 0;
@@ -729,7 +737,11 @@ static void dbg_poll(void)
     static uint32_t fx_at, xr_seen;
     if (vc.cap != vc.logged) {          /* the voices the CPU allows */
         vc.logged = vc.cap;
-        dlog_put(plat_cpu2_on() ? "voices %d: base %d%%, a pair %d%%" : "voices %d: base %d%%, a voice %d%%", vc.cap, (int32_t)(vc.base >> 8), (int32_t)(vc.per >> 8), 0, 0);
+        if (plat_cpu2_on())             /* (the bases: the first core's, the second's with the effects) */
+            dlog_put("voices %d: base %d %d%%, voice %d%%", vc.cap, (int32_t)(vc.base >> 8), (int32_t)(vc.base2 >> 8),
+                     (int32_t)(vc.per >> 8), 0);
+        else
+            dlog_put("voices %d: base %d%%, a voice %d%%", vc.cap, (int32_t)(vc.base >> 8), (int32_t)(vc.per >> 8), 0, 0);
     }
     if (plat_xruns() != xr_seen) {      /* the audio ran dry: a block came too late (a click) */
         dlog_put("xrun x%d cpu pk %d%% v%d", (int32_t)(plat_xruns() - xr_seen), dbg.c0_pk, sfm_active(), 0, 0);
@@ -1759,7 +1771,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     uint32_t t0 = plat_ticks24(), g = sfm_gen();
     sfm_render(lr, n, (float)master_q12 * (1.0f / 4096.0f) * 8300000.0f);
     dbg.loaded_blk = sfm_gen() != g;
-    dbg_cpu(plat_ticks24() - t0, sfm_cpu2_ticks(), n);
+    dbg_cpu(plat_ticks24() - t0, sfm_cpu2_ticks(), sfm_cpu1_wait(), n);
 }
 
 void app_loop(void)

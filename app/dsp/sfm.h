@@ -82,6 +82,7 @@ void sfm_set_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void));
 void sfm_set_clock(uint32_t (*ticks)(void));
 uint32_t sfm_fx_ticks(int slot, int *type);   /* an effect slot's longest block since last read (clock ticks), its type */
 uint32_t sfm_cpu2_ticks(void);
+uint32_t sfm_cpu1_wait(void);          /* the first core's waits for the second (ticks) since last read */
 void sfm_arena_use(uint32_t *tables, uint32_t *all);   /* the arena's bytes: the wavetables', and all of it */
 
 /* for the screen */

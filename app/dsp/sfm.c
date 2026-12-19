@@ -311,6 +311,22 @@ void sfm_poll(void)
     wt_ready = 1;
 }
 
+/* The effects run a block behind, beside the voices (on the second core when there is one: phase 6's option A): each
+ * block they take the scenes' sound of the block before (fx_in) into fxo, and the output is that block's; with no
+ * effect, the scenes' sum of the block before (dry). So the sound comes out one block (0.7 ms) later, effects or none. */
+static float fx_in[2][2][BLK], fxo[2][BLK], dry[2][BLK];
+static volatile int fx_pend;            /* fx_in waits for the effects (else dry is the next output) */
+static volatile int job_fx;             /* this block's job runs the effects too */
+static volatile uint32_t c1_wait;       /* the first core's waits for the second since sfm_cpu1_wait read them */
+
+static void pipe_clear(void)            /* nothing waiting (a load, a park: the block before is not heard) */
+{
+    uint32_t k;
+    fx_pend = 0;
+    for (k = 0; k < (uint32_t)BLK; k++)
+        dry[0][k] = dry[1][k] = 0.0f;
+}
+
 static void park_now(void)              /* the render lets go of the arena */
 {
     uint32_t i, k;
@@ -327,6 +343,7 @@ static void park_now(void)              /* the render lets go of the arena */
     for (i = 0; i < 6u; i++)
         wtr[i / 3u][i % 3u].t = 0;
     parked = 1;
+    pipe_clear();
     ld_gen++;
 }
 
@@ -1712,6 +1729,12 @@ uint32_t sfm_osc_ticks(int t)
         r = ot_pk[t], ot_pk[t] = 0;
     return r;
 }
+uint32_t sfm_cpu1_wait(void)
+{
+    uint32_t t = c1_wait;
+    c1_wait = 0;
+    return t;
+}
 uint32_t sfm_cpu2_ticks(void)
 {
     uint32_t t = c2_ticks;
@@ -1738,17 +1761,24 @@ SFM_HOT static void voices_job(uint32_t arg)
     }
 }
 
+static void fx_job(void)
+{
+    if (job_fx)
+        fx_block(fx_in, sv(0) + S_SEND1, sv(1) + S_SEND1, fxo[0], fxo[1]);
+}
+
 /* the job as the second core runs it (flash code: it reaches the clock), timed for the CPU readout */
 static void voices_job_timed(uint32_t arg)
 {
     uint32_t t0 = tick_fn ? tick_fn() : 0u;
     SFM_FAR(voices_job)(arg);
+    fx_job();
     if (tick_fn)
         c2_ticks += tick_fn() - t0;
 }
 
 /* the block's voices: every other one to the second core when there is one, the rest here; then their note changes */
-static void voices_block(void)
+static void voices_block(int fx)
 {
     voice_t *mine[SFM_VOICES];
     uint32_t i, k, n = 0, nj = 0, t0;
@@ -1761,7 +1791,8 @@ static void voices_block(void)
                 mine[n++] = &vo[i];
         }
     job_n = nj;
-    two = nj && cpu2_run(voices_job_timed, 0);
+    job_fx = fx;
+    two = (nj || fx) && cpu2_run && cpu2_run(voices_job_timed, 0);
     t0 = tick_fn ? tick_fn() : 0u;
     for (i = 0; i < n; i++)
         SFM_FAR(voice_dsp)(mine[i], &work[0], scn[mine[i]->sc].out[0], scn[mine[i]->sc].out[1]);
@@ -1779,12 +1810,16 @@ static void voices_block(void)
         vt_pk = c > vt_pk ? c : vt_pk;
         vt_sum += c, vt_blks++;
     }
-    if (nj) {
+    if (nj || fx) {
         uint32_t tw = tick_fn ? tick_fn() : 0u;
-        if (!two || cpu2_wait())
+        if (!two || cpu2_wait()) {
             SFM_FAR(voices_job)(0);    /* it did not take the job, or dropped it: here */
+            fx_job();
+        }
         if (tick_fn)
-            bp_wait += tick_fn() - tw;
+            tw = tick_fn() - tw, bp_wait += tw, c1_wait += two ? tw : 0u;
+    }
+    if (nj) {
         for (k = 0; k < (uint32_t)BLK; k++) {
             scn[0].out[0][k] += work[1].out[0][0][k];
             scn[0].out[1][k] += work[1].out[0][1][k];
@@ -1865,6 +1900,7 @@ static void do_load(void)
     for (i = 0; i < (uint32_t)sizeof sfm_patch; i++)
         dst[i] = src[i];
     all_off();
+    pipe_clear();
     if (!wt_ready)
         wt_bytes = 0;
     for (i = 0; i < 6u; i++)            /* the tables sfm_poll built, or none */
@@ -1896,9 +1932,8 @@ F_AI float out_knee(float x)            /* x up to 0.8; above it, 0.8 + 0.2 tanh
 
 void sfm_render(int32_t *lr, uint32_t n, float gain)
 {
-    static float fxo[2][BLK];
     uint32_t at = 0, i;
-    int fx_any_on;
+    int fx_any_on, fx_was;
     if (!parked && !ld_out && (park_req || (load_req && wt_want(load_req)))) {
         if (last_amp < 1.0e-4f)         /* a park first (for the tables): at once when silent */
             park_now();
@@ -1952,7 +1987,8 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
                 scene_block(sc);
         if (tb)
             tn = tick_fn(), bp_sum[0] += tn - tb, tb = tn, bp_wait = 0;
-        voices_block();
+        fx_was = fx_pend;               /* the block before's effects, beside this block's voices */
+        voices_block(fx_was);
         if (tb)
             tn = tick_fn(), bp_sum[1] += tn - tb - bp_wait, bp_sum[2] += bp_wait, tb = tn;
         for (sc = 0; sc < 2; sc++)
@@ -1962,16 +1998,6 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
             vol += groute[i].depth * scene_src(groute[i].idx >> 4 & 1, groute[i].src, groute[i].idx & 15);
         g = db_to_linear(vol) * gain;
         fx_any_on = fx_any();
-        if (fx_any_on) {                 /* the effects: the scenes through their inserts, sends and globals */
-            static float sb[2][2][BLK];
-            uint32_t k;
-            for (sc = 0; sc < 2; sc++)
-                for (k = 0; k < (uint32_t)BLK; k++) {
-                    sb[sc][0][k] = used[sc] ? scn[sc].out[0][k] : 0.0f;
-                    sb[sc][1][k] = used[sc] ? scn[sc].out[1][k] : 0.0f;
-                }
-            fx_block(sb, sv(0) + S_SEND1, sv(1) + S_SEND1, fxo[0], fxo[1]);
-        }
         if (tb)
             tn = tick_fn(), bp_sum[3] += tn - tb, tb = tn;
         if (ld_out)                     /* the fade around a load */
@@ -1979,15 +2005,11 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         else if (ld_in)
             f0 = (float)(LD_BLKS - ld_in) * (1.0f / (float)LD_BLKS), df = 1.0f / (float)(LD_BLKS * BLK);
         for (i = 0; i < m; i++) {
-            float l = 0.0f, r = 0.0f, a;
-            if (fx_any_on)
+            float l, r, a;
+            if (fx_was)                 /* (the block before's) */
                 l = fxo[0][i], r = fxo[1][i];
-            else {
-                if (used[0])
-                    l += scn[0].out[0][i], r += scn[0].out[1][i];
-                if (used[1])
-                    l += scn[1].out[0][i], r += scn[1].out[1][i];
-            }
+            else
+                l = dry[0][i], r = dry[1][i];
             l *= g / gain * f0;
             r *= g / gain * f0;
             f0 += df;
@@ -2001,6 +2023,18 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         }
         if (tb)
             bp_sum[4] += tick_fn() - tb, bp_n++;
+        {                               /* this block's sound, for the next: to the effects, or as it is */
+            uint32_t k;
+            for (k = 0; k < (uint32_t)BLK; k++) {
+                float a0 = used[0] ? scn[0].out[0][k] : 0.0f, a1 = used[0] ? scn[0].out[1][k] : 0.0f;
+                float b0 = used[1] ? scn[1].out[0][k] : 0.0f, b1 = used[1] ? scn[1].out[1][k] : 0.0f;
+                if (fx_any_on)
+                    fx_in[0][0][k] = a0, fx_in[0][1][k] = a1, fx_in[1][0][k] = b0, fx_in[1][1][k] = b1;
+                else
+                    dry[0][k] = a0 + b0, dry[1][k] = a1 + b1;
+            }
+            fx_pend = fx_any_on;
+        }
         if (amp > peak)
             peak = amp;
         last_amp = amp;
