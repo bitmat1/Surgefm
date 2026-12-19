@@ -134,7 +134,10 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   ADClip7's quiet passage 4 dB from Surge's (log-mel, 40 Hz). On the FM-1: Exciter 5 %, Neuron 23 %, CHOW 1 %,
   Compresaturator 10 %, Pop 17 %, ADClip7 37 % of a block. Spring reverb left out (128 interpolated allpasses a sample
   and 200 KB of lines). The loader, the writer and the patch code are minsize (`app/tools/size_fns.py`, fm1.toml's
-  `ir_pass`): 26 KB of flash. Flash: 27.5 KB left.
+  `ir_pass`): 26 KB of flash. Galactic (205 patches) runs cut down: at 22.05 kHz between the slot's half-band filters,
+  the dry mixed at the full rate, its lines halved and int16 (132 KB; `HALF` in `airwin_port.py`); within 0.2 dB of
+  Surge (tone 2.4-2.9 dB: the wet's top octave), 16 % of a block on the FM-1. With a patch's wavetables over 120 KB it
+  doesn't fit (the slot off). Flash: 23.4 KB left.
 - **Combulator (phase 7; not yet heard by the owner):** `sfm_fx.c` `comb_run`: three combs a channel on 16-bit lines
   of 8192 samples (`comb_new`, fewer if the arena is short; down to 5.4 Hz), linear reads at 44.1 kHz. Within 0.1 dB of
   Surge (tone 2.3 dB); about 9 % of a block on the FM-1. (Flash then: 6.1 KB.)

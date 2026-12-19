@@ -352,3 +352,11 @@ arena (88, 80, 178 KB); ADClip7's quiet passage is 4 dB of log-mel from Surge's 
 1.7 dB. Flash: the cold units (`sfm_fxp.c`, `sfm_fxw.c`, `sfm_patch.c`) made minsize by an IR pass
 (`app/tools/size_fns.py`) freed 26 KB; the Airwindows minsize but Logical4's and ToTape6's sample loops, 9.7 KB.
 27.5 KB left.
+
+**Phase 7, step 6: Galactic (2026-12-19).** 205 patches. Cut down in `airwin_port.py` (`HALF`): its reverb runs at
+22.05 kHz between the slot's 2x half-band filters (`airwin_run`), the dry mixed there at the full rate by MIX
+(Galactic's 1 - (1 - E)^3); its lines' lengths and the vibrato's in samples halved, its one-pole lowpasses' coefficient
+for the same time constant, the vibrato's rate doubled; the lines int16 at 1/2048 (132 KB, from 528 KB of float).
+Within 0.2 dB of Surge, log-mel 2.4-2.9 dB (the wet loses its top octave); 16 % of a block on the FM-1. Not done:
+PocketVerbs (51; 946 K values), BrightAmbience2 (27), Chamber (19), MatrixVerb (19), Melt (13), StarChild (10),
+Verbity (7): each needs its own edits as Galactic's.

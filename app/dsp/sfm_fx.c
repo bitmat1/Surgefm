@@ -1959,6 +1959,7 @@ static void wshape_run(int s, wshape_t *w, float *L, float *R)
 typedef struct {
     const sfm_aw_t *a;
     float lag[FX_N - 2];
+    float hd[2][30], hu[2][15];         /* a half-rate algorithm's half-band filters (Galactic) */
 } airwin_t;
 
 static void *airwin_new(int s)
@@ -1975,20 +1976,43 @@ static void *airwin_new(int s)
     return t;
 }
 
+static void airwin_set(airwin_t *t, const float *p)
+{
+    const sfm_aw_t *a = t->a;
+    int i;
+    for (i = 0; i < a->np && i < FX_N - 2; i++) {
+        if (i == a->int_p)
+            a->set(t + 1, i, a->int_max > 0 ? f_clamp(p[1 + i], 0.0f, (float)a->int_max) / (float)a->int_max : 0.0f);
+        else
+            a->set(t + 1, i, t->lag[i]);
+        t->lag[i] = t->lag[i] * (1.0f - 0.016f) + f_clamp(p[1 + i], 0.0f, 1.0f) * 0.016f;
+    }
+}
+
 static void airwin_run(int s, airwin_t *t, float *L, float *R)
 {
     const float *p = P(s);
     const sfm_aw_t *a = t->a;
     float oL[BLK], oR[BLK];
-    int k, i;
-    for (k = 0; k < BLK; k += AW_SUB) {
-        for (i = 0; i < a->np && i < FX_N - 2; i++) {
-            if (i == a->int_p)
-                a->set(t + 1, i, a->int_max > 0 ? f_clamp(p[1 + i], 0.0f, (float)a->int_max) / (float)a->int_max : 0.0f);
-            else
-                a->set(t + 1, i, t->lag[i]);
-            t->lag[i] = t->lag[i] * (1.0f - 0.016f) + f_clamp(p[1 + i], 0.0f, 1.0f) * 0.016f;
+    int k;
+    if (a->half) {                      /* at 22.05 kHz, the wet alone; the dry mixed here at the full rate */
+        float dL[RHB], dR[RHB], wL[RHB], wR[RHB], e, wet;
+        hb_down(t->hd[0], L, dL);
+        hb_down(t->hd[1], R, dR);
+        for (k = 0; k < RHB; k += AW_SUB / 2) {
+            airwin_set(t, p);
+            a->run(t + 1, dL + k, dR + k, wL + k, wR + k, AW_SUB / 2);
         }
+        hb_up(t->hu[0], wL, oL);
+        hb_up(t->hu[1], wR, oR);
+        e = 1.0f - t->lag[a->half - 1];
+        wet = 1.0f - e * e * e;         /* (Galactic's: 1 - (1 - E)^3) */
+        for (k = 0; k < BLK; k++)
+            L[k] += (oL[k] - L[k]) * wet, R[k] += (oR[k] - R[k]) * wet;
+        return;
+    }
+    for (k = 0; k < BLK; k += AW_SUB) {
+        airwin_set(t, p);
         a->run(t + 1, L + k, R + k, oL + k, oR + k, AW_SUB);
     }
     for (k = 0; k < BLK; k++)

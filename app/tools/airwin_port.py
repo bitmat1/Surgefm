@@ -16,7 +16,23 @@ import sys
 FAST = ["Logical4", "ToTape6"]   # (Surge's patches use them most: 115 and 54; minsize cost them 20 %)
 ALGOS = ["Logical4", "Capacitor", "ToTape6", "Mojo", "NCSeventeen", "Drive", "DeRez2", "IronOxide5", "Air",
          "DrumSlam", "BitGlitter", "Point", "Pressure4", "ButterComp2", "Density", "ToVinyl4", "GrooveWear",
-         "Focus", "Compresaturator", "Pop", "ADClip7"]   # (the last three: 80-180 KB of buffers, in the arena)
+         "Focus", "Compresaturator", "Pop", "ADClip7",   # (the last three: 80-180 KB of buffers, in the arena)
+         "Galactic"]
+# Cut down: run at 22.05 kHz between the slot's half-band filters (sfm_fx.c airwin_run), the dry mixed there at the full
+# rate by the wet parameter ("wet": its index, Galactic's 1 - (1 - E)^3); the arrays of `half_from` values or more
+# halved and int16 at 1/q (the arena's zeroing their start: the constructor's loops over them dropped); `edits`: text
+# changes to processReplacing first (the lengths and the vibrato in samples halved, the lowpass's per-sample
+# coefficient for the same time constant, the dry mix taken out).
+HALF = {
+    "Galactic": dict(wet=4, q=2048.0, half_from=600, edits=[
+        ("double size = (D*1.77)+0.1;", "double size = ((D*1.77)+0.1)*0.5;"),
+        ("delayM = 256;", "delayM = 128;"),
+        ("+1.0)*127;", "+1.0)*63.5;"),
+        ("vibM += (oldfpd*drift);", "vibM += (oldfpd*drift*2.0);"),
+        ("double lowpass = pow(1.00001-(1.0-B),2.0)/sqrt(overallscale);",
+         "double lowpass = pow(1.00001-(1.0-B),2.0); lowpass = 1.0-((1.0-lowpass)*(1.0-lowpass));"),
+        ("if (wet < 1.0) {", "if (0) {")]),
+}
 # Left out: BussColors4 (9 patches): its convolutions are 20 KB of code, more than the flash has room for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -156,6 +172,16 @@ def translate(code, mem, cs, locals_ok=True):
     return s
 
 
+def q16(s, small, q=0.0):
+    """the int16 arrays' writes rounded at q, their reads back to float"""
+    for n in small:
+        s = re.sub(r"w->%s(\[[^\]]*\])\s*=\s*([^;]*);" % n,
+                   lambda m: "@@%s%s = aw_q16(%s, %.1ff);" % (n, m.group(1), m.group(2), q), s)
+        s = re.sub(r"w->%s(\[[^\]]*\])" % n, lambda m: "((float)w->%s%s * %.9ff)" % (n, m.group(1), 1.0 / q), s)
+        s = s.replace("@@%s[" % n, "w->%s[" % n)
+    return s
+
+
 def algo(name, sid):
     h = open(os.path.join(SRC, name + ".h")).read()
     c = open(os.path.join(SRC, name + ".cpp")).read()
@@ -191,6 +217,15 @@ def algo(name, sid):
         body = body.replace(a, b)
     body = re.sub(r"//\s*begin 32 bit stereo floating point dither.*?//\s*end 32 bit stereo floating point dither",
                   "", body, flags=re.S | re.I)
+    hf = HALF.get(name)
+    small = set()
+    if hf:
+        for a, b in hf["edits"]:
+            assert a in body, (name, a)
+            body = body.replace(a, b)
+        small = {n for _, n, d in mem if d and int(d[0]) >= hf["half_from"]}
+        mem = [(("int16_t" if n in small else t), n, ([str(int(d[0]) // 2 + 2)] + d[1:] if n in small else d))
+               for t, n, d in mem]
     # (the denormal guard's noise, 1e-17 x fpd: as float it would be audible; zero instead)
     out = []
     out.append("/* ---------------------------------------------------------------- %s (id %d, %s.h, %sProc.cpp) */"
@@ -208,7 +243,11 @@ def algo(name, sid):
         if m and m.group(1) not in names and not re.search(r"\b(?:for|while|if)\b", st):
             continue
         keep.append(st)
-    out.append(translate(";".join(keep), mem, cs).rstrip())
+    ini = translate(";".join(keep), mem, cs).rstrip()
+    if small:
+        ini = re.sub(r"for\s*\(int count = 0; count < (\d+); count\+\+\)\s*\{[^}]*\}",
+                     lambda m: "" if int(m.group(1)) >= hf["half_from"] - 1 else m.group(0), ini)
+    out.append(q16(ini, small))
     out.append("}\n")
     out.append("static void aw_%s_set(void *st, int i, float v)\n{\n    aw_%s_t *w = (aw_%s_t *)st;\n    switch (i) {"
                % (name, name, name))
@@ -217,7 +256,7 @@ def algo(name, sid):
     out.append("    default: break;\n    }\n}\n")
     out.append("static void aw_%s_run(void *st, float *in1, float *in2, float *out1, float *out2, int32_t sampleFrames)"
                "\n{\n    aw_%s_t *w = (aw_%s_t *)st;" % (name, name, name))
-    out.append(translate(body, mem, cs).rstrip())
+    out.append(q16(translate(body, mem, cs).rstrip(), small, hf["q"] if hf else 0))
     out.append("}\n")
     # its parameters' names and start values (the constructor's A = ...)
     pn = {}
@@ -230,8 +269,9 @@ def algo(name, sid):
     names_c = ", ".join('"%s"' % pn.get(i, "-")[:13] for i in range(np_))
     defs_c = ", ".join(("%.6g" % dv.get(i, 0.5)).rstrip(".") + ("" if "." in "%.6g" % dv.get(i, 0.5) else ".0") + "f"
                        for i in range(np_))
-    entry = "    {%d, sizeof(aw_%s_t), %d, %d, %d, aw_%s_init, aw_%s_set, aw_%s_run, {%s}, {%s}}," % (
-        sid, name, np_, integ[0] if integ else -1, integ[1] if integ else 0, name, name, name, names_c, defs_c)
+    entry = "    {%d, sizeof(aw_%s_t), %d, %d, %d, %d, aw_%s_init, aw_%s_set, aw_%s_run, {%s}, {%s}}," % (
+        sid, name, np_, integ[0] if integ else -1, integ[1] if integ else 0, hf["wet"] + 1 if hf else 0,
+        name, name, name, names_c, defs_c)
     return "\n".join(out), entry
 
 
@@ -254,6 +294,12 @@ static int aw_rand(void) { aw_seed = aw_seed * 1103515245u + 12345u; return (int
 static uint32_t aw_rand32(void) { aw_seed = aw_seed * 1664525u + 1013904223u; return aw_seed | 16386u; }
 #define AW_UNUSED __attribute__((unused))
 /* (the steps of size d a loop takes to bring x > 0 to 0 or below, times d) */
+AW_UNUSED static inline int16_t aw_q16(float x, float q)
+{
+    x *= q;
+    x = x > 32767.0f ? 32767.0f : x < -32767.0f ? -32767.0f : x;
+    return (int16_t)(x < 0.0f ? x - 0.5f : x + 0.5f);
+}
 static inline float aw_steps(float x, float d) { return -f_floor(-x / d) * d; }
 static inline float aw_sin(float x) { return f_sin_turn(x * 0.159154943f); }
 static inline float aw_cos(float x) { return f_cos_turn(x * 0.159154943f); }
@@ -308,6 +354,7 @@ typedef struct {
     uint16_t id;                        /* Surge's id */
     uint32_t size;                      /* the state's bytes */
     int8_t np, int_p, int_max;          /* parameters; the one that is whole (-1: none), its largest value */
+    int8_t half;                        /* 1 + its wet parameter: run at half the rate, the dry mixed by the slot */
     void (*init)(void *st);             /* the state's start values (on zeroed memory) */
     void (*set)(void *st, int i, float v);   /* parameter i, 0..1 */
     void (*run)(void *st, float *in1, float *in2, float *out1, float *out2, int32_t n);

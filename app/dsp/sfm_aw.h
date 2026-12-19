@@ -9,6 +9,7 @@ typedef struct {
     uint16_t id;                        /* Surge's id */
     uint32_t size;                      /* the state's bytes */
     int8_t np, int_p, int_max;          /* parameters; the one that is whole (-1: none), its largest value */
+    int8_t half;                        /* 1 + its wet parameter: run at half the rate, the dry mixed by the slot */
     void (*init)(void *st);             /* the state's start values (on zeroed memory) */
     void (*set)(void *st, int i, float v);   /* parameter i, 0..1 */
     void (*run)(void *st, float *in1, float *in2, float *out1, float *out2, int32_t n);
@@ -46,6 +47,7 @@ static inline int sfm_aw_known(int id)
     case 43: /* Air */
     case 45: /* DrumSlam */
     case 46: /* Capacitor */
+    case 49: /* Galactic */
     case 68: /* ToVinyl4 */
         return 1;
     default:
