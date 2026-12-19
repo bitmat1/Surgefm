@@ -88,6 +88,7 @@ void sfm_arena_use(uint32_t *tables, uint32_t *all);   /* the arena's bytes: the
 void sfm_piano(int on);                 /* 1 (the default): a key played again reuses its voice (Surge's "one voice per key") */
 uint32_t sfm_voice_guess(void);         /* a voice's cost guessed from the patch, % x 256 of a block (app.c vc_reset) */
 uint32_t sfm_osc_ticks(int t);          /* an oscillator of type t's longest block (ticks), -1 a voice without them; read resets */
+uint32_t sfm_block_part(int i);         /* (debugging) a block's part i's average ticks (scenes, voices, wait, fx, out); i = 4 resets */
 uint32_t sfm_voice_part(int i);         /* (debugging) a voice's part i's average ticks a block; i = 8 resets */
 void sfm_edited(void);
 const uint8_t *sfm_alias_tab(int sc, int o);   /* the Alias oscillator's additive wave (256 samples): its picture */                  /* a parameter's value was written (sfm_patch.v): after the write */

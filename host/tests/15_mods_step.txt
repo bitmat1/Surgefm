@@ -1,5 +1,5 @@
 # EDIT's routings page (Fast Poly, patch 52): SELECT to "+ NEW", EDIT held adds a routing (LFO 1 to filter 1's
-# cutoff), K2 its target, K3 its source, K4 its depth, EDIT held again removes it. SEQ's note sequencer: a key enters
+# cutoff), K2 its source, K3 its target, K4 its depth, EDIT held again removes it. SEQ's note sequencer: a key enters
 # the step's note and moves on, K2 the step's type, K3 the length, PLAY starts and stops it. The LFO page: LFO 1 made
 # a step sequencer by its shape, its fifth row its steps (K2 a step's value, K1 the next step, K4 the loop's end).
 wait 600
@@ -19,13 +19,14 @@ release EDIT
 wait 60
 expect nmod 4
 expect mod_src 17
-turn K2 3
+turn K3 3
 wait 60
-turn K3 1
+turn K2 1
 wait 60
 expect mod_src 18
 turn K4 12 120
 wait 60
+expect overlay 1
 shot mods_new.png
 press EDIT
 wait 700

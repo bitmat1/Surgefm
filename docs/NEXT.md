@@ -43,6 +43,12 @@ Written for the next assistant session. Read [CLAUDE.md](../CLAUDE.md) and [PLAN
   of each category, 8 cheap 8-voice ones, the closest of the rest; none LIMITED). 41 KB with tables at 512 samples:
   **91.7 KB of flash free**. Not yet heard on the FM-1: ask the owner how they sound and how many voices they get.
 
+- **Phase 6, step 1 measured** (2026-12-18, `fm1_profile.py`): the table is in `PLAN.md` ("where the CPU goes").
+  Oscillators are 60-80 % of a voice, the filter block most of the rest, modulation under 1 %; the effects run on the
+  first core only. Not yet: a Twist patch. Step 2 is costed in `PLAN.md` (order: A effects on core 2, B leaner Window and FM3, C filters); step 3, the owner picks. (`./build.sh --install`
+  stopped after 3 reads while M-Flasher and the librarian had the MIDI port open; with both closed it installs.)
+- **User presets on the browser** (not yet tried on the FM-1): K2 copy, K3 paste, K4 delete, a second turn confirms.
+
 **Rules for every phase**
 - Every device check must say `ok`, and the host tests must pass.
 - Never say something works on the FM-1 until the owner says so.

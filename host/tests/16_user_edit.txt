@@ -1,0 +1,74 @@
+# The browser's K2-K4: K2 copies the patch shown (factory patch 3), K3 pastes it over user slot 1 on a second turn
+# (one turn's steps only arm it), kept across a reboot; K4 deletes it on a second turn; K3, K4 on a factory patch do
+# nothing (outside USER too); the EDIT page's value overlay
+wait 600
+expect page 12
+tap HOME
+wait 100
+expect page 0
+expect cat 255
+spin PRESET 3
+wait 400
+expect patch 3
+turn K2 1
+wait 100
+shot user_copied.png
+turn K4 1
+wait 400
+turn K4 1
+wait 100
+expect user_saved 0
+turn ALGO 1
+wait 100
+turn ALGO 1
+wait 100
+expect cat 252
+turn PRESET 1
+wait 400
+expect patch 64
+turn K3 3 30
+wait 100
+expect user_saved 0
+shot user_paste_armed.png
+wait 400
+turn K3 1
+wait 400
+expect user_saved 1
+expect patch 64
+shot user_pasted.png
+reboot
+wait 800
+expect user_saved 1
+expect patch 64
+tap HOME
+wait 100
+expect page 0
+expect cat 255
+turn K4 1
+wait 400
+turn K4 1
+wait 100
+expect user_saved 1
+turn ALGO 1
+wait 100
+turn ALGO 1
+wait 100
+expect cat 252
+turn K4 1
+wait 100
+expect user_saved 1
+shot user_delete_armed.png
+wait 400
+turn K4 1
+wait 300
+expect user_saved 0
+shot user_deleted.png
+tap EDIT
+wait 100
+expect page 8
+turn SELECT 1
+wait 60
+expect overlay 1
+shot edit_overlay_row.png
+wait 1200
+expect overlay 0

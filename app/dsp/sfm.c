@@ -1121,6 +1121,9 @@ static vwork_t work[2] SFM_POOL;      /* (in the pool: RAM is short) */
  * type's ticks and count, and the voices' whole; the longest block's share for each kept until read */
 static uint32_t (*tick_fn)(void);       /* the CPU readout's clock (plat_ticks24), 0: none */
 static uint32_t ot_tk[OT_N], ot_n[OT_N], ot_pk[OT_N], vt_pk, vt_sum, vt_blks;
+static uint32_t bp_sum[5], bp_n, bp_wait; /* (a block's parts: the scenes (and arpeggiator, sequencer), the first
+                                         * core's voices, its wait for the second's, the effects (and the low cut),
+                                         * the output; summed since sfm_block_part read them) */
 static uint32_t vp_sum[9], vp_n;        /* (a voice's parts: modulation, oscillators, mixer, filter set, gains, filter
                                          * block; summed over the first core's voices since read) */
 #define VP_MARK(i) do { if (tm) { uint32_t t_ = tick_fn(); vp_sum[i] += t_ - tm; tm = t_; } } while (0)
@@ -1686,6 +1689,18 @@ uint32_t sfm_voice_part(int i)
     }
     return r;
 }
+/* a block's part i (0..4: the scenes, the first core's voices with no wait, the wait for the second core, the
+ * effects, the output): its average ticks a block since read (i = 4 resets) */
+uint32_t sfm_block_part(int i)
+{
+    uint32_t r = bp_n ? bp_sum[i] / bp_n : 0u;
+    if (i == 4) {
+        for (i = 0; i < 5; i++)
+            bp_sum[i] = 0;
+        bp_n = 0;
+    }
+    return r;
+}
 uint32_t sfm_osc_ticks(int t)
 {
     uint32_t r;
@@ -1765,8 +1780,11 @@ static void voices_block(void)
         vt_sum += c, vt_blks++;
     }
     if (nj) {
+        uint32_t tw = tick_fn ? tick_fn() : 0u;
         if (!two || cpu2_wait())
             SFM_FAR(voices_job)(0);    /* it did not take the job, or dropped it: here */
+        if (tick_fn)
+            bp_wait += tick_fn() - tw;
         for (k = 0; k < (uint32_t)BLK; k++) {
             scn[0].out[0][k] += work[1].out[0][0][k];
             scn[0].out[1][k] += work[1].out[0][1][k];
@@ -1923,6 +1941,7 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         uint32_t m = n - at < (uint32_t)BLK ? n - at : (uint32_t)BLK;
         float vol = sfm_patch.v[G_VOLUME], g, f0 = 1.0f, df = 0.0f, amp = 0.0f;
         int sc, used[2] = { 0, 0 };
+        uint32_t tb = tick_fn ? tick_fn() : 0u, tn;
         arp_block();
         seq_block();
         for (i = 0; i < SFM_VOICES; i++)
@@ -1931,7 +1950,11 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         for (sc = 0; sc < 2; sc++)
             if (used[sc] || scn[sc].lfo_on)
                 scene_block(sc);
+        if (tb)
+            tn = tick_fn(), bp_sum[0] += tn - tb, tb = tn, bp_wait = 0;
         voices_block();
+        if (tb)
+            tn = tick_fn(), bp_sum[1] += tn - tb - bp_wait, bp_sum[2] += bp_wait, tb = tn;
         for (sc = 0; sc < 2; sc++)
             if (used[sc])
                 scene_lowcut(sc);
@@ -1949,6 +1972,8 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
                 }
             fx_block(sb, sv(0) + S_SEND1, sv(1) + S_SEND1, fxo[0], fxo[1]);
         }
+        if (tb)
+            tn = tick_fn(), bp_sum[3] += tn - tb, tb = tn;
         if (ld_out)                     /* the fade around a load */
             f0 = (float)ld_out * (1.0f / (float)LD_BLKS), df = -1.0f / (float)(LD_BLKS * BLK);
         else if (ld_in)
@@ -1974,6 +1999,8 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
             lr[2u * (at + i)] = (int32_t)(out_knee(l) * gain);
             lr[2u * (at + i) + 1u] = (int32_t)(out_knee(r) * gain);
         }
+        if (tb)
+            bp_sum[4] += tick_fn() - tb, bp_n++;
         if (amp > peak)
             peak = amp;
         last_amp = amp;

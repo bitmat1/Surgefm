@@ -6,7 +6,7 @@
 #define ARPE(i) (0x2000 | (i))          /* an arpeggiator setting (par.h ID_ARP) */
 #define WTE(o) (0x1000 | (o))           /* a Wavetable oscillator's TABLE (par.h ID_WT) */
 #define NONE_ (-1)
-#define MAXROWS 5
+#define MAXROWS 6
 
 typedef struct {
     int16_t p[MAXROWS][4];
@@ -67,20 +67,13 @@ static rows_t page_rows(int pg, int sub)
             r.p[3][0] = (int16_t)WTE(sub), r.rows = 4;   /* its table */
         break;
     }
-    case PG_MIX: {
-        static const int8_t s4[4] = {MX_O1, MX_O2, MX_O3, MX_NOISE};
-        for (j = 0; j < 4; j++) {
-            r.p[0][j] = (int16_t)(S_MIX + s4[j] * MX_N + MX_LEVEL);
-            r.p[2][j] = (int16_t)(S_MIX + s4[j] * MX_N + MX_MUTE);
-            r.p[3][j] = (int16_t)(S_MIX + s4[j] * MX_N + MX_ROUTE);
-        }
-        r.p[1][0] = S_MIX + MX_RING12 * MX_N + MX_LEVEL, r.p[1][1] = S_MIX + MX_RING23 * MX_N + MX_LEVEL;
-        r.p[1][2] = S_LEVEL_PFG, r.p[1][3] = S_NOISECOL;
-        r.p[4][0] = S_MIX + MX_RING12 * MX_N + MX_MUTE, r.p[4][1] = S_MIX + MX_RING23 * MX_N + MX_MUTE;
-        r.p[4][2] = S_MIX + MX_RING12 * MX_N + MX_ROUTE, r.p[4][3] = S_MIX + MX_RING23 * MX_N + MX_ROUTE;
-        r.rows = 5;
+    case PG_MIX:                        /* SELECT: a source (osc 1-3, the rings, noise); K1-K4 its level, mute, solo,
+                                         * route (the pre-filter gain and the noise's colour: GLO's last row) */
+        for (i = 0; i < MX_NSRC; i++)
+            for (j = 0; j < 4; j++)
+                r.p[i][j] = (int16_t)(S_MIX + i * MX_N + (j == 0 ? MX_LEVEL : j == 1 ? MX_MUTE : j == 2 ? MX_SOLO : MX_ROUTE));
+        r.rows = MX_NSRC;
         break;
-    }
     case PG_FILT: {
         int b = S_FILT + sub * F_N;
         r.p[0][0] = (int16_t)(b + F_TYPE), r.p[0][1] = (int16_t)(b + F_SUBTYPE), r.p[0][2] = (int16_t)(b + F_CUTOFF);
@@ -141,7 +134,7 @@ static rows_t page_rows(int pg, int sub)
         r.p[2][0] = S_FM_SWITCH, r.p[2][1] = S_FM_DEPTH, r.p[2][2] = S_PBRANGE_UP, r.p[2][3] = S_PBRANGE_DN;
         r.p[3][0] = GLB(G_VOLUME), r.p[3][1] = GLB(G_SCENEMODE), r.p[3][2] = GLB(G_SPLITKEY);
         r.p[3][3] = r.p[0][3] == S_PITCH ? GLB(G_POLYLIMIT) : S_PITCH;
-        r.p[4][0] = S_KTRKROOT;
+        r.p[4][0] = S_KTRKROOT, r.p[4][1] = S_LEVEL_PFG, r.p[4][2] = S_NOISECOL;
         r.rows = 5;
         break;
     default:
@@ -573,7 +566,7 @@ static void edit(int e, int32_t d, float sp)
         }
         ui.dirty_main = ui.dirty_foot = 1;
     }
-    ui.ov_e = e, ui.ov_mac = -1, ui.ov_until = plat_ms() + 1000u;   /* the value overlay */
+    ui.ov_e = e, ui.ov_mac = -1, ui.ov_mr = 0, ui.ov_until = plat_ms() + 1000u;   /* the value overlay */
     ui.dirty_main = 1;
 }
 
@@ -734,7 +727,7 @@ static void mod_edit(int e, int32_t d, float sp)
     if (f_abs(m->depth) < 0.5f * step)
         mod_free(i);
     sfm_touch();
-    ui.ov_e = e, ui.ov_mac = -1, ui.ov_until = plat_ms() + 1000u;
+    ui.ov_e = e, ui.ov_mac = -1, ui.ov_mr = 0, ui.ov_until = plat_ms() + 1000u;
     ui.dirty_main = ui.dirty_foot = 1;
 }
 
@@ -743,7 +736,7 @@ static void macro_edit(int j, int32_t d, float sp)
 {
     int i = j + 4 * ui.mbank;
     sfm_macro(i, sfm_patch.macro[i] + (float)d * FINE_STEP * sp);
-    ui.ov_e = -1, ui.ov_mac = i, ui.ov_until = plat_ms() + 1000u;
+    ui.ov_e = -1, ui.ov_mac = i, ui.ov_mr = 0, ui.ov_until = plat_ms() + 1000u;
     ui.dirty_main = ui.dirty_foot = 1;
 }
 
@@ -831,6 +824,31 @@ static int mod_dst_next(int id, int d)  /* the scene's next parameter that takes
     return a + k;
 }
 
+/* the EDIT page's four values (the routing's number, source, target, depth) into v */
+static void mods_vals(char v[4][40])
+{
+    int *l = mod_l;
+    int n = mods_list(l), j;
+    for (j = 0; j < 4; j++)
+        put(v[j], "-");
+    put_int(put(put_int(v[0], ui.mod_cur + 1), "/"), n + 1);
+    if (ui.mod_cur < n) {
+        const sfm_mod_t *m = &sfm_patch.mod[l[ui.mod_cur]];
+        par_t p = par_of(m->dst);
+        src_name(v[1], m->src);
+        dst_name(v[2], m->dst);
+        fmt_depth(v[3], &p, m->depth);
+    } else
+        put(v[0], "+ NEW");
+}
+
+/* the EDIT page's column j turned: its value overlay */
+static void mods_overlay(int j)
+{
+    ui.ov_e = ui.ov_mac = -1, ui.ov_mr = j + 1, ui.ov_until = plat_ms() + 1000u;
+    ui.dirty_main = 1;
+}
+
 static void mods_input(int j, int32_t d)
 {
     int *l = mod_l;
@@ -838,6 +856,7 @@ static void mods_input(int j, int32_t d)
     sfm_mod_t *m;
     if (j == 0) {
         mods_row(l, d);
+        mods_overlay(0);
         return;
     }
     if (ui.mod_cur > n)
@@ -848,10 +867,10 @@ static void mods_input(int j, int32_t d)
     }
     i = l[ui.mod_cur];
     m = &sfm_patch.mod[i];
-    if (j == 1) {
+    if (j == 2) {                       /* K3: the target */
         m->dst = (uint16_t)mod_dst_next(m->dst, d);
         m->depth = 0.0f;                /* (its units are the new target's) */
-    } else if (j == 2) {
+    } else if (j == 1) {                /* K2: the source */
         for (k = 0; k < (int)sizeof MSRC && MSRC[k] != m->src; k++)
             ;
         k = k == (int)sizeof MSRC ? 0 : ((k + d) % (int)sizeof MSRC + (int)sizeof MSRC) % (int)sizeof MSRC;
@@ -863,6 +882,7 @@ static void mods_input(int j, int32_t d)
     }
     sfm_touch();
     ui.dirty_main = ui.dirty_foot = 1;
+    mods_overlay(j);
 }
 
 /* EDIT held: on "+ NEW" a routing (LFO 1 to filter 1's cutoff, depth 0), on a routing its removal */
@@ -890,7 +910,7 @@ static void mods_hold(void)
         for (k = 0; k < n && l[k] != i; k++)
             ;
         ui.mod_cur = k;
-        app_say("ROUTING ADDED", "K2 TARGET K3 SOURCE K4 DEPTH");
+        app_say("ROUTING ADDED", "K2 SOURCE K3 TARGET K4 DEPTH");
     }
     sfm_touch();
     ui.dirty_main = ui.dirty_foot = 1;
@@ -1087,6 +1107,74 @@ static void set_scene(int sc)
     ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
 }
 
+static void patch_line(int i, const char **nm, const char **ct);
+
+/* K2-K4 on the browser: K2 copies the patch shown; K3 pastes the copy over it, K4 deletes it (a user slot), each on a
+ * second turn after a pause (300 ms) within 4 s, on the same patch */
+static void list_edit(int j)
+{
+    uint32_t now = plat_ms();
+    int i = ui.patch, u = i - (int)bank_n, k;
+    const char *nm, *ct;
+    char t[32], w[24], *we;
+    if (ui.arm_k == j && ui.arm_i == i && now - ui.arm_last < 300u) {
+        ui.arm_last = now;              /* (the same turn's next step) */
+        return;
+    }
+    if (j == 1) {
+        ui.arm_k = 0;
+        if (u >= 0 && !user_name[u][0]) {
+            app_say("COPY", "NOTHING SAVED HERE");
+            return;
+        }
+        ui.clip = i;
+        ui.dirty_foot = 1;
+        patch_line(i, &nm, &ct);
+        app_say("COPIED: PASTE IN USER", nm);
+        return;
+    }
+    if (ui.cat != CAT_USER || u < 0)  /* (paste and delete: in USER only, where the footer shows them) */
+        return;
+    if (j == 3 && !user_name[u][0]) {
+        app_say("DELETE", "THIS SLOT IS EMPTY");
+        return;
+    }
+    if (j == 2 && (ui.clip < 0 || ui.clip == i)) {
+        app_say("PASTE", ui.clip < 0 ? "NOTHING COPIED: K2 FIRST" : "THIS IS THE COPY");
+        return;
+    }
+    we = put_int(put(w, "USER "), u + 1);
+    if (ui.arm_k != j || ui.arm_i != i || now - ui.arm_ms >= 4000u) {   /* the first turn: what a second would do */
+        ui.arm_k = j, ui.arm_i = i, ui.arm_ms = ui.arm_last = now;
+        if (j == 2)
+            patch_line(ui.clip, &nm, &ct);
+        app_say(j == 2 ? "K3 AGAIN: PASTE HERE" : "K4 AGAIN: DELETE", j == 2 ? nm : user_name[u]);
+        ui.msg_until = now + 4000u;
+        return;
+    }
+    ui.arm_k = 0;
+    for (k = 0; k < 31 && user_name[u][k]; k++)   /* (the name before user_names changes it) */
+        t[k] = user_name[u][k];
+    t[k] = 0;
+    k = j == 2 ? user_paste(ui.clip, u) : user_put(u, 0, 0);
+    if (k) {
+        app_say(j == 2 ? "NOT PASTED" : "NOT DELETED", k == 1 ? "THE COPY IS GONE" : k == -2 ? "TOO BIG BESIDE ITS PAIR"
+                : "THE FLASH REFUSED");
+        return;
+    }
+    ui.fav[u >> 5] &= ~(1u << (u & 31));   /* (a new patch there, or none: no favourite) */
+    settings_save();
+    view_build();
+    if (j == 2) {
+        put(we, " PASTED");
+        app_say(w, user_name[u]);
+        choose(i);                      /* (heard at once) */
+    } else {
+        put(we, " DELETED");
+        app_say(w, t);
+    }
+}
+
 static void input(void)
 {
     uint32_t b = plat_buttons(), press = b & ~ui.btn, now = plat_ms(), oct = 1u << B_OCTDN | 1u << B_OCTUP;
@@ -1272,6 +1360,7 @@ static void input(void)
         } else if (ui.page == PG_MODS) {
             int *l = mod_l;
             mods_row(l, d);
+            mods_overlay(0);
         } else if (ui.page == PG_STEP) {
             seq_input(0, d);
         } else if (ui.page != PG_SAVE && ui.page != PG_WTS) {
@@ -1287,6 +1376,8 @@ static void input(void)
         if (ui.page == PG_BROWSE) {
             if (j == 0)
                 browse(d);
+            else
+                list_edit(j);
         } else if (ui.page == PG_PERF) {
             macro_edit(j, d, knob_speed(EN_K1 + j, d));
         } else if (ui.page == PG_SAVE) {
@@ -1308,6 +1399,8 @@ static void input(void)
         } else {
             rows_t r = page_rows(ui.page, ui.sub[ui.page]);
             int row = ui.row[ui.page] < r.rows ? ui.row[ui.page] : 0;
+            if (ui.page == PG_MIX && j == 1 && !ui.mod_on)
+                d = -d;                 /* (the mixer's mute: clockwise unmutes) */
             if (ui.mod_on)
                 mod_edit(r.p[row][j], d, knob_speed(EN_K1 + j, d));
             else
@@ -1701,12 +1794,25 @@ static void draw_perf(void)
     text_in(4, HEAD_H + 104, &FONT_XS, t, 232, S_LABEL);
 }
 
+#define OV_H (TOP_H + HEAD_H)           /* the value overlay's rows: the top bar and the page's title */
+static int ov_on(void) { return ui.help < 0 && (int32_t)(ui.ov_until - plat_ms()) > 0; }
+
 /* the value overlay: the parameter (or macro) turned, its full name and its value large */
 static void draw_overlay(void)
 {
     char nm[64], v[32], *e;
-    int32_t y = MAIN_Y + 40;
-    if (ui.ov_mac >= 0) {
+    if (ui.ov_mr > 0) {                 /* the EDIT page: "ROUTING 2/5: SOURCE", its value */
+        static const char *const MN[4] = {"ROUTING", "SOURCE", "TARGET", "DEPTH"};
+        char mv[4][40];
+        int k;
+        mods_vals(mv);
+        e = put(put(put(nm, ui.scene ? "SCENE B " : "SCENE A "), "ROUTING "), mv[0]);
+        if (ui.ov_mr > 1)
+            put(put(e, ": "), MN[ui.ov_mr - 1]);
+        for (k = 0; k < 31 && mv[ui.ov_mr - 1][k]; k++)
+            v[k] = mv[ui.ov_mr - 1][k];
+        v[k] = 0;
+    } else if (ui.ov_mac >= 0) {
         int i = ui.ov_mac, n;
         float x = sfm_patch.macro[i];
         char m[16];
@@ -1736,24 +1842,25 @@ static void draw_overlay(void)
         } else
             fmt_val(v, &p, *pv(id));
     }
-    /* one canvas, one blit (two showed the page through it): the value drawn at its size in the top rows, doubled
-     * into rows 38-71 (each source pixel above its copies), the top rows cleared, then the name */
+    /* over the top bar and the page's title (neither changes while a knob turns; the page under them goes on
+     * drawing): the name, then the value drawn at its size in the top rows and doubled into rows 20-53 (each source
+     * pixel above its copies), the top rows cleared first */
     {
-        uint16_t fg = ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_WHITE;
-        int32_t tw = text_w(&FONT_S, v), w2 = tw * 2, x0 = (216 - w2) / 2, i, j;
-        cv_begin(216, 80, S_PANEL);
-        if (w2 <= 200) {
-            text_in(0, 0, &FONT_S, v, 108, fg);
+        uint16_t fg = (ui.mod_on && ui.ov_mac < 0) || ui.ov_mr == 4 ? S_MOD : S_WHITE;
+        int32_t tw = text_w(&FONT_S, v), w2 = tw * 2, x0 = (240 - w2) / 2, i, j;
+        cv_begin(240, OV_H, S_PANEL);
+        if (w2 <= 232) {
+            text_in(0, 0, &FONT_S, v, 120, fg);
             for (j = 0; j < 34; j++)
                 for (i = 0; i < w2; i++)
-                    cv_px[(38 + j) * 216 + x0 + i] = cv_px[(j >> 1) * 216 + (i >> 1)];
-            cv_rect(0, 0, 216, 20, S_PANEL);
+                    cv_px[(20 + j) * 240 + x0 + i] = cv_px[(j >> 1) * 240 + (i >> 1)];
+            cv_rect(0, 0, 240, 20, S_PANEL);
         } else
-            text_in(tw < 200 ? (216 - tw) / 2 : 8, 47, &FONT_S, v, 200, fg);
+            text_in(tw < 232 ? (240 - tw) / 2 : 4, 28, &FONT_S, v, 232, fg);
     }
-    cv_rect(0, 0, 216, 2, ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_ORANGE);
-    text_in(8, 6, &FONT_XS, nm, 200, S_TEXT);
-    cv_blit(12, (uint32_t)y);
+    cv_rect(0, OV_H - 2, 240, 2, ui.mod_on && ui.ov_mac < 0 ? S_MOD : S_ORANGE);
+    text_in(6, 3, &FONT_XS, nm, 228, S_TEXT);
+    cv_blit(0, 0);
 }
 
 /* a button held, OCT- or OCT+ pressed: what it does */
@@ -1762,9 +1869,9 @@ static const char *const HELP[NB][4] = {
     [B_SEL] = {"OSCILLATORS", "OSC 1; AGAIN OSC 2, 3.", "SELECT: THE NEXT FOUR.", "HELD: SCENE A / B."},
     [B_ENV] = {"ENVELOPES", "AMP EG; AGAIN FILTER EG.", "K1-K4: THE FOUR SHOWN.", ""},
     [B_LFO] = {"LFOS", "LFO 1; AGAIN THE NEXT.", "ALGO: ANOTHER LFO.", "A STEP SEQ: PAGE 5 STEPS."},
-    [B_EDIT] = {"MOD ROUTINGS", "K1/SELECT ROW  K2 TARGET", "K3 SOURCE  K4 DEPTH", "HOLD: ADD (+NEW) / REMOVE"},
+    [B_EDIT] = {"MOD ROUTINGS", "K1/SELECT ROW  K2 SOURCE", "K3 TARGET  K4 DEPTH", "HOLD: ADD (+NEW) / REMOVE"},
     [B_GLO] = {"MIXER, GLOBAL", "THE MIXER; AGAIN SCENE", "AND GLOBAL: SCENE MODE,", "POLYPHONY, VOLUME."},
-    [B_HOME] = {"PRESETS", "ALGO: CATEGORY (ALL,", "FAVOURITES ... USER).", "AGAIN: THE PERFORM PAGE."},
+    [B_HOME] = {"PRESETS", "PRESET/K1: PATCH. ALGO:", "CATEGORY. HOME: PERFORM.", "USER: K3/K4 TURN TWICE."},
     [B_SAVE] = {"SAVE", "PRESET: A USER SLOT.", "SAVE: SAVE IT THERE.", "SAVE AGAIN: A FAVOURITE."},
     [B_ARP] = {"ARPEGGIATOR", "PLAYS THE KEYS HELD IN", "TURN. ITS SETTINGS ARE", "KEPT, NOT IN THE PATCH."},
     [B_SEQ] = {"NOTE SEQUENCER, 64 STEPS", "KEYS: A NOTE. SEQ AGAIN: A REST", "K1 STEP  K2 TYPE", "K3 LENGTH  K4 RATE"},
@@ -1995,20 +2102,29 @@ static void draw_seq(void)
 
 static void draw_mix(void)
 {
-    /* each source: a tall level bar, and beside it, one under the other, M (mute), S (solo) and its route */
+    /* six columns: each source's level bar, its name, then M (mute), S (solo) and its route under it; the source
+     * SELECT chose (K1-K4's) in a white box, its name in orange */
     static const char *const SN[MX_NSRC] = {"OSC1", "OSC2", "OSC3", "R1X2", "R2X3", "NOISE"};
     const float *sc = sfm_patch.v + SFM_SC(ui.scene);
-    int s;
+    int s, cur = ui.row[PG_MIX] < MX_NSRC ? ui.row[PG_MIX] : 0;
     for (s = 0; s < MX_NSRC; s++) {
         const float *m = sc + S_MIX + s * MX_N;
-        int x = 2 + s * 39, bh = PIC_H - 20, h = (int)(f_clamp(m[MX_LEVEL], 0.0f, 1.0f) * (float)(bh - 2)),
-            y0 = HEAD_H + 3, r = (int)m[MX_ROUTE], ly = y0 + bh - 3 * 18;
-        cv_rect(x + 1, y0, 15, bh, S_PANEL);
-        cv_rect(x + 1, y0 + bh - h, 15, h, m[MX_MUTE] > 0.5f ? S_LABEL : S_ORANGE);
-        cv_text(x + 1, y0 + bh + 3, &FONT_T, SN[s], S_LABEL);
-        cv_text(x + 20, ly, &FONT_S, "M", m[MX_MUTE] > 0.5f ? S_ORANGE : S_PANEL);
-        cv_text(x + 20, ly + 18, &FONT_S, "S", m[MX_SOLO] > 0.5f ? S_ORANGE : S_PANEL);
-        cv_text(x + 20, ly + 36, &FONT_S, r == 0 ? "F1" : r == 1 ? "BT" : "F2", S_LABEL);
+        int x = s * 40, bh = 62, h = (int)(f_clamp(m[MX_LEVEL], 0.0f, 1.0f) * (float)(bh - 2)), y0 = HEAD_H + 7,
+            r = (int)m[MX_ROUTE], mu = m[MX_MUTE] > 0.5f;
+        const char *rt = r == 0 ? "F1" : r == 1 ? "BT" : "F2";
+        if (s == cur) {
+            int y1 = HEAD_H + 3, y2 = MAIN_H - 3;
+            cv_rect(x + 1, y1, 38, 1, S_WHITE);
+            cv_rect(x + 1, y2, 38, 1, S_WHITE);
+            cv_rect(x + 1, y1, 1, y2 - y1 + 1, S_WHITE);
+            cv_rect(x + 38, y1, 1, y2 - y1 + 1, S_WHITE);
+        }
+        cv_rect(x + 12, y0, 16, bh, S_PANEL);
+        cv_rect(x + 12, y0 + bh - h, 16, h, mu ? S_LABEL : S_ORANGE);
+        cv_text(x + (40 - text_w(&FONT_T, SN[s])) / 2, y0 + bh + 4, &FONT_T, SN[s], s == cur ? S_ORANGE : S_LABEL);
+        cv_text(x + (40 - text_w(&FONT_S, "M")) / 2, y0 + bh + 18, &FONT_S, "M", mu ? S_ORANGE : S_PANEL);
+        cv_text(x + (40 - text_w(&FONT_S, "S")) / 2, y0 + bh + 36, &FONT_S, "S", m[MX_SOLO] > 0.5f ? S_ORANGE : S_PANEL);
+        cv_text(x + (40 - text_w(&FONT_S, rt)) / 2, y0 + bh + 54, &FONT_S, rt, S_LABEL);
     }
 }
 
@@ -2144,7 +2260,10 @@ static void draw_main(void)
             break;
         }
         cv_oy = 0;
-        cv_blit(0, MAIN_Y + (uint32_t)oy);
+        if (!half && ov_on())
+            cv_blit_from(0, MAIN_Y, HEAD_H);   /* (the title under the value overlay) */
+        else
+            cv_blit(0, MAIN_Y + (uint32_t)oy);
     }
     if (ui.page == PG_PERF) {           /* the patch's name, large */
         char l[2][40];
@@ -2193,23 +2312,15 @@ static void draw_foot(void)
     if (ui.page == PG_MODS || ui.page == PG_STEP || lsteps()) {   /* four columns: a name over its value */
         int *l = mod_l;
         char v[4][40];
-        static const char *const MN[4] = {"ROUTING", "TARGET", "SOURCE", "DEPTH"};
+        static const char *const MN[4] = {"ROUTING", "SOURCE", "TARGET", "DEPTH"};
         static const char *const SN[4] = {"STEP", "VALUE", "LOOP START", "LOOP END"};
         static const char *const QN[4] = {"STEP", "TYPE", "LENGTH", "RATE"};
         const char *const *nm = ui.page == PG_MODS ? MN : ui.page == PG_STEP ? QN : SN;
-        int n = mods_list(l);
+        (void)l;
         for (j = 0; j < 4; j++)
             put(v[j], "-");
         if (ui.page == PG_MODS) {
-            put_int(put(put_int(v[0], ui.mod_cur + 1), "/"), n + 1);
-            if (ui.mod_cur < n) {
-                const sfm_mod_t *m = &sfm_patch.mod[l[ui.mod_cur]];
-                par_t p = par_of(m->dst);
-                dst_name(v[1], m->dst);
-                src_name(v[2], m->src);
-                fmt_depth(v[3], &p, m->depth);
-            } else
-                put(v[0], "+ NEW");
+            mods_vals(v);
         } else if (ui.page == PG_STEP) {
             put_int(v[0], ui.step_cur + 1);
             put(v[1], SEQ_T[sfm_nseq.type[ui.step_cur] % SEQ_NTYPES]);
@@ -2233,15 +2344,26 @@ static void draw_foot(void)
     }
     if (ui.page == PG_BROWSE || ui.page == PG_SAVE || ui.page == PG_MODS || ui.page == PG_WTS) {
         char *e;
-        if (ui.page == PG_BROWSE) {
-            int k = view_pos();
+        if (ui.page == PG_BROWSE) {     /* K1-K4: the preset's place, the copy; in USER, paste and delete */
+            static const char *const BN[4] = {"PRESET", "COPY", "PASTE", "DELETE"};
+            const char *nm, *ct;
+            int k = view_pos(), cols = ui.cat == CAT_USER ? 4 : 2;
             e = put_int(t, k < 0 ? 0 : k + 1);
             e = put(e, " / ");
             put_int(e, view_n);
-            cv_text(4, 4, &FONT_XS, t, S_TEXT);
-            cv_text(4, 21, &FONT_T, "PRESET: PATCH  ALGO: CATEGORY  HOME: PERFORM", S_LABEL);
-            if (!bank)
-                cv_text(150, 4, &FONT_T, "NO FACTORY BANK", S_ORANGE);
+            for (j = 0; j < cols; j++) {
+                if (j)
+                    cv_rect(j * 60, 1, 1, FOOT_H - 1, S_LINE);
+                text_in(j * 60 + 3, 2, &FONT_T, BN[j], 54, S_LABEL);
+            }
+            text_in(3, 15, &FONT_T, t, 56, S_TEXT);
+            if (ui.clip >= 0)
+                patch_line(ui.clip, &nm, &ct);
+            text_in(63, 15, &FONT_T, ui.clip >= 0 ? nm : "-", 56, S_TEXT);
+            if (cols == 4) {
+                text_in(123, 15, &FONT_T, "TURN TWICE", 56, S_TEXT);
+                text_in(183, 15, &FONT_T, "TURN TWICE", 56, S_TEXT);
+            }
         } else if (ui.page == PG_WTS) {
             cv_text(4, 4, &FONT_XS, "SAVE: DELETE IT, KEEP THE NEW", S_TEXT);
             cv_text(4, 21, &FONT_T, "PRESET / K1: WAVETABLE  OTHER: LEAVE", S_LABEL);
@@ -2399,7 +2521,7 @@ void app_frame(void)
         if (ui.help >= 0 && (int32_t)(ui.help_until - plat_ms()) <= 0 && !(ui.btn >> ui.help & 1u))
             ui.help = -1, ui.dirty_main = 1;
         if (ov_was && (int32_t)(ui.ov_until - plat_ms()) <= 0)
-            ov_was = 0, ui.dirty_main = 1;
+            ov_was = 0, ui.dirty_main = ui.dirty_top = 1;
         if ((int32_t)(ui.ov_until - plat_ms()) > 0)
             ov_was = 1;
     }
@@ -2409,19 +2531,27 @@ void app_frame(void)
     }
     if (ui.msg_until > plat_ms())
         msg_was = ui.msg_until;
-    if (ui.dirty_top) {
-        ui.dirty_top = 0;
-        draw_top();
-    }
-    if (ui.dirty_main) {                /* under the help card or the value overlay the page waits (drawn, then
-                                         * covered, it showed through): only the card, its page once it goes */
-        ui.dirty_main = 0;
-        if (ui.help >= 0)
-            draw_help();
-        else if ((int32_t)(ui.ov_until - plat_ms()) > 0)
+    {                                   /* the value overlay over the top bar: the page under it goes on drawing */
+        int ov = 0;
+        if (ui.dirty_top) {
+            ui.dirty_top = 0;
+            if (ov_on())
+                ov = 1;
+            else
+                draw_top();
+        }
+        if (ui.dirty_main) {            /* under the help card the page waits (drawn, then covered, it showed
+                                         * through): only the card, its page once it goes */
+            ui.dirty_main = 0;
+            if (ui.help >= 0)
+                draw_help();
+            else {
+                draw_main();
+                ov |= ov_on();
+            }
+        }
+        if (ov)
             draw_overlay();
-        else
-            draw_main();
     }
     if (ui.dirty_foot) {
         ui.dirty_foot = 0;

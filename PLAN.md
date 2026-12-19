@@ -156,6 +156,63 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   sound to Surge's automatically (surgepy, the host engine, the FM-1's USB audio), installing with fm1-base's
   `fm1_install.py`, a log channel and a debug page for the web tools.
 
+**Phase 6, step 1: where the CPU goes (measured on the FM-1, 2026-12-18, `host/compare/fm1_profile.py`, both cores).**
+% of a 32-sample block (5.8 ms). Render: the first core's average (its peak the same within 1 %); core 2: the second
+core's. A voice's parts are one voice's average on the first core. Digibass and Fundament are mono patches (one voice
+at any keys). No overload or xrun in any run. Twist not yet measured (no Twist patch in the built-in bank).
+
+| Patch (oscillators) | keys → voices | render | core 2 | scenes | voices (core 1) | effects | output |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Pad 6 (3 × FM3) | 0 | 10.0 | 0 | 0.1 | 0 | 8.7 (delay) | 1.1 |
+| | 1 → 1 | 36.0 | 0 | 1.5 | 23.5 | 9.8 | 1.1 |
+| | 4 → 4 | 59.4 | 41.0 | 1.6 | 46.9 | 9.8 | 1.1 |
+| | 8 → 6 (cap) | 82.4 | 62.0 | 1.6 | 69.9 | 9.8 | 1.1 |
+| Digibass (wavetable, mono) | 0 / 1 / 8 | 13.0 / 26.2 / 28.1 | 3.6 / 0 / 0 | 0.1 / 1.5 / 1.5 | 0 / 10.8 / 12.4 | 11.7 / 13.1 / 13.1 (EQ, conditioner) | 1.1 |
+| Fundament (wavetable, mono) | 0 / 1 / 8 | 1.1 / 14.7 / 16.3 | 0 | 0.1 / 1.5 / 1.5 | 0 / 11.1 / 12.6 | 0.1 / 1.0 / 1.0 | 1.4 |
+| Quantization Choice (Window, FM2, Window) | 0 | 10.0 | 0 | 0.1 | 0 | 8.7 (delay) | 1.1 |
+| | 1 → 1 | 45.4 | 0 | 1.9 | 32.3 | 9.9 | 1.1 |
+| | 4 → 4 (cap) | 78.0 | 58.0 | 1.9 | 64.7 | 10.0 | 1.1 |
+
+One voice, by part (% of a block): 
+
+| Patch | copy, routes | pitch | envelopes | LFOs | oscillators | mixer | filter set | gains | filter block | total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Pad 6 | 0.2 | 0 | 0.2 | 0.3 | **18.1** (FM3 6.0 each) | 1.6 | 0.1 | 0.2 | 2.1 | 22.8 |
+| Digibass | 0.2 | 0 | 0.2 | 0 | 3.2-4.7 | 0.6 | 0.9 | 0.2 | **4.7** | 10.8-12.4 |
+| Fundament | 0.1 | 0 | 0.1 | 0.1 | 3.1-4.7 | 0.9 | 0.3 | 0.2 | **5.4** | 11.1-12.6 |
+| Quantization Choice | 0.2 | 0 | 0.2 | 0.1 | **19.1** (Window 15.7, FM2 5.6) | 2.2 | 0.6 | 0.2 | **8.9** | 32.3 |
+
+**What it says.** (1) The oscillators are 60-80 % of a voice, the filter block most of the rest (2-9 %); modulation,
+envelopes, LFOs, routes and gains together are under 1 %: a smaller modulation matrix or block-rate modulation wins
+almost nothing. (2) The scenes cost 1.5-1.9 % a block and the output 1.1 %: dropping scene B wins RAM and code, not
+CPU. (3) The effects are 1-13 % a block, all on the first core, which also renders the scenes and its share of the
+voices: with 6 voices the first core is at 82 % and the second at 62 %, so moving the effects (or one more voice) to
+the second core would balance them (about 10 % of a block, one more voice of Pad 6). (4) Window (15.7 % an oscillator)
+and FM3 (6 %) are where a leaner oscillator pays most; a filter block at 9 % (Quantization Choice: two filters) is
+next.
+
+**Phase 6, step 2: the options, costed against that table (2026-12-19).** The voice limit is 85 % of a block on
+each core; Pad 6 plays 6 voices (a voice 23 %, the first core's own work 12.5 %: scenes 1.6, effects 9.8, output 1.1).
+Surge's 3,563 patches: 2,963 single scene, 555 Dual, 45 Split (600, 17 %, play scene B); 3,223 have effects (2,014
+a delay, 1,472 an EQ, 1,427 reverb 1, 767 reverb 2; 498 use six or more slots). Sizes: a scene's state 4.0 KB, a
+voice's 3.0 KB (8), the patch 9.2 KB (two copies). Estimates are marked ~; the rest is measured.
+
+| Option | CPU won | RAM / flash | Patches that change | Work | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| **A. Effects on the second core** (it runs the last block's effects while the first renders voices: one block, 0.7 ms, later out) | the first core's 1-13 % (10 for Pad 6) moves across: the cores even out, ~+1 voice on a patch with effects, ~+2 with reverb 2 and a delay | none | none (0.7 ms more latency) | medium: a second job, double-buffered scene outputs | **first**: no sound changes |
+| **B. Leaner oscillators** (Window 15.7 % each, FM3 6 %, wavetable 3-5 %: blocks of 4, a sine table instead of `f_sin`, fewer calls) | oscillators are 60-80 % of a voice: ~30 % faster ones give ~20 % a voice, ~+1-2 voices of 6 | RAM code is full (684 B): only flash code, or tables in flash | none if the output matches Surge (`compare_preset.sh`) | medium-large, one type at a time, each measured | **second**: the biggest win; start with Window and FM3 |
+| **C. Leaner filter block** (2-9 % a voice; two filters 9) | ~1-3 % a voice | small | none | medium | third |
+| **D. Effects at half rate** (delay, chorus, flanger, phaser; the reverbs are already) | ~half of each: a delay 10 % → ~5 % | none | wet sound loses above 11 kHz | small each | with A, only if A is not enough |
+| **E. One scene only** | ~0: scene B costs nothing unless it plays (Dual: a second filter block a voice) | ~4 KB RAM (its state) + ~9 KB (B's half of both patch copies); some flash | 600 Dual/Split patches lose scene B | medium | not for CPU; only if RAM is needed (more effects) |
+| **F. Smaller modulation matrix / block-rate modulation** | <1 % a voice (all of it, measured) | some RAM | none | medium | **no**: nothing to win |
+| **G. Mono (or fewer voices) per patch** | a voice's whole cost for unison or effects | none | none | none: POLY LIMIT (Global) and Surge's mono modes do it now | already there |
+| **H. Silent voices ended earlier** (below a floor) | only in long release tails: ~0-1 voice there | none | tails cut at the floor | small | maybe, measure tails first |
+| **I. A 22 kHz mode** (pads) | ~45 % of each voice: ~+4 voices | lines halve | loses the top octave; filters and oscillators re-tuned | large | radical; only if A-C are not enough |
+| **J. A "Lite" image** (one scene, no Twist or String, fewer effects) | ~0 | flash ~100 KB+, RAM ~13 KB | many | large: two images to keep | only for room, not speed |
+
+**Recommended order:** A (no sound change, about a voice), then B on Window and FM3 (measured each), then C; D only
+if a heavy effects chain still limits voices; E or J only if phase 5's effects need the RAM. F is not worth doing.
+
 ## 5. Open questions
 
 - **CPU.** On a Mac, a factory patch's three-note chord takes 0.4 % of real time on average and 2.2 % at most. The

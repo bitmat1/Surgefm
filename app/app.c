@@ -468,6 +468,7 @@ static struct {
     int fav_slot;                       /* the slot just saved: SAVE again marks it, until fav_until */
     uint32_t fav_until;
     int ov_e, ov_mac;                   /* the value overlay: a page entry (or -1) or a macro (or -1) */
+    int ov_mr;                          /* (or the EDIT page's column turned, 1-4; 0 none) */
     uint32_t ov_until;
     int help;                           /* the help card's button (B_*), -1 none */
     uint32_t help_until;
@@ -492,6 +493,9 @@ static struct {
     uint32_t set_dirty_at;              /* the settings to save at this time (0: saved) */
     uint32_t pj_at;                     /* the patch journal's record to write at this time (0: written) */
     int hold;                           /* a backup streams: no saving */
+    int clip;                           /* the browser's copied patch (K2), -1 none */
+    int arm_k, arm_i;                   /* a paste (K3) or delete (K4) waiting for its second turn, on patch arm_i */
+    uint32_t arm_ms, arm_last;          /* (when it was armed; the knob's last step, a turn's steps not a second turn) */
 } ui;
 
 static struct {
@@ -739,6 +743,14 @@ static void dbg_poll(void)
             uint32_t t = sfm_fx_ticks(s, &ty);
             if (ty && t)                /* (with no note too: a chain's own cost) */
                 dlog_put("fx slot %d type %d %d%%", s, ty, (int32_t)(t * 100u / b), 0, 0);
+        }
+        {                               /* a block's parts (tenths of a %): the scenes, the first core's voices, its
+                                           wait for the second, the effects, the output */
+            uint32_t q[5];
+            for (s = 0; s < 5; s++)
+                q[s] = sfm_block_part(s) * 1000u / b;
+            dlog_put("blk scn %d v %d w %d fx %d", (int32_t)q[0], (int32_t)q[1], (int32_t)q[2], (int32_t)q[3], 0);
+            dlog_put("blk out %d", (int32_t)q[4], 0, 0, 0, 0);
         }
         if (sfm_active()) {             /* a voice's parts (tenths of a %) */
             uint32_t q[9];
@@ -1074,6 +1086,63 @@ static void browse_cat(int d)
     }
 }
 
+/* user slot slot's patch made pp (n packed bytes; n = 0 empties it), the other slot of its object kept: 0 done, -2 the
+ * two do not fit an object, -1 the flash refused */
+static int user_put(int slot, uint8_t *pp, uint32_t n)
+{
+    if (slot < 0 || slot >= SFM_USER_N || ui.hold)
+        return -1;
+    {
+        uint32_t len[2], on = 0, k, at;
+        const uint8_t *other = user_obj(slot / 2) ? user_half(slot ^ 1, &on) : 0;
+        const uint8_t *src[2];
+        if (!other)
+            on = 0;
+        if (8u + n + on > sizeof ob) {  /* too big together: both without their creators (the other copied to ob's end) */
+            uint8_t *o2 = ob + sizeof ob - on;
+            for (k = 0; k < on; k++)
+                o2[k] = other[k];
+            n = n ? sfm_patch_no_author(pp, n) : 0;
+            on = on ? sfm_patch_no_author(o2, on) : 0;
+            other = o2;
+        }
+        if ((pp && !n) || 8u + n + on > sizeof ob) {
+            dlog_put("save %d: %d B beside %d B, too big", slot, (int32_t)n, (int32_t)on, 0, 0);
+            return -2;                  /* the two together do not fit an object */
+        }
+        len[slot & 1] = n, src[slot & 1] = pp;
+        len[(slot & 1) ^ 1] = on, src[(slot & 1) ^ 1] = other;
+        ob[0] = 'S', ob[1] = 'F', ob[2] = 'U', ob[3] = '2';
+        ob[4] = (uint8_t)len[0], ob[5] = (uint8_t)(len[0] >> 8), ob[6] = (uint8_t)len[1], ob[7] = (uint8_t)(len[1] >> 8);
+        for (at = 8, k = 0; k < len[0]; k++)
+            ob[at++] = src[0][k];
+        for (k = 0; k < len[1]; k++)
+            ob[at++] = src[1][k];
+        if (plat_store_save(OBJ_USER0 + (uint32_t)(slot / 2), ob, at))
+            return -1;
+    }
+    user_names();
+    return 0;
+}
+
+/* patch from (any in the list) copied into user slot slot: 0 done, 1 nothing there, else user_put's */
+static int user_paste(int from, int slot)
+{
+    const uint8_t *p = 0;
+    uint32_t n = 0, k;
+    if (from < 0 || from >= npatches())
+        return 1;
+    if (from < (int)bank_n)
+        p = bank_patch((uint32_t)from, &n);
+    else if (user_name[from - (int)bank_n][0] && user_obj((from - (int)bank_n) / 2))
+        p = user_half(from - (int)bank_n, &n);   /* (in io, which user_put reads again: copied first) */
+    if (!p || n < 8u || n > sizeof pk)
+        return 1;
+    for (k = 0; k < n; k++)
+        pk[k] = p[k];
+    return user_put(slot, pk, n);
+}
+
 static int save_user(int slot)
 {
     uint32_t n;
@@ -1099,37 +1168,7 @@ static int save_user(int slot)
     }
     if (!n)
         return -1;
-    {
-        uint32_t len[2], on = 0, k, at;
-        const uint8_t *other = user_obj(slot / 2) ? user_half(slot ^ 1, &on) : 0;
-        const uint8_t *src[2];
-        if (!other)
-            on = 0;
-        if (8u + n + on > sizeof ob) {  /* too big together: both without their creators (the other copied to ob's end) */
-            uint8_t *o2 = ob + sizeof ob - on;
-            for (k = 0; k < on; k++)
-                o2[k] = other[k];
-            n = sfm_patch_no_author(pk, n);
-            on = on ? sfm_patch_no_author(o2, on) : 0;
-            other = o2;
-        }
-        if (!n || 8u + n + on > sizeof ob) {
-            dlog_put("save %d: %d B beside %d B, too big", slot, (int32_t)n, (int32_t)on, 0, 0);
-            return -2;                  /* the two together do not fit an object */
-        }
-        len[slot & 1] = n, src[slot & 1] = pk;
-        len[(slot & 1) ^ 1] = on, src[(slot & 1) ^ 1] = other;
-        ob[0] = 'S', ob[1] = 'F', ob[2] = 'U', ob[3] = '2';
-        ob[4] = (uint8_t)len[0], ob[5] = (uint8_t)(len[0] >> 8), ob[6] = (uint8_t)len[1], ob[7] = (uint8_t)(len[1] >> 8);
-        for (at = 8, k = 0; k < len[0]; k++)
-            ob[at++] = src[0][k];
-        for (k = 0; k < len[1]; k++)
-            ob[at++] = src[1][k];
-        if (plat_store_save(OBJ_USER0 + (uint32_t)(slot / 2), ob, at))
-            return -1;
-    }
-    user_names();
-    return 0;
+    return user_put(slot, pk, n);
 }
 
 /* The playing patch's tables that no bank has and the user store has not: into the store. 0 all kept; 1 the store is
@@ -1762,6 +1801,7 @@ void app_ui_init(void)
     user_names();
     i = plat_store_load(OBJ_SETTINGS, &s, sizeof s);
     ui.fav[0] = ui.fav[1] = 0;
+    ui.clip = -1;
     if ((i == (int)sizeof s && s.magic == SET_MAGIC) || (i == SET_SIZE4 && s.magic == SET_MAGIC4) ||
         (i == SET_SIZE3 && s.magic == SET_MAGIC3) ||
         (i == SET_SIZE2 && s.magic == SET_MAGIC2) || (i == SET_SIZE1 && s.magic == SET_MAGIC1)) {

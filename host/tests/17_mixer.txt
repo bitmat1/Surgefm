@@ -1,0 +1,30 @@
+# The mixer page (GLO): SELECT picks a source (OSC2 boxed), K2 anticlockwise mutes it, clockwise unmutes; K3 solo;
+# K4 its route; the overlay over the page while a knob turns
+wait 600
+tap GLO
+wait 60
+expect page 2
+expect row 0
+turn SELECT 1
+wait 60
+expect row 1
+wait 1200
+shot mixer_osc2.png
+turn K2 -1
+wait 1200
+shot mixer_osc2_muted.png
+turn K2 1
+wait 60
+expect overlay 1
+wait 1200
+turn K3 1
+wait 1200
+shot mixer_osc2_solo.png
+turn K3 -1
+wait 60
+turn SELECT 4
+wait 60
+expect row 5
+turn K4 1
+wait 1200
+shot mixer_noise_route.png

@@ -51,7 +51,9 @@ class FM1:
                     break
         return got
 
-    def log_once(self):
+    def log_once(self, show=True):
+        """the log's new lines (printed when show), as a list of (seconds since start, text)"""
+        out = []
         for _ in range(4):
             s = max(self.seq, 0)
             self.sysex(SF + [0x0A, 1 if self.seq < 0 else 0, s & 0x7F, s >> 7 & 0x7F])
@@ -60,21 +62,29 @@ class FM1:
                 if d[5] == 0:
                     self.seq = d[6] | d[7] << 7
                     ds = d[8] | d[9] << 7 | d[10] << 14
-                    print(f"{time.time() - self.t0:6.2f} [{ds / 10:7.1f}] {bytes(d[11:]).decode('latin1')}", flush=True)
+                    txt = bytes(d[11:]).decode('latin1')
+                    out.append((time.time() - self.t0, txt))
+                    if show:
+                        print(f"{time.time() - self.t0:6.2f} [{ds / 10:7.1f}] {txt}", flush=True)
                 else:
                     if self.seq < 0:
                         self.seq = d[6] | d[7] << 7
                     more = d[5] == 2
             if not more:
                 break
+        return out
 
-    def live_once(self):
+    def live_raw(self):
+        """SysEx 0B's bytes: render %, its peak, core 2 %, voices, their peak, shed (2), patch (2), LIMITED (2), flags"""
         self.sysex(SF + [0x0B])
         f = self.frames(SF + [0x7F, 0x0B], 1.0, lambda d: True)
-        if not f:
+        return f[0][6:] if f else None
+
+    def live_once(self):
+        a = self.live_raw()
+        if not a:
             print("no answer")
             return
-        a = f[0][6:]
         print(f"{time.time() - self.t0:6.2f} render {a[0]}% pk {a[1]}%, core2 {a[2]}%"
               f"{'' if a[11] & 1 else ' off ' + WHY[a[11] >> 2 & 7]}, voices {a[3]} pk {a[4]}, shed {a[5] | a[6] << 7},"
               f" patch {a[7] | a[8] << 7}, lim {a[9] | a[10] << 7:x}{', parked' if a[11] & 2 else ''}", flush=True)
