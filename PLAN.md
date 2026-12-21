@@ -141,7 +141,7 @@ apps on them may use any licence. `app/dsp/fmath.h` comes from FractalScope (MPL
   - Chorus: fixed (it read its line at one place a block: 17.8 to 4.2 dB on soft notes); still duller on top (a
     linear read where Surge's is a sinc). Reverb 1: soft notes +3 dB. Rotary +1.5 dB.
   The FM-1 itself (recorded at full level, SysEx 0D) matches the host render within 0.3 dB on the seven tried.
-  - S&H noise oscillator +3 to 5 dB; Sine with feedback +4 dB (the feedback amount read differently?).
+  - S&H noise oscillator +3 to 5 dB (fixed in December 2026: `docs/REVIEW-2026-12.md`); Sine with feedback +4 dB (the feedback amount read differently?).
   - Sine, FM2, FM3: everything but the fundamental 60 dB above Surge's (fmath's sine is less exact than Surge's).
   - The scene low cut was skipped below 9 Hz: it now runs (it takes away DC, as Surge's: Alias's waves carry DC).
   - Wavetable and Classic: aliasing (no 2x oversampling, polyBLEP: the known trade); the Sine waveshaper and the Ring

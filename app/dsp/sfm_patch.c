@@ -418,7 +418,7 @@ void sfm_patch_migrate(sfm_patch_t *p)
             }
         }
         if (rev < 15) {
-            p->mono_prio[sc] = 1;
+            p->mono_prio[sc] = 0;       /* (NOTE_ON_LATEST_RETRIGGER_HIGHEST, as Surge) */
             for (i = 0; i < 2; i++) {
                 float *f = v + S_FILT + i * F_N;
                 int t = (int)f[F_TYPE], st = (int)f[F_SUBTYPE];
@@ -511,6 +511,9 @@ void sfm_patch_migrate(sfm_patch_t *p)
                 if (rev <= 18)
                     odt[O_P1] = 2u | 32u, odt[O_P6] = 64u, ofl[O_P2] &= (uint8_t)~PF_EXT,
                     ofl[O_P3] &= (uint8_t)~PF_EXT;
+            } else if (t == OT_SHNOISE) { /* SampleAndHoldOscillator.cpp handleStreamingMismatches */
+                if (rev <= 12)
+                    o[O_P2] = -60.0f, ofl[O_P2] |= PF_DEACT, o[O_P3] = 70.0f, ofl[O_P3] |= PF_DEACT;
             } else if (t == OT_WINDOW) {  /* WindowOscillator.cpp handleStreamingMismatches */
                 if (rev <= 12)
                     o[O_P3] = -60.0f, ofl[O_P3] |= PF_DEACT, o[O_P4] = 70.0f, ofl[O_P4] |= PF_DEACT;
@@ -567,6 +570,12 @@ void sfm_patch_migrate(sfm_patch_t *p)
             if (rev <= 15)
                 xf[3] &= (uint8_t)~PF_DEACT, xf[9] &= (uint8_t)~PF_DEACT;
             break;
+        case 6:                         /* EQ (ParametricEQ3BandEffect.cpp) */
+            if (rev <= 12)
+                x[10] = 1.0f;           /* its mix came then: left at 0 the EQ is not heard */
+            if (rev <= 15)
+                xf[0] &= (uint8_t)~PF_DEACT, xf[3] &= (uint8_t)~PF_DEACT, xf[6] &= (uint8_t)~PF_DEACT;
+            break;
         case 8:                         /* conditioner */
             if (rev <= 15)
                 xf[0] &= (uint8_t)~PF_DEACT, xf[1] &= (uint8_t)~PF_DEACT;
@@ -580,6 +589,12 @@ void sfm_patch_migrate(sfm_patch_t *p)
         case FXT_ROTARY:
             if (rev <= 12)
                 x[3] = 0.7f, x[4] = 0.0f, xf[4] |= PF_DEACT, x[5] = 0.0f, x[6] = 1.0f, x[7] = 1.0f;
+            break;
+        case FXT_COMBULATOR:            /* (CombulatorEffect.cpp) */
+            if (rev <= 17)
+                xf[5] &= (uint8_t)~PF_DEACT;
+            if (rev <= 20)
+                xf[2] &= (uint8_t)~PF_EXT, xf[3] &= (uint8_t)~PF_EXT;
             break;
         case FXT_RINGMOD:
             if (rev <= 15)

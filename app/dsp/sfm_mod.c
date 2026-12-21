@@ -41,6 +41,13 @@ void env_attack_from(sfm_env_t *e, const float *lc, float start)
     }
 }
 
+/* retriggerFrom: a held note's envelope again, from 0 or from where it is */
+void env_retrigger(sfm_env_t *e, const float *lc, int from_now)
+{
+    if (e->state == EN_ATTACK || e->state == EN_DECAY)
+        env_attack_from(e, lc, from_now ? e->output : 0.0f);
+}
+
 void env_release(sfm_env_t *e)
 {
     if (e->state == EN_IDLE)
@@ -160,15 +167,12 @@ static float start_phase(const float *lc, const uint8_t *fl)
     return p - f_floor(p);
 }
 
-void lfo_attack(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *dt, const sfm_seq_t *seq)
+/* the LFO's envelope alone from its start (retriggerEnvelopeFrom): the wave goes on */
+SFM_COLD void lfo_env_attack(sfm_lfo_t *l, const float *lc)
 {
-    int shape = (int)lc[L_SHAPE], i;
-    (void)dt;
     l->env_state = LE_DELAY;
     l->env_val = 0.0f;
     l->env_phase = 0.0f;
-    l->ratemult = 1.0f;
-    l->shuffle_id = 0;
     if (lc[L_DELAY] <= -8.0f) {
         l->env_state = LE_ATTACK;
         if (lc[L_ATTACK] <= -8.0f) {
@@ -178,16 +182,44 @@ void lfo_attack(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t
                 l->env_state = LE_DECAY;
         }
     }
+}
+
+/* the step sequencer's next step: the shuffle's rate, the loop, the values' history (hist[0] is the step to come) */
+static void seq_next(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const sfm_seq_t *seq)
+{
+    float sh = f_clamp(ext(lc[L_PHASE], fl[L_PHASE] & PF_EXT, 1.0f), -1.99f, 1.99f);
+    l->step++;
+    l->shuffle_id = (l->shuffle_id + 1) & 1;
+    l->ratemult = l->shuffle_id ? 1.0f / (1.0f - 0.5f * sh) : 1.0f / (1.0f + 0.5f * sh);
+    if (seq->loop_end >= seq->loop_start) {
+        if (l->step > seq->loop_end)
+            l->step = seq->loop_start;
+    } else if (l->step >= seq->loop_start) {
+        l->step = (int16_t)(seq->loop_end + 1);
+    }
+    l->hist[0] = seq->steps[l->step & 15];
+}
+
+/* LFOModulationSource.cpp attackFrom */
+SFM_COLD void lfo_attack(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *dt, const sfm_seq_t *seq)
+{
+    int shape = (int)lc[L_SHAPE], i, trig = (int)lc[L_TRIG];
+    if (shape == LT_MSEG || shape == LT_FORMULA)
+        shape = LT_SINE;                /* (played so: lfo_run) */
+    lfo_env_attack(l, lc);
+    l->ratemult = 1.0f;
+    l->shuffle_id = 0;
+    l->retrig = 0;
     if (shape != LT_ENVELOPE) {
         float ps = shape == LT_STEPSEQ ? 0.0f : start_phase(lc, fl);
-        switch ((int)lc[L_TRIG]) {
+        switch (trig) {
         case LM_RANDOM:
             l->phase = rand01();
-            l->step = seq && seq->loop_end > 0 ? (int)(sfm_rand() % (uint32_t)seq->loop_end) & 15 : 0;
+            l->step = seq && seq->loop_end > 0 ? (int16_t)(sfm_rand() % (uint32_t)seq->loop_end & 15u) : 0;
             break;
         default:                        /* key trigger; free run without a transport starts at its phase too */
             l->phase = ps;
-            l->step = seq ? seq->loop_start & 15 : 0;
+            l->step = seq && trig == LM_FREERUN ? seq->loop_start & 15 : 0;
             break;
         }
     } else {
@@ -195,18 +227,41 @@ void lfo_attack(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t
     }
     for (i = 0; i < 4; i++)
         l->hist[i] = 0.0f;
-    if (shape == LT_NOISE || shape == LT_SNH) {
-        float c = f_clamp(lc[L_DEFORM], -1.0f, 1.0f);
+    switch (shape) {
+    case LT_SNH:
+    case LT_NOISE: {                    /* (moved on a few values first: from silence the first is always the same) */
+        float c = dt[L_DEFORM] == 1 && shape == LT_SNH ? 0.0f : f_clamp(lc[L_DEFORM], -1.0f, 1.0f);
+        l->noise1 = l->noise2 = 0.0f;
+        for (i = 0; i < 2; i++)
+            correlated_noise(&l->noise1, &l->noise2, c);
         for (i = 3; i >= 0; i--)
-            l->hist[i] = correlated_noise(&l->noise1, &l->noise2, shape == LT_SNH ? 0.0f : c) * (shape == LT_NOISE ? l->phase : 1.0f);
-        l->iout = correlated_noise(&l->noise1, &l->noise2, c);
+            l->hist[i] = correlated_noise(&l->noise1, &l->noise2, c) * (shape == LT_NOISE ? l->phase : 1.0f);
+        l->iout = l->hist[0];
+        if (shape == LT_NOISE)
+            l->phase = 0.0f;
+        break;
     }
-    if (shape == LT_STEPSEQ && seq) {
-        l->hist[0] = seq->steps[l->step & 15];
-        l->hist[1] = seq->steps[(l->step + 15) & 15];
-        l->hist[2] = seq->steps[(l->step + 14) & 15];
-        l->hist[3] = seq->steps[(l->step + 13) & 15];
+    case LT_STEPSEQ:                    /* (hist[1] is the step playing, hist[0] the next) */
+        if (seq) {
+            l->hist[1] = seq->steps[l->step & 15];
+            l->hist[2] = seq->steps[(l->step + 15) & 15];
+            l->hist[3] = seq->steps[(l->step + 14) & 15];
+            seq_next(l, lc, fl, seq);
+        }
+        break;
+    case LT_TRI:                        /* a bipolar triangle and a unipolar sine start from their zero */
+        if (lc[L_UNI] <= 0.5f)
+            l->phase += 0.25f;
+        break;
+    case LT_SINE:
+        if (lc[L_UNI] > 0.5f)
+            l->phase += 0.75f;
+        break;
+    default:
+        break;
     }
+    if (l->phase >= 1.0f)
+        l->phase -= 1.0f;
 }
 
 void lfo_release(sfm_lfo_t *l, const float *lc, const uint8_t *fl)
@@ -247,6 +302,11 @@ void lfo_run(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *d
     float frate, useenv, mag, io2, d = lc[L_DEFORM];
     if (shape == LT_MSEG || shape == LT_FORMULA)
         shape = LT_SINE;
+    l->retrig = 0;
+    if ((fl[L_RATE] & PF_DEACT) && (int)lc[L_TRIG] == LM_KEYTRIGGER) {   /* RATE off: PHASE moves the wave by hand */
+        l->phase = start_phase(lc, fl) + (shape == LT_TRI && lc[L_UNI] <= 0.5f ? 0.25f : 0.0f);
+        l->phase -= f_floor(l->phase);
+    }
     frate = (fl[L_RATE] & PF_DEACT) ? 0.0f : (float)BLK * SFM_SR_INV * f_exp2(lc[L_RATE]) * ts_rate(fl[L_RATE]);
     l->phase += frate * l->ratemult;
     if (frate == 0.0f && l->phase == 0.0f && shape == LT_STEPSEQ)
@@ -300,18 +360,12 @@ void lfo_run(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *d
             break;
         case LT_STEPSEQ:
             if (seq) {
-                float sh = f_clamp(ext(lc[L_PHASE], fl[L_PHASE] & PF_EXT, 1.0f), -1.99f, 1.99f);
-                l->step++;
-                l->shuffle_id = (l->shuffle_id + 1) & 1;
-                l->ratemult = l->shuffle_id ? 1.0f / (1.0f - 0.5f * sh) : 1.0f / (1.0f + 0.5f * sh);
-                if (seq->loop_end >= seq->loop_start) {
-                    if (l->step > seq->loop_end)
-                        l->step = seq->loop_start;
-                } else if (l->step >= seq->loop_start) {
-                    l->step = seq->loop_end + 1;
-                }
+                /* the step gone to retriggers the envelopes (its bit in each 16: both, the filter's, the amp's) */
+                uint32_t st = (uint32_t)l->step & 15u;
+                l->retrig = (uint8_t)((seq->trigmask >> st & 1u ? 3u : 0u) | (seq->trigmask >> (16u + st) & 1u) << 1 |
+                                      ((uint32_t)seq->trigmask_hi >> st & 1u));
                 l->hist[3] = l->hist[2], l->hist[2] = l->hist[1], l->hist[1] = l->hist[0];
-                l->hist[0] = seq->steps[l->step & 15];
+                seq_next(l, lc, fl, seq);
             }
             break;
         default:
@@ -357,15 +411,43 @@ void lfo_run(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *d
             float ev = l->env_val;
             l->iout = ev > 0.0f ? (d > 0.0f ? f_pow(ev, 1.0f + 9.0f * d) : f_pow(ev, 1.0f / (1.0f + 4.0f * f_abs(d)))) / ev
                                 : 0.0f;
-        } else if (dtype == 2) {
-            l->iout = 1.0f;
+        } else if (dtype == 2) {        /* noise on the envelope, or the envelope in steps */
+            float ev = l->env_val, q = 24.0f * d;
+            if (d < 0.0f)
+                ev += 0.2f * correlated_noise(&l->noise1, &l->noise2, 1.0f + f_max(d, -1.0f));
+            else if (q > 1.0f)
+                ev = f_floor(ev * q + 0.5f) / q;
+            l->iout = l->env_val != 0.0f ? ev / l->env_val : ev;
         } else {
             l->iout = (1.0f - d) + d * l->env_val;
         }
         break;
     case LT_STEPSEQ: {
         float ph = l->phase;
-        if (d > 0.5f) {
+        if (frate == 0.0f && seq) {     /* no rate: the phase picks the step out of all 16 */
+            int st = (int)(ph * 16.0f) & 15, last = seq->loop_end > seq->loop_start ? seq->loop_end : seq->loop_start;
+            int n = seq->loop_end - seq->loop_start;
+            n = (n < 0 ? -n : n) + 1;
+            ph = ph * 16.0f - (float)st;
+            while (st > last && st >= 0)
+                st -= n;
+            for (int i = 0; i < 4; i++)
+                l->hist[i] = seq->steps[(st + 17 - i) & 15];
+        }
+        if (dtype == 1 && d > -0.0001f) {   /* (type 2, from Shortcircuit: each step's value in its middle) */
+            int hi = ph > 0.5f;
+            float a = l->hist[hi ? 1 : 2], b = l->hist[hi ? 0 : 1], cf;
+            if (d > 0.5f) {
+                float lin, qbs = 0.5f * (l->hist[0] * ph * ph + l->hist[1] * (-2.0f * ph * ph + 2.0f * ph + 1.0f) +
+                                         l->hist[2] * (ph * ph - 2.0f * ph + 1.0f));
+                cf = hi ? ph - 0.5f : ph + 0.5f;
+                lin = (1.0f - cf) * a + cf * b;
+                l->iout = (2.0f - 2.0f * d) * lin + (2.0f * d - 1.0f) * qbs;
+            } else {
+                cf = f_clamp(0.5f + (hi ? ph - 1.0f : ph) / (2.0f * d + 0.00001f), 0.0f, 1.0f);
+                l->iout = (1.0f - cf) * a + cf * b;
+            }
+        } else if (d > 0.5f) {
             float lin = (1.0f - ph) * l->hist[2] + ph * l->hist[1];
             float cub = cubic_ipol(l->hist[3], l->hist[2], l->hist[1], l->hist[0], ph);
             l->iout = (2.0f - 2.0f * d) * lin + (2.0f * d - 1.0f) * cub;

@@ -171,6 +171,13 @@ the store or the interface, so you don't repeat these mistakes. [`CLAUDE.md`](..
   time. For random engines (swarm, noise, particles) compare against two Surge renders of the same preset: a
   difference within Surge's own spread is not a bug.
 
+- **Check that the test plays the patch.** `engine_test` read 128 KB of a patch; one with large wavetables was cut off
+  and a stand-in saw was compared with Surge. A test must say so when a load fails.
+- **An effect without memory is silent, not an error.** Reverbs were off in built-in patches because a synced delay
+  took their room. `sfm_fx_ticks` tells which effects run.
+- **A NaN converted to an integer is 0 on ARM Macs:** silence, which a check for bad samples misses.
+  `mod_test` plays a note afterwards and expects to hear it.
+
 ## Budgets
 
 - **RAM code is nearly full** (32 KB; under 1 KB left). A new call from hot code to a flash function fails the link.

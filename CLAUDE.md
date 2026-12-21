@@ -155,6 +155,12 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   flags); any synced rate or time shows as Surge's note values (`FM_TSR`, `FM_TST`, `ts_note`: tempoSyncNotationValue)
   and steps through Surge's snapped values (`ts_index`, `ts_value`: bound_value's octaves, dotted, triplets).
   `host/tests/21_lfo_sync.txt`.
+- **Review of December 2026** (`docs/REVIEW-2026-12.md`; checked on the host only): the effects' memory (`fx_layout`: a synced
+  delay no longer leaves a reverb without), effect parameters modulated (`fx_mod_*`, 8 slots at most; `P0(s)` as set, `P(s)` as
+  played), bipolar macros -1..1 (as Surge stores them), S&H Noise as Surge's, LFO starts and step triggers, mono
+  priorities, EQ bells. A modulated effect parameter goes past its slider's range: clamp what a filter or a divisor
+  takes, and add the effect to `host/mod_test.c`. Code run once a load, an edit or a note is `SFM_COLD` (minsize).
+  **Flash: 3.1 KB left.**
 - **Macro learn** (not yet tried on the FM-1): REC on the Perform page, then a macro's knob arms that macro (its value
   kept); on any page a knob then sets its depth to that target, as REC does with other sources (`ui.c` `input`;
   `host/tests/19_macro_learn.txt`). REC again: off.
@@ -188,6 +194,8 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `web/debug.html` | The live log, CPU and voices, the screen as text, crashes named from `symbols.json`, controls, "Compare preset with original" |
 | `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |
 | `host/compare/make_test_presets.py`, `test_presets.sh`, `test_table.py` | Test presets (Surge's Init Saw with one feature changed each, made by surgepy) and a table of how SurgeFM's engine differs from Surge on each (`build/compare/test_presets.txt`) |
+| `host/compare/compare_all.py` | Every factory patch and test preset against Surge, as numbers; `diff` shows what a change moved |
+| `host/mod_test.c` | The December 2026 review's regressions; random effect layouts; effects modulated past their ranges |
 | `host/tests/*.txt` | Scripts for fm1-base's host simulator (screenshots, WAVs, SysEx) |
 | `host/twist/` | `twist_test.c` against `twist_ref.cc` (Plaits' own voice): every Twist engine, sample for sample (`build.sh`) |
 | `host/engine_test.c`, `fxp_test.c`, `click_test.c`, `fx_test.c`, `arp_test.c`, `tempo_test.c`, `mkbank.c`, `fxp2syx.py` | The engine alone; the loader round trip; clicks at note events and patch changes; the newer effects (sound, NaN, level under random settings); the arpeggiator; tempo sync at TEMPO and MIDI clock; the bank builder; `.fxp` to SysEx |
@@ -201,6 +209,8 @@ cc -O2 -std=c99 -I app/dsp host/fxp_test.c app/dsp/sfm_fxp.c app/dsp/sfm_patch.c
 cc -O2 -std=c99 -I app/dsp host/click_test.c app/dsp/sfm*.c -lm -o build/click_test && build/click_test -j PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/fxw_test.c app/dsp/sfm_fxp.c app/dsp/sfm_fxw.c app/dsp/sfm_patch.c app/dsp/sfm_wt.c -o build/fxw_test && build/fxw_test PATCHES.fxp
 cc -O2 -std=c99 -I app/dsp host/tempo_test.c app/dsp/sfm*.c -lm -o build/tempo_test && build/tempo_test   # "all ok"
+cc -O1 -g -fsanitize=address,undefined -std=c99 -I app/dsp host/mod_test.c app/dsp/sfm*.c -lm -o build/mod_test && build/mod_test   # "all ok"
+build/cmpenv/bin/python host/compare/compare_all.py run build/engine_test NEW.tsv   # every factory patch against Surge (docs/TESTING.md)
 host/twist/build.sh && build/twist_test   # Twist's engines against Plaits' C++ ("0 differ")
 python3 host/tests/12_receive.py build/host/12_receive.syx   # after the host tests: the .fxp the simulator sent back
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)

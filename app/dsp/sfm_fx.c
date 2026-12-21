@@ -70,6 +70,11 @@ static float omega(float oct)           /* Surge's calc_omega: octaves from 440 
     return f_clamp(PI2F * 440.0f * f_exp2(oct) * SFM_SR_INV, 0.0001f, 3.1f);
 }
 
+static float omega_p(float oct)         /* the same for a bell, which may lie past half the rate */
+{
+    return f_max(PI2F * 440.0f * f_exp2(oct) * SFM_SR_INV, 0.0001f);
+}
+
 /* cos and sin of w: the cosine as 1 - 2 sin^2(w/2), exact enough near 0 (f_cos_turn's 2e-6 would put a 16 Hz
  * filter's poles outside the unit circle) */
 static void cs(float w, float *c, float *s)
@@ -115,18 +120,62 @@ static void bq_apf(bq_t *f, float w, float q)
     bq_set(f, 1.0f - a, -2.0f * c, 1.0f + a, 1.0f + a, -2.0f * c, 1.0f - a);
 }
 
-/* coeff_peakEQ: a bell of bw octaves, gain dB */
-static void bq_peak(bq_t *f, float w, float bw, float db)
+static float atan_pos(float x)          /* atan of x >= 0 (2e-6) */
 {
-    float A, s, c, x, sh, a;
+    float y = 0.0f, z;
+    if (x > 2.41421356f)
+        y = 1.57079633f, x = -1.0f / x;
+    else if (x > 0.41421356f)
+        y = 0.78539816f, x = (x - 1.0f) / (x + 1.0f);
+    z = x * x;
+    return y + (((8.05374449538e-2f * z - 1.38776856032e-1f) * z + 1.99777106478e-1f) * z - 3.33329491539e-1f) * z * x + x;
+}
+
+static float tan_half(float w)          /* tan(w / 2) for w in 0..pi */
+{
+    float a = w > 1.57079633f ? 3.14159265f - w : w, t = f_sin_turn(a * (0.5f / PI2F));
+    t = f_max(t / f_sqrt(1.0f - t * t), 1e-7f);
+    return a == w ? t : 1.0f / t;       /* (past the middle as 1 / tan of the rest: exact near pi) */
+}
+
+/* coeff_peakEQ: a bell at w (from omega_p) of bw octaves, gain dB: Orfanidis's design (sst-filters BiquadFilter.h
+ * coeff_orfanidisEQ), whose gain at the top of the range is the analog bell's, where the usual one's is squeezed to
+ * 0 dB: a bell at 15 kHz is several dB off without it. G the gain, H the gain at the bell's width, 1 far away. */
+SFM_COLD static void bq_peak(bq_t *f, float w, float bw, float db)
+{
+    const float PI1 = 0.5f * PI2F;
+    float G, H, Dww, F, G00, F00, G1, G01, G11, F01, F11, W2, t, lo, up, DW, C, D, A, B, x, q, r;
     if (bq_same(f, 4, w, bw, db))
         return;
-    A = f_exp2(db * (1.0f / 40.0f) * 3.32192809f);
-    cs(w, &c, &s);
-    x = 0.34657359f * bw * w / f_max(s, 1e-4f);
-    sh = 0.5f * (f_exp2(x * 1.44269504f) - f_exp2(-x * 1.44269504f));   /* sinh */
-    a = s * sh;
-    bq_set(f, 1.0f + a * A, -2.0f * c, 1.0f - a * A, 1.0f + a / A, -2.0f * c, 1.0f - a / A);
+    G = db_to_linear(db), H = db_to_linear(0.5f * db);
+    if (f_abs(G - 1.0f) <= 1e-5f) {
+        bq_set(f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+        return;
+    }
+    x = 0.34657359f * f_max(bw, 0.0001f);
+    Dww = w * (f_exp2(x * 1.44269504f) - f_exp2(-x * 1.44269504f));
+    F = f_abs(G * G - H * H), G00 = f_abs(G * G - 1.0f), F00 = f_abs(H * H - 1.0f);
+    q = w * w - PI1 * PI1, q *= q;
+    r = F00 * PI1 * PI1 * Dww * Dww / F;
+    G1 = f_sqrt((q + G * G * r) / (q + r));   /* the bell's gain at half the rate */
+    if (w > PI1) {
+        G = G1 * 0.9999f;
+        w = PI1 - 0.002f;             /* (Surge: 0.00001, past what floats tell apart) */
+        G00 = f_abs(G * G - 1.0f);
+    }
+    G01 = f_abs(G * G - G1), G11 = f_abs(G * G - G1 * G1);
+    F01 = f_abs(H * H - G1), F11 = f_max(f_abs(H * H - G1 * G1), 1e-9f);
+    t = tan_half(w);
+    r = f_sqrt(F00 / F11);
+    W2 = f_sqrt(G11 / f_max(G00, 1e-9f)) * t * t;
+    lo = w * f_exp2(-0.5f * f_max(bw, 0.0001f));
+    up = 2.0f * atan_pos(r * W2 / tan_half(lo));
+    DW = (1.0f + r * W2) * tan_half(f_abs(up - lo));
+    C = F11 * DW * DW - 2.0f * W2 * (F01 - f_sqrt(F00 * F11));
+    D = 2.0f * W2 * (G01 - f_sqrt(G00 * G11));
+    A = f_sqrt(f_max(C + D, 0.0f) / F);
+    B = f_sqrt(f_max(G * G * C + H * H * D, 0.0f) / F);
+    bq_set(f, G1 + W2 + B, -2.0f * (G1 - W2), G1 - B + W2, 1.0f + W2 + A, -2.0f * (1.0f - W2), 1.0f + W2 - A);
 }
 
 static inline float bq_tick(bq_t *f, int ch, float x)
@@ -201,6 +250,7 @@ typedef struct {
     int cap[RTAPS], wp[RTAPS], len[RTAPS], nlen[RTAPS], pcap, ppos;
     int xf;                             /* a new size: each tap read at len and at nlen, faded across over REV_XF */
     float out[RTAPS], fb[RTAPS], panL[RTAPS], panR[RTAPS];
+    float lvl;                          /* rev_level */
     float size, decay, duck;            /* duck: the wet level around a change of shape (out, cleared, back in) */
     int shape, fresh, ducking;
     float dh[30], uh[2][15];            /* the half-band filters' past: the input (full rate), the output (half) */
@@ -252,7 +302,54 @@ typedef struct {
 static slot_t slot[16];
 static int sig_types[16], sig_need[16];   /* the layout the arena holds (refx on a change) */
 
-static const float *P(int s) { return sfm_patch.v + G_FX + s * FX_N + FX_P0; }
+/* The effects' modulation (modulation_global): a slot with a route plays a copy of its values, made each block before
+ * the effects run (fx_mod_begin, then fx_mod_add for each route), as do the sends' returns. Room for FM_N slots. */
+#define FM_N 8
+static float fm_v[FM_N][FX_N - 1], fm_ret[4];
+static int8_t fm_ix[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static int fm_n;
+
+SFM_COLD void fx_mod_clear(void)
+{
+    int s;
+    for (s = 0; s < 16; s++)
+        fm_ix[s] = -1;
+    fm_n = 0;
+}
+
+SFM_COLD int fx_mod_target(int dst)              /* a route to the global dst: 1 when it is played */
+{
+    int s = (dst - G_FX) / FX_N;
+    if (dst >= G_VOLUME_FX1 && dst < G_VOLUME_FX1 + 4)
+        return 1;
+    if (dst < G_FX || s > 15 || (dst - G_FX) % FX_N < FX_P0)
+        return 0;
+    if (fm_ix[s] < 0 && fm_n < FM_N)
+        fm_ix[s] = (int8_t)fm_n++;
+    return fm_ix[s] >= 0;
+}
+
+static const float *P0(int s) { return sfm_patch.v + G_FX + s * FX_N + FX_P0; }   /* as set: what a layout goes by */
+static const float *P(int s) { return fm_ix[s] >= 0 ? fm_v[fm_ix[s]] : P0(s); }   /* as played */
+
+void fx_mod_begin(void)
+{
+    int s, i;
+    for (s = 0; fm_n && s < 16; s++)
+        for (i = 0; fm_ix[s] >= 0 && i < FX_N - 1; i++)
+            fm_v[fm_ix[s]][i] = P0(s)[i];
+    for (i = 0; i < 4; i++)
+        fm_ret[i] = sfm_patch.v[G_VOLUME_FX1 + i];
+}
+
+void fx_mod_add(int dst, float x)
+{
+    if (dst < G_FX)
+        fm_ret[dst - G_VOLUME_FX1] += x;
+    else
+        fm_v[fm_ix[(dst - G_FX) / FX_N]][(dst - G_FX) % FX_N - FX_P0] += x;
+}
+
 static uint8_t FL(int s, int i) { return sfm_patch.fl[G_FX + s * FX_N + FX_P0 + i]; }
 static int deact(int s, int i) { return (FL(s, i) & PF_DEACT) != 0; }
 static int fext(int s, int i) { return (FL(s, i) & PF_EXT) != 0; }
@@ -260,26 +357,33 @@ static int fext(int s, int i) { return (FL(s, i) & PF_EXT) != 0; }
  * cut at the line's end), in log2 seconds */
 static float ts_room(int s, int i) { return (FL(s, i) & PF_TSYNC) ? 1.0f : 0.0f; }
 
-
-/* ---------------------------------------------------------------- Delay */
-static int delay_need(int s)
+/* The samples of a line for t seconds, over times that for its modulation. */
+static int line_len(float t, float over)
 {
-    const float *p = P(s);
-    float tl = f_exp2(f_min(p[DLY_TL] + ts_room(s, DLY_TL), 2.0f));
-    float tr = deact(s, DLY_TR) ? tl : f_exp2(f_min(p[DLY_TR] + ts_room(s, DLY_TR), 2.0f));
-    float n = f_max(tl, tr) * SFM_SR * 1.25f + 512.0f;
-    int k = 4096;
-    while (k < (int)n && k < 65536)
+    return (int)f_min(f_max(t * SFM_SR * over + 512.0f, 4096.0f), 65536.0f);
+}
+static int line_need(float t)           /* the same as a power of two: room to turn the time up in */
+{
+    int n = line_len(t, 1.25f), k = 4096;
+    while (k < n)
         k <<= 1;
     return k;
 }
 
-static void *delay_new(int s)
+/* ---------------------------------------------------------------- Delay */
+SFM_COLD static float delay_secs(int s, int slow)   /* its longer side in seconds, at the tempo now or (slow) at 60 */
+{
+    const float *p = P0(s);
+    int r = deact(s, DLY_TR) ? DLY_TL : DLY_TR;
+    float tl = f_exp2(f_min(p[DLY_TL], 2.0f)), tr = f_exp2(f_min(p[r], 2.0f));
+    return slow ? f_max(tl * f_exp2(ts_room(s, DLY_TL)), tr * f_exp2(ts_room(s, r)))
+                : f_max(tl * ts_time(FL(s, DLY_TL)), tr * ts_time(FL(s, r)));
+}
+
+SFM_COLD static void *delay_new(int n)            /* (n samples a side) */
 {
     delay_t *d;
-    int want = delay_need(s), n;
     uint32_t room = ar_left() > sizeof(delay_t) + 64u ? ar_left() - sizeof(delay_t) - 64u : 0u;
-    n = want;
     if ((uint32_t)n * 4u > room)
         n = (int)(room / 4u);
     if (n < 1024)
@@ -324,6 +428,13 @@ static void delay_run(int s, delay_t *d, float *L, float *R)
     d->lfoval = 0.99f * d->lfoval + (d->dir ? inc : -inc);
     bL = SFM_SR * ts_time(FL(s, DLY_TL)) * f_exp2(f_min(p[DLY_TL], 4.0f));
     bR = deact(s, DLY_TR) ? bL : SFM_SR * ts_time(FL(s, DLY_TR)) * f_exp2(f_min(p[DLY_TR], 4.0f));
+    /* a time its line is too short for (fx_layout): halved, so that a synced one stays on the beat and the LFO still
+     * moves it. (Cut at the line's length it stood still, and a long feedback rang on one note, 18 dB up.) */
+    pan = f_max((float)d->len - 4.0f - 100.0f * inc, 0.5f * (float)d->len);
+    while (bL > pan)
+        bL *= 0.5f;
+    while (bR > pan)
+        bR *= 0.5f;
     dtL = f_clamp(bL + d->lfoval, (float)BLK, (float)(d->len - 4));
     dtR = f_clamp(bR - d->lfoval, (float)BLK, (float)(d->len - 4));
     if (d->tL < 0.0f)
@@ -382,16 +493,26 @@ static int rev_want(int shape, float size, int t)
     return n < RHB ? RHB : n;
 }
 
-static void *rev_new(int s, uint32_t room)
+SFM_COLD static uint32_t rev_full(int s, float k)   /* its memory at k of the patch's size, not under rev_new's least */
 {
-    const float *p = P(s);
+    const float *p = P0(s);
+    uint32_t w = 0;
+    int t;
+    for (t = 0; t < RTAPS; t++)
+        w += (uint32_t)rev_want((int)p[R1_SHAPE] & 3, p[R1_SIZE], t) * 2u;
+    return (uint32_t)f_max((float)w * k, 8192.0f) + (uint32_t)sizeof(rev_t) + 2048u * 2u + 256u + 8u * RTAPS;
+}
+
+SFM_COLD static void *rev_new(int s, uint32_t room)
+{
+    const float *p = P0(s);
     rev_t *r;
     int t, shape = (int)p[R1_SHAPE] & 3;
     uint32_t want = 0, pc = 2048u;
     float k;
     if (room > ar_left())
         room = ar_left();
-    if (room < sizeof(rev_t) + 4096u)
+    if (room < sizeof(rev_t) + pc * 2u + 8192u)
         return 0;
     room -= sizeof(rev_t) + 64u + pc * 2u + 8u * RTAPS;
     for (t = 0; t < RTAPS; t++)         /* room for the patch's size, a little over (the size moves) */
@@ -474,6 +595,16 @@ static void hb_up(float *h, const float *in, float *out)
 static float rv_mono[BLK] SFM_POOL, rv_x[RHB] SFM_POOL, rv_fbs[RHB] SFM_POOL, rv_ls[RHB] SFM_POOL, rv_rs[RHB] SFM_POOL;
 static float rv_o[RTAPS][RHB] SFM_POOL;
 
+/* lines cut short (a small arena) with the same decay sound louder, by 1 / sqrt of their length: taken back */
+SFM_COLD static float rev_level(const rev_t *r, int shape, float size)
+{
+    float a = 0.0f, b = 0.0f;
+    int t;
+    for (t = 0; t < RTAPS; t++)
+        a += (float)r->nlen[t], b += (float)rev_want(shape, size, t);
+    return a < 0.98f * b ? f_sqrt(a / b) : 1.0f;
+}
+
 /* Reverb 1 (Surge's Reverb1Effect): 16 lines fed back through a -2/16 mix, each with a one-pole damper. It runs at
  * half the rate (half the lines' memory and half the work; the tail's top octave, which the damping mostly takes
  * anyway, goes), and tap by tap, a block at a time: every line is longer than a block, so a block's reads come before
@@ -515,6 +646,7 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
         for (t = 0; t < RTAPS; t++)
             r->fb[t] = f_pow(DB60, 2.0f * (float)r->nlen[t] / (SFM_SR * f_exp2(decay)));
         r->decay = decay;
+        r->lvl = rev_level(r, shape, p[R1_SIZE]);
     }
     if (r->xf) {
         g = (float)(REV_XF - r->xf) * (1.0f / (float)REV_XF);
@@ -522,7 +654,7 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
     }
     if (r->ducking)
         dd = (float)r->ducking * REV_DUCK;
-    bq_peak(&r->band, omega(p[R1_F1] * (1.0f / 12.0f)), 2.0f, p[R1_G1]);
+    bq_peak(&r->band, omega_p(p[R1_F1] * (1.0f / 12.0f)), 2.0f, p[R1_G1]);
     bq_hp(&r->lc, omega(p[R1_LC] * (1.0f / 12.0f)), 0.5f);
     bq_lp(&r->hc, omega(p[R1_HC] * (1.0f / 12.0f)), 0.5f);
     pd = (int)(0.5f * SFM_SR * f_exp2(p[R1_PRE]) * ts_rate(FL(s, R1_PRE)));   /* (Reverb1.h: the ratio, as Surge) */
@@ -606,6 +738,9 @@ static void rev_run(int s, rev_t *r, float *L, float *R)
             r->duck = f_clamp(r->duck + dd, 0.0f, 1.0f);
             rv_ls[k] *= r->duck, rv_rs[k] *= r->duck;
         }
+    if (r->lvl < 1.0f)
+        for (k = 0; k < RHB; k++)
+            rv_ls[k] *= r->lvl, rv_rs[k] *= r->lvl;
     hb_up(r->uh[0], rv_ls, wL);            /* back to the full rate */
     hb_up(r->uh[1], rv_rs, wR);
     if (r->ducking > 0 && r->duck >= 1.0f)
@@ -651,7 +786,7 @@ static void phaser_run(int s, phaser_t *f, float *L, float *R)
     f->ph -= f_floor(f->ph);
     lv[0] = depth * ph_wave(wave, f->ph);
     lv[1] = depth * ph_wave(wave, f->ph + 0.5f * st);
-    q = 1.0f + 0.8f * p[PH_SHARP];
+    q = f_max(1.0f + 0.8f * p[PH_SHARP], 0.1f);   /* (modulated past -1.25 it would be an unstable filter) */
     for (i = 0; i < n; i++) {
         int c;
         for (c = 0; c < 2; c++) {
@@ -696,18 +831,18 @@ static inline float soft_ws(float x)    /* Surge's wst_soft lookup (the classic 
 static void dist_run(int s, dist_t *d, float *L, float *R)
 {
     const float *p = P(s);
-    float drive = db_to_linear(fext(s, DI_DRIVE) ? p[DI_DRIVE] * 2.0f : p[DI_DRIVE]), fb = p[DI_FB];
+    float drive = f_max(db_to_linear(fext(s, DI_DRIVE) ? p[DI_DRIVE] * 2.0f : p[DI_DRIVE]), 0.001f), fb = f_clamp(p[DI_FB], -1.0f, 1.0f);
     float out = db_to_linear(p[DI_GAIN]);
     int k, ws = (int)p[DI_MODEL] + 1;   /* the FX models start at Surge's soft shaper */
     if (ws < 1 || ws > 5)
         ws = 1;
-    bq_peak(&d->pre, omega(p[DI_PREF] * (1.0f / 12.0f)), p[DI_PREBW], p[DI_PREG]);
+    bq_peak(&d->pre, omega_p(p[DI_PREF] * (1.0f / 12.0f)), p[DI_PREBW], p[DI_PREG]);
     /* Surge runs the feedback, the high cuts and the shaper four times a sample (DistortionEffect.cpp, distortion_OS),
        the input held; its high cuts are set two octaves down for that. It decimates with two half-rate filters; here
        the four are averaged (-0.7 dB at 10 kHz, -3 dB at 20 kHz) */
     bq_lp(&d->prehc, omega(p[DI_PREHC] * (1.0f / 12.0f) - 2.0f), 0.707f);
     bq_lp(&d->posthc, omega(p[DI_POSTHC] * (1.0f / 12.0f) - 2.0f), 0.707f);
-    bq_peak(&d->post, omega(p[DI_POSTF] * (1.0f / 12.0f)), p[DI_POSTBW], p[DI_POSTG]);
+    bq_peak(&d->post, omega_p(p[DI_POSTF] * (1.0f / 12.0f)), p[DI_POSTBW], p[DI_POSTG]);
     bq_block(&d->pre, L, R);
     {
         int pre = !deact(s, DI_PREHC), post = !deact(s, DI_POSTHC), o;
@@ -747,7 +882,7 @@ static void eq_run(int s, eq_t *e, float *L, float *R)
         wL[k] = L[k], wR[k] = R[k];
     for (b = 0; b < 3; b++)
         if (!deact(s, b * 3)) {
-            bq_peak(&e->b[b], omega(p[b * 3 + 1] * (1.0f / 12.0f)), p[b * 3 + 2], p[b * 3]);
+            bq_peak(&e->b[b], omega_p(p[b * 3 + 1] * (1.0f / 12.0f)), p[b * 3 + 2], p[b * 3]);
             bq_block(&e->b[b], wL, wR);
         }
     for (k = 0; k < BLK; k++)
@@ -766,11 +901,11 @@ static void cond_run(int s, cond_t *c, float *L, float *R)
     gR = pre * 0.5f * f_clamp(1.0f + p[CO_BAL], -1.0f, 1.0f);
     post = db_to_linear(p[CO_GAIN]);
     if (!deact(s, CO_BASS)) {
-        bq_peak(&c->b1, omega(-2.5f), 2.0f, p[CO_BASS]);
+        bq_peak(&c->b1, omega_p(-2.5f), 2.0f, p[CO_BASS]);
         bq_block(&c->b1, L, R);
     }
     if (!deact(s, CO_TREBLE)) {
-        bq_peak(&c->b2, omega(4.75f), 2.0f, p[CO_TREBLE]);
+        bq_peak(&c->b2, omega_p(4.75f), 2.0f, p[CO_TREBLE]);
         bq_block(&c->b2, L, R);
     }
     bq_hp(&c->hp, omega(p[CO_HPW] * (1.0f / 12.0f)), 0.707f);
@@ -1120,19 +1255,9 @@ typedef struct {
     hr_t fr[2], fi[2];
 } fshift_t;
 
-static int line_need(float t)           /* a line for t (log2 seconds): a power of two, 4096 .. 65536 */
-{
-    float n = f_exp2(f_min(t, 2.0f)) * SFM_SR * 1.25f + 512.0f;
-    int k = 4096;
-    while (k < (int)n && k < 65536)
-        k <<= 1;
-    return k;
-}
-
-static void *fshift_new(int s)
+SFM_COLD static void *fshift_new(int n)
 {
     fshift_t *f;
-    int n = line_need(P(s)[FS_TIME] + ts_room(s, FS_TIME));
     uint32_t room = ar_left() > sizeof(fshift_t) + 64u ? ar_left() - sizeof(fshift_t) - 64u : 0u;
     if ((uint32_t)n * 4u > room)
         n = (int)(room / 4u);
@@ -1193,9 +1318,12 @@ static void fshift_run(int s, fshift_t *f, float *L, float *R)
 {
     const float *p = P(s);
     float fb = amp_to_linear(p[FS_FB]), w = p[FS_SHIFT] * (fext(s, FS_SHIFT) ? 1000.0f : 10.0f) * SFM_SR_INV, wr;
-    float i1[2], i2[2], tt = f_clamp(SFM_SR * f_exp2(p[FS_TIME]) * ts_time(FL(s, FS_TIME)), (float)BLK + 12.0f, (float)(f->len - 4));
+    float i1[2], i2[2], tt = SFM_SR * f_exp2(p[FS_TIME]) * ts_time(FL(s, FS_TIME));
     float wo[2][BLK], re[BLK], im[BLK], c1[BLK], s1[BLK], c2[BLK], s2[BLK];
     int k, c;
+    while (tt > (float)(f->len - 4))    /* (as the delay's) */
+        tt *= 0.5f;
+    tt = f_max(tt, (float)BLK + 12.0f);
     i1[0] = 0.25f - f_min(0.0f, w), i2[0] = 0.25f + f_max(0.0f, w);
     if (p[FS_RMULT] == 1.0f)
         wr = w, f->ph1[1] = f->ph1[0], f->ph2[1] = f->ph2[0];
@@ -1315,10 +1443,21 @@ static const float R2_G[4] = {1.5f / 4.0f, 1.2f / 4.0f, 1.0f / 4.0f, 0.8f / 4.0f
 
 static int ms_n(float ms, float m) { return (int)(R2_SR * ms * 0.001f * m); }
 
-static void *rev2_new(int s, uint32_t room)
+SFM_COLD static uint32_t rev2_full(int s, float k)  /* the same for reverb 2 */
+{
+    float sum = 0.0f;
+    int i;
+    for (i = 0; i < 4; i++)
+        sum += R2_INAP[i] + R2_AP[i][0] + R2_AP[i][1] + R2_DL[i];
+    sum *= R2_SR * 0.001f * 2.0f * f_exp2(f_clamp(P0(s)[R2_SIZE], -1.0f, 1.0f));
+    return (uint32_t)f_max(sum * k, 8192.0f) + (uint32_t)sizeof(rev2_t) + 14u * 8u + R2_PRECAP * 2u +
+           4u * (R2_MODMAX + 4) * 2u + 256u;
+}
+
+SFM_COLD static void *rev2_new(int s, uint32_t room)
 {
     rev2_t *r;
-    float sum = 0.0f, kmax = f_exp2(f_clamp(P(s)[R2_SIZE], -1.0f, 1.0f) + 0.25f);
+    float sum = 0.0f, kmax = f_exp2(f_clamp(P0(s)[R2_SIZE], -1.0f, 1.0f) + 0.25f);
     uint32_t fixed = (uint32_t)sizeof(rev2_t) + 14u * 8u + R2_PRECAP * 2u + 4u * (R2_MODMAX + 4) * 2u + 64u;
     int i, j;
     if (room > ar_left())
@@ -1376,6 +1515,8 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
     float diff = 0.7f * p[R2_DIFF], build = 0.7f * p[R2_BUILD], hdc = f_clamp(0.8f * p[R2_HFD], 0.01f, 0.99f);
     float ldc = f_clamp(0.2f * p[R2_LFD], 0.01f, 0.99f), mod = p[R2_MOD] * R2_SR * 0.005f;
     int i, j, k, tl[4], tr[4], pdt = (int)f_clamp(R2_SR * f_exp2(p[R2_PRE]) * ts_time(FL(s, R2_PRE)), 1.0f, (float)(R2_PRECAP - 1));
+    float lvl = f_exp2(p[R2_SIZE]);     /* (lines cut short: the level as reverb 1's, rev_level) */
+    lvl = m < lvl ? f_sqrt(m / lvl) : 1.0f;
     hdc *= hdc;                         /* (the dampers' poles at half the rate) */
     ldc = 1.0f - (1.0f - ldc) * (1.0f - ldc);
     for (k = 0; k < BLK; k++)           /* the input, mono, to half the rate */
@@ -1432,7 +1573,7 @@ static void rev2_run(int s, rev2_t *r, float *L, float *R)
             d->d[d->k] = q16z(x);
             x = y * decay;
         }
-        rv_ls[k] = oL, rv_rs[k] = oR;
+        rv_ls[k] = oL * lvl, rv_rs[k] = oR * lvl;
         r->state = x;
     }
     hb_up(r->uh[0], rv_ls, wL);         /* back to the full rate */
@@ -1480,7 +1621,7 @@ static void mstool_run(int s, mstool_t *t, float *L, float *R)
     float pl = f_clamp(1.0f - p[MS_BAL], -1.0f, 1.0f), pr = f_clamp(1.0f + p[MS_BAL], -1.0f, 1.0f);
     for (j = 0; j < 2; j++) {
         bq_hp(&t->f[3 * j], omega(p[MS_HPM + 4 * j] * (1.0f / 12.0f)), 0.4f);
-        bq_peak(&t->f[3 * j + 1], omega(p[MS_FM + 4 * j] * (1.0f / 12.0f)), 1.0f, p[MS_PQM + 4 * j]);
+        bq_peak(&t->f[3 * j + 1], omega_p(p[MS_FM + 4 * j] * (1.0f / 12.0f)), 1.0f, p[MS_PQM + 4 * j]);
         bq_lp(&t->f[3 * j + 2], omega(p[MS_LPM + 4 * j] * (1.0f / 12.0f)), 0.4f);
     }
     for (k = 0; k < BLK; k++) {
@@ -1580,7 +1721,7 @@ typedef struct {
     int on;
 } comb_t;
 
-static void *comb_new(int s)
+SFM_COLD static void *comb_new(int s)
 {
     comb_t *c;
     int n = CB_N, e, k;
@@ -1925,7 +2066,7 @@ typedef struct {
 static void wshape_run(int s, wshape_t *w, float *L, float *R)
 {
     const float *p = P(s);
-    float wL[BLK], wR[BLK], drive = db_to_linear(3.0f * ext(p[WV_DRIVE], fext(s, WV_DRIVE), 2.0f));
+    float wL[BLK], wR[BLK], drive = db_to_linear(f_max(3.0f * ext(p[WV_DRIVE], fext(s, WV_DRIVE), 2.0f), -120.0f));
     float boost = db_to_linear(ext(p[WV_GAIN], fext(s, WV_GAIN), 2.0f)), bias = f_clamp(p[WV_BIAS], -1.0f, 1.0f);
     float (*ws)(int, float, float) = SFM_FAR(ws_tick);
     int k, shape = (int)p[WV_SHAPE];
@@ -1967,9 +2108,9 @@ typedef struct {
     float hd[2][30], hu[2][15];         /* a half-rate algorithm's half-band filters (Galactic, Chamber, Verbity) */
 } airwin_t;
 
-static void *airwin_new(int s)
+SFM_COLD static void *airwin_new(int s)
 {
-    const sfm_aw_t *a = sfm_aw_find((int)P(s)[0]);
+    const sfm_aw_t *a = sfm_aw_find((int)P0(s)[0]);
     airwin_t *t;
     if (!a)
         return 0;
@@ -2047,11 +2188,11 @@ static int slot_on(int s)
     return t;
 }
 
-static void *fx_new(int s, int t)
+SFM_COLD static void *fx_new(int s, int t, int n)   /* (n: a delay's or a frequency shifter's line) */
 {
     void *st = 0;
     switch (t) {
-    case 1: st = delay_new(s); break;
+    case 1: st = delay_new(n); break;
     case 3: st = ar_take(sizeof(phaser_t)); break;
     case 5: st = ar_take(sizeof(dist_t)); break;
     case 6: st = ar_take(sizeof(eq_t)); break;
@@ -2062,7 +2203,7 @@ static void *fx_new(int s, int t)
             chorus_init((chorus_t *)st);
         break;
     case FXT_ROTARY: st = ar_take(sizeof(rotary_t)); break;
-    case FXT_FREQSHIFT: st = fshift_new(s); break;
+    case FXT_FREQSHIFT: st = fshift_new(n); break;
     case FXT_FLANGER: st = ar_take(sizeof(flanger_t)); break;
     case FXT_RINGMOD: st = ar_take(sizeof(ringmod_t)); break;
     case FXT_GEQ: st = ar_take(sizeof(geq_t)); break;
@@ -2088,36 +2229,88 @@ void fx_arena(void *base, uint32_t bytes)
         sig_types[s] = -1, slot[s].type = 0, slot[s].st = 0;
 }
 
+static int sig_now[16];                 /* the lines' lengths then, at the times as set */
+static int sig_got[16];                 /* what they got */
+static int sig_tight;                   /* the lines got no more than that */
+
+static uint32_t rev_mem(int s, int type, float k) { return type == FXT_REVERB1 ? rev_full(s, k) : rev2_full(s, k); }
+
 /* The arena's layout for the patch (the render, at a load or an edit): kept while the effects, their order and the
- * delays' lengths stay; else built again (the lines start silent). comb: bytes for the comb filters first, given to
- * *comb (0 when they do not fit). Returns 1 when built again. */
-int fx_layout(int force, uint32_t comb_bytes, void **comb)
+ * lines' lengths stay; else built again (the lines start silent). comb: bytes for the comb filters first, given to
+ * *comb (0 when they do not fit). Returns 1 when built again.
+ * The effects of a fixed size come first. The delays' and frequency shifters' lines are a power of two over their
+ * times, for a tempo of 60 at the slowest, when the reverbs at their full size fit too. When they do not, a line is as
+ * long as its time now and a twentieth, or longer in what is left over (built again at the next edit that asks
+ * for more); and when even that is too much, each reverb keeps at least two fifths of its
+ * lines (a smaller room) and the longest delays play at half their time, or a quarter. */
+SFM_COLD int fx_layout(int force, uint32_t comb_bytes, void **comb)
 {
-    int s, same = !force, nrev = 0;
-    int t[16], need[16];
+    int s, same = !force, tight;
+    int t[16], need[16], now[16], got[16], k;
+    uint32_t full = 0, tonow = 0, rfull = 0, rleast = 0, lines, left;
     for (s = 0; s < 16; s++) {
         t[s] = slot_on(s);
-        need[s] = t[s] == FXT_DELAY ? delay_need(s) : t[s] == FXT_FREQSHIFT ? line_need(P(s)[FS_TIME] + ts_room(s, FS_TIME)) :
-                  t[s] == FXT_AIRWIN ? (int)P(s)[0] : 0;
-        if (t[s] != sig_types[s] || need[s] > sig_need[s] || (t[s] == FXT_AIRWIN && need[s] != sig_need[s]))
+        need[s] = now[s] = 0;
+        if (t[s] == FXT_DELAY)
+            need[s] = line_need(delay_secs(s, 1)), now[s] = line_len(delay_secs(s, 0), 1.05f);
+        else if (t[s] == FXT_FREQSHIFT)
+            need[s] = line_need(f_exp2(f_min(P0(s)[FS_TIME] + ts_room(s, FS_TIME), 2.0f))),
+            now[s] = line_len(f_exp2(f_min(P0(s)[FS_TIME], 2.0f)) * ts_time(FL(s, FS_TIME)), 1.05f);
+        else if (t[s] == FXT_AIRWIN)
+            need[s] = (int)P0(s)[0];
+        if (t[s] != sig_types[s] || need[s] > sig_need[s] || (t[s] == FXT_AIRWIN && need[s] != sig_need[s]) ||
+            (sig_tight && now[s] > sig_now[s] + (sig_now[s] >> 5) && now[s] > sig_got[s]))
             same = 0;                   /* (another Airwindows algorithm: its state anew) */
-        nrev += t[s] == FXT_REVERB1 || t[s] == FXT_REVERB2;
     }
     if (same)
         return 0;
     ar_at = ar_base;
     *comb = comb_bytes ? ar_take(comb_bytes) : 0;
-    for (s = 0; s < 16; s++) {          /* the small ones and the delays first, the reverbs share what is left */
-        sig_types[s] = t[s], sig_need[s] = need[s];
+    for (s = 0; s < 16; s++) {
+        sig_types[s] = t[s], sig_need[s] = need[s], sig_now[s] = got[s] = now[s];
         slot[s].type = 0, slot[s].st = 0;
-        if (t[s] && t[s] != FXT_REVERB1 && t[s] != FXT_REVERB2) {
-            slot[s].st = fx_new(s, t[s]);
+        if (t[s] == FXT_REVERB1 || t[s] == FXT_REVERB2) {
+            rfull += rev_mem(s, t[s], 1.0f), rleast += rev_mem(s, t[s], 0.4f);
+        } else if (t[s] == FXT_DELAY || t[s] == FXT_FREQSHIFT) {
+            uint32_t st = (uint32_t)(t[s] == FXT_DELAY ? sizeof(delay_t) : sizeof(fshift_t)) + 80u;
+            full += (uint32_t)need[s] * 4u + st, tonow += (uint32_t)now[s] * 4u + st;
+        } else if (t[s]) {
+            slot[s].st = fx_new(s, t[s], 0);
             slot[s].type = slot[s].st ? t[s] : 0;
         }
     }
+    left = ar_left();
+    tight = full + rfull > left;
+    sig_tight = tight;
+    lines = left > rleast ? left - rleast : 0u;   /* what the lines share at most */
+    while (tight && tonow > lines) {    /* the longest line halved, with room over half its time */
+        int m = 0;
+        for (s = 1; s < 16; s++)
+            if (got[s] > got[m])
+                m = s;
+        if (got[m] < 4096)
+            break;
+        k = got[m] / 2 - 512;
+        got[m] -= k, tonow -= (uint32_t)k * 4u;
+    }
+    if (tight && left > tonow + rfull) {    /* what no one needs now: the lines longer, for a slower tempo */
+        float k1 = (float)(left - rfull) / (float)tonow;
+        for (s = 0; s < 16; s++) {
+            k = (int)((float)got[s] * k1);
+            got[s] = k < need[s] ? k : need[s];
+        }
+    }
     for (s = 0; s < 16; s++)
-        if (t[s] == FXT_REVERB1 || t[s] == FXT_REVERB2) {
-            uint32_t room = ar_left() / (uint32_t)nrev--;
+        if (t[s] == FXT_DELAY || t[s] == FXT_FREQSHIFT) {
+            sig_got[s] = tight ? got[s] : need[s];
+            slot[s].st = fx_new(s, t[s], sig_got[s]);
+            slot[s].type = slot[s].st ? t[s] : 0;
+        }
+    left = ar_left();
+    for (s = 0; s < 16; s++)
+        if (t[s] == FXT_REVERB1 || t[s] == FXT_REVERB2) {   /* each its share by size, what is over included */
+            uint32_t w = rev_mem(s, t[s], left < rfull ? 0.4f : 1.0f);
+            uint32_t room = (uint32_t)((float)left * ((float)w / (float)(left < rfull ? rleast : rfull))) & ~7u;
             slot[s].st = t[s] == FXT_REVERB1 ? rev_new(s, room) : rev2_new(s, room);
             slot[s].type = slot[s].st ? t[s] : 0;
         }
@@ -2204,7 +2397,7 @@ void fx_block(float sc[2][2][BLK], const float *send_a, const float *send_b, flo
         if (!slot[snd[i]].type)
             continue;
         a = amp_to_linear(send_a[i]), b = amp_to_linear(send_b[i]);
-        ret = amp_to_linear(sfm_patch.v[G_VOLUME_FX1 + i]);
+        ret = amp_to_linear(fm_ret[i]);
         for (k = 0; k < BLK; k++)
             sL[k] = sc[0][0][k] * a + sc[1][0][k] * b, sR[k] = sc[0][1][k] * a + sc[1][1][k] * b;
         fx_run(snd[i], sL, sR);

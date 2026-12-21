@@ -43,7 +43,7 @@ void sfm_clock(int what) { push(mkev(EV_CLOCK, 0, what & 3, 0)); }
 void sfm_macro(int i, float v)
 {
     if (i >= 0 && i < 8)
-        sfm_patch.macro[i] = f_clamp(v, 0.0f, 1.0f);
+        sfm_patch.macro[i] = f_clamp(v, sfm_patch.macro_bip >> i & 1 ? -1.0f : 0.0f, 1.0f);
 }
 void sfm_load(const sfm_patch_t *p) { load_req = p; }
 int sfm_loaded(void) { return load_req == 0; }
@@ -68,6 +68,7 @@ typedef struct {
     int voices;                         /* gated voices */
     int held[16], nheld;                /* mono modes: the keys held, latest last */
     int last_key;                       /* portamento's start for the next note */
+    float ksrc[3];                      /* the lowest, highest and latest key held (key_src), kept once none is */
     int alt;                            /* the alternate sources' flip */
     float hp[4][2][2];                  /* low cut: up to four biquad stages, L/R, two states */
     float out[2][BLK];
@@ -96,6 +97,7 @@ typedef struct {
      * first, then plays the note waiting (Surge lets the old one go over 11 ms beside the new: uber_release). */
     int steal;                          /* blocks of fade left, 0 none */
     int pend_key, pend_sc, pend_ch, pend_vel, pend_off, pend_sus;   /* the note waiting (pend_key -1: none, a shed) */
+    int pend_held;                      /* its scene had a note held when it came */
     float pend_from;
     /* A filter type changed while the voice sounds (an edit): the voice fades out on the old filters, takes the new
      * ones from silence and fades back in (each filter's state means something else in another type: a cut would click) */
@@ -124,7 +126,7 @@ static int voice_source(int s)
 
 static void alias_build(void);
 
-static void prepare(void)
+SFM_COLD static void prepare(void)
 {
     const sfm_patch_t *p = &sfm_patch;
     int i, sc;
@@ -135,6 +137,7 @@ static void prepare(void)
         scn[sc].vlfo_used = scn[sc].slfo_used = 0;
     }
     ngroute = 0;
+    fx_mod_clear();
     for (i = 0; i < p->nmod && i < SFM_NMOD; i++) {
         const sfm_mod_t *m = &p->mod[i];
         route_t r;
@@ -143,8 +146,8 @@ static void prepare(void)
         r.src = m->src;
         r.idx = m->src_index;
         r.depth = m->depth;
-        if (m->dst < G_N) {             /* a global: only the volume is played (FX are S4) */
-            if (m->dst != G_VOLUME || voice_source(m->src))
+        if (m->dst < G_N) {             /* a global: the volume, the effects' returns and parameters */
+            if (voice_source(m->src) || (m->dst != G_VOLUME && !fx_mod_target(m->dst)))
                 continue;
             r.local = m->dst;
             r.idx = (uint8_t)((m->src_scene & 1) << 4 | (r.idx & 15));
@@ -165,6 +168,10 @@ static void prepare(void)
                 scn[sc].slfo_used |= (uint8_t)(1u << (m->src - MS_SLFO1));
         }
     }
+    for (sc = 0; sc < 2; sc++)          /* LFO 1 runs with no route too: its steps retrigger the envelopes */
+        if ((int)p->v[SFM_SC(sc) + S_LFO + L_SHAPE] == LT_STEPSEQ && (p->seq[sc][0].trigmask || p->seq[sc][0].trigmask_hi))
+            scn[sc].vlfo_used |= 1u;
+    fx_mod_begin();
 }
 
 static void voice_kill(voice_t *v)
@@ -178,6 +185,8 @@ static void voice_kill(voice_t *v)
 /* fade v out, then play key (-1: nothing): it is no longer held meanwhile, and is the newest voice */
 static void voice_fade(voice_t *v, int sc, int key, int ch, int vel, float from)
 {
+    if (!v->steal || v->pend_sc != sc)
+        v->pend_held = scn[sc].voices > 0;
     if (!v->steal) {
         if (v->gate && scn[v->sc].voices > 0)
             scn[v->sc].voices--;
@@ -349,7 +358,7 @@ static void park_now(void)              /* the render lets go of the arena */
 
 /* the arena again when the effects, the comb filters or the String oscillators change (fx_layout): the voices' strings
  * first (as many voices' as fit), the comb lines if they fit beside them, the effects after */
-static void arena_layout(int force)
+SFM_COLD static void arena_layout(int force)
 {
     int sc, f, want = 0, smask = 0, nv = 0, sw;
     void *mem = 0;
@@ -409,7 +418,7 @@ static void arena_layout(int force)
     }
 }
 
-void sfm_init(void *arena, uint32_t bytes)
+SFM_COLD void sfm_init(void *arena, uint32_t bytes)
 {
     uint32_t i;
     ws_init();
@@ -440,13 +449,62 @@ void sfm_init(void *arena, uint32_t bytes)
 
 /* ================================================================ notes */
 static const float *sv(int sc) { return sfm_patch.v + SFM_SC(sc); }
+static float scene_src(int sc, int src, int idx);
+SFM_HOT static float voice_src(const voice_t *v, int src, int idx);
 
-static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from_key)
+/* the scene's values: the patch's, with the scene's modulation */
+static void scene_values(int sc)
+{
+    scene_t *s = &scn[sc];
+    const float *base = sv(sc);
+    int i;
+    s->gen = par_gen;                   /* (before the copy: see par_gen) */
+    for (i = 0; i < S_N; i++)
+        s->lc[i] = base[i];
+    for (i = 0; i < s->nsr; i++)
+        s->lc[s->sr[i].local] += s->sr[i].depth * scene_src(sc, s->sr[i].src, s->sr[i].idx);
+}
+
+/* a note's scene LFOs (playVoice): with none of the scene's notes held they start again; a free-running one's wave goes
+ * on, its envelope alone starts again */
+static void scene_lfos(int sc, int held)
+{
+    const uint8_t *fl = sfm_patch.fl + SFM_SC(sc) + S_LFO;
+    const uint16_t *dt = sfm_patch.dt + SFM_SC(sc) + S_LFO;
+    scene_t *s = &scn[sc];
+    int i;
+    if (s->lfo_on && held)
+        return;
+    for (i = 6; i < 12; i++) {
+        const float *l = s->lc + S_LFO + i * L_N;
+        if (s->lfo_on && (int)l[L_TRIG] == LM_FREERUN)
+            lfo_env_attack(&s->lfo[i - 6], l);
+        else
+            lfo_attack(&s->lfo[i - 6], l, fl + i * L_N, dt + i * L_N, &sfm_patch.seq[sc][i]);
+    }
+    s->lfo_on = 1;
+}
+
+/* the random and alternate sources, drawn for each note */
+static void voice_draw(voice_t *v, scene_t *s)
+{
+    v->rnd_uni = rand01();
+    v->rnd_bi = rand11();
+    s->alt = !s->alt;
+    v->alt_bi = s->alt ? 1.0f : -1.0f;
+    v->alt_uni = s->alt ? 1.0f : 0.0f;
+}
+
+/* held: the scene had a note held before this one */
+SFM_COLD static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from_key, int held)
 {
     const uint8_t *fl = sfm_patch.fl + SFM_SC(sc);
     const uint16_t *dt = sfm_patch.dt + SFM_SC(sc);
     scene_t *s = &scn[sc];
     int i;
+    if (!s->lfo_on)                     /* the scene's first note: its values are the last patch's yet */
+        scene_values(sc);
+    scene_lfos(sc, held);
     if (!v->on || !v->gate)
         s->voices++;
     v->on = 1;
@@ -461,15 +519,20 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
     v->pkey = from_key;
     v->porta_from = from_key;
     v->porta_ph = from_key == (float)key ? 1.0f : 0.0f;
-    v->rnd_uni = rand01();
-    v->rnd_bi = rand11();
-    s->alt = !s->alt;
-    v->alt_bi = s->alt ? 1.0f : -1.0f;
-    v->alt_uni = s->alt ? 1.0f : 0.0f;
+    voice_draw(v, s);
     for (i = 0; i < S_N; i++)
         v->lc[i] = s->lc[i];
     v->lgen = s->gen;
-    v->keytrack = ((float)key - sv(sc)[S_KTRKROOT]) * (1.0f / 12.0f);
+    /* what the envelopes and LFOs start from: the note's modulation, but its LFOs' (none yet) and keytrack's (0 yet:
+     * SurgeVoice's constructor) */
+    v->keytrack = 0.0f;
+    v->env[0].output = v->env[1].output = 0.0f;
+    for (i = 0; i < s->nvr; i++)
+        if (s->vr[i].src < MS_LFO1 || s->vr[i].src >= MS_LFO1 + 6)
+            v->lc[s->vr[i].local] += s->vr[i].depth * SFM_FAR(voice_src)(v, s->vr[i].src, s->vr[i].idx);
+    v->keytrack = (from_key + g_pb * sv(sc)[g_pb > 0.0f ? S_PBRANGE_UP : S_PBRANGE_DN] +
+                   ext(v->lc[S_PITCH], fl[S_PITCH] & PF_EXT, 12.0f) + 12.0f * (float)(int)v->lc[S_OCTAVE] -
+                   sv(sc)[S_KTRKROOT]) * (1.0f / 12.0f);
     env_attack(&v->env[0], v->lc + S_ENV);
     env_attack(&v->env[1], v->lc + S_ENV + E_N);
     for (i = 0; i < 6; i++)
@@ -497,35 +560,34 @@ static void voice_begin(voice_t *v, int sc, int key, int ch, int vel, float from
     v->fresh = 1;
     v->ft[0] = -1;
     v->xf = 0;
-    /* the scene LFOs restart with the scene's first held note; free-running ones only start once */
-    if (!s->lfo_on || s->voices == 1) {
-        for (i = 0; i < 6; i++) {
-            const float *l = s->lc + S_LFO + (6 + i) * L_N;
-            if (s->lfo_on && (int)l[L_TRIG] == LM_FREERUN)
-                continue;
-            lfo_attack(&s->lfo[i], l, fl + S_LFO + (6 + i) * L_N, dt + S_LFO + (6 + i) * L_N,
-                       &sfm_patch.seq[sc][6 + i]);
-        }
-        s->lfo_on = 1;
-    }
 }
 
 /* Surge's ONE_VOICE_PER_KEY (reclaimVoiceFor): a key played again takes its own voice, still sounding or releasing,
- * back: its envelopes attack again from where they are, its key-triggered LFOs restart, its velocity is the new one.
+ * back: its envelopes attack again from where they are, its key-triggered LFOs restart (the others' envelopes alone),
+ * its velocity is the new one. A mono mode's voice too, for another key, when the patch's envelopes go on from the
+ * latest (monoVoiceEnvelopeMode RESTART_FROM_LATEST).
  * SurgeFM's default (sfm_piano), where Surge's is a new voice each time: the FM-1 has few voices to spare. */
 static volatile int piano = 1;
 void sfm_piano(int on) { piano = on != 0; }
 
-static void voice_reclaim(voice_t *v, int vel)
+static void voice_reclaim(voice_t *v, int key, int ch, int vel, float from_key)
 {
     const uint8_t *fl = sfm_patch.fl + SFM_SC(v->sc);
     const uint16_t *dt = sfm_patch.dt + SFM_SC(v->sc);
     int i;
+    scene_lfos(v->sc, scn[v->sc].voices > 0);
     if (!v->gate)
         scn[v->sc].voices++;
     v->gate = 1;
     v->sustained = 0;
+    if (key != v->key) {
+        v->key = key;
+        v->pkey = v->porta_from = from_key;
+        v->porta_ph = from_key == (float)key ? 1.0f : 0.0f;
+    }
+    v->ch = ch;
     v->age = age_now++;
+    voice_draw(v, &scn[v->sc]);
     v->vel = (float)vel * (1.0f / 127.0f);
     v->relvel = 0.0f;
     env_attack_from(&v->env[0], v->lc + S_ENV, v->env[0].output);
@@ -534,6 +596,8 @@ static void voice_reclaim(voice_t *v, int vel)
         if ((int)v->lc[S_LFO + i * L_N + L_TRIG] == LM_KEYTRIGGER)
             lfo_attack(&v->lfo[i], v->lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
                        &sfm_patch.seq[v->sc][i]);
+        else
+            lfo_env_attack(&v->lfo[i], v->lc + S_LFO + i * L_N);
 }
 
 /* a note into v: at once if v is silent, else after v fades */
@@ -542,7 +606,27 @@ static void voice_start(voice_t *v, int sc, int key, int ch, int vel, float from
     if (v->on)
         voice_fade(v, sc, key, ch, vel, from_key);
     else
-        voice_begin(v, sc, key, ch, vel, from_key);
+        voice_begin(v, sc, key, ch, vel, from_key, scn[sc].voices > 0);
+}
+
+/* a mono mode's new attack: in its voice, sounding on, or after a fade when the patch's envelopes start from zero */
+SFM_COLD static void mono_start(voice_t *v, int sc, int key, int ch, int vel, float from_key)
+{
+    if (v->on && !v->steal && v->sc == sc && sfm_patch.mono_env[sc] == 1)
+        voice_reclaim(v, key, ch, vel, from_key);
+    else
+        voice_start(v, sc, key, ch, vel, from_key);
+}
+
+/* the mono modes' key when one is let go (monoVoicePriorityMode): 0 the highest held, 1 the latest, 2 the highest, 3 the
+ * lowest */
+SFM_COLD static int mono_next(const scene_t *s, int prio)
+{
+    int i, k = s->held[s->nheld - 1];
+    for (i = 0; prio != 1 && i < s->nheld; i++)
+        if (prio == 3 ? s->held[i] < k : s->held[i] > k)
+            k = s->held[i];
+    return k;
 }
 
 static void voice_release(voice_t *v)
@@ -622,7 +706,7 @@ static void scene_note_on(int sc, int key, int ch, int vel)
     if (mode == PM_POLY) {
         for (i = 0; piano && i < SFM_VOICES; i++)
             if (vo[i].on && !vo[i].steal && vo[i].sc == sc && vo[i].key == key && vo[i].ch == ch) {
-                voice_reclaim(&vo[i], vel);
+                voice_reclaim(&vo[i], key, ch, vel, vo[i].pkey);
                 s->last_key = key;
                 return;
             }
@@ -631,9 +715,13 @@ static void scene_note_on(int sc, int key, int ch, int vel)
         voice_t *v = 0;                 /* the mono modes; Latch (Surge's "Latch (Monophonic)"): each note a new attack,
                                          * held after its key is let go until the next */
         int latch = mode == PM_LATCH, legato = !latch && s->nheld > 0, st = mode == PM_MONO_ST || mode == PM_MONO_ST_FP;
-        int fp = mode == PM_MONO_FP || mode == PM_MONO_ST_FP;
+        int fp = mode == PM_MONO_FP || mode == PM_MONO_ST_FP, prio = sfm_patch.mono_prio[sc], under = 0, k;
+        for (k = 0; k < s->nheld; k++)  /* (always the highest, or the lowest: a key under one held only waits) */
+            under |= (prio == 2 && s->held[k] > key) || (prio == 3 && s->held[k] < key);
         if (s->nheld < 16 && !latch)
             s->held[s->nheld++] = key;
+        if (under && !latch)
+            return;
         for (i = 0; i < SFM_VOICES; i++)
             if (vo[i].on && vo[i].sc == sc)
                 v = &vo[i];
@@ -647,7 +735,7 @@ static void scene_note_on(int sc, int key, int ch, int vel)
                 from = (float)key;
             if (!v)
                 v = voice_find();
-            voice_start(v, sc, key, ch, vel, from);
+            mono_start(v, sc, key, ch, vel, from);
         }
     }
     s->last_key = key;
@@ -684,9 +772,9 @@ static void scene_note_off(int sc, int key, int ch, int vel)
     s->nheld = k;
     for (i = 0; i < (int)SFM_VOICES; i++) {
         voice_t *v = &vo[i];
-        if (v->on && v->steal && v->pend_key >= 0 && v->pend_sc == sc) {   /* its note waits: the latest held, or off */
+        if (v->on && v->steal && v->pend_key >= 0 && v->pend_sc == sc) {   /* its note waits: the next held, or off */
             if (s->nheld > 0)
-                v->pend_key = s->held[s->nheld - 1];
+                v->pend_key = mono_next(s, sfm_patch.mono_prio[sc]);
             else if (v->pend_key == key) {
                 if (g_sustain)
                     v->pend_sus = 1;
@@ -697,13 +785,13 @@ static void scene_note_off(int sc, int key, int ch, int vel)
         }
         if (!v->on || v->sc != sc || !v->gate)
             continue;
-        if (s->nheld > 0) {             /* back to the latest key still held */
-            int nk = s->held[s->nheld - 1];
-            if (v->key != nk) {
+        if (s->nheld > 0) {             /* the key playing let go: on to the next still held */
+            int nk = mono_next(s, sfm_patch.mono_prio[sc]);
+            if (v->key == key && nk != key) {
                 if (mode == PM_MONO_ST || mode == PM_MONO_ST_FP)
                     glide_to(v, nk);
                 else
-                    voice_start(v, sc, nk, v->ch, (int)(v->vel * 127.0f), no_porta(sc) ? (float)nk : v->pkey);
+                    mono_start(v, sc, nk, v->ch, (int)(v->vel * 127.0f), no_porta(sc) ? (float)nk : v->pkey);
                 s->last_key = nk;
             }
         } else if (v->key == key) {
@@ -725,7 +813,7 @@ static int note_scenes(int key, int ch)
     case SM_DUAL:
         return 3;
     case SM_CHSPLIT:
-        return ch < ((int)sfm_patch.v[G_SPLITKEY] >> 3) ? 1 : 2;
+        return ch < ((int)sfm_patch.v[G_SPLITKEY] >> 3) + 1 ? 1 : 2;   /* (channel < split / 8 + 1: one at least in A) */
     default:
         return (int)sfm_patch.v[G_SCENE_ACTIVE] == 1 ? 2 : 1;
     }
@@ -868,6 +956,8 @@ static void arp_block(void)
 {
     int i, j, fire = 0, rate = sfm_arp.rate < 0 ? 0 : sfm_arp.rate >= ARP_NRATES ? ARP_NRATES - 1 : sfm_arp.rate;
     float len;
+    if (!sfm_arp.on || !an || !clk_ext())   /* (not counted up while no step waits for them) */
+        a_ticks %= ARP_TICKS[rate];
     if (!sfm_arp.on) {
         if (a_on)
             arp_clear(), a_on = 0;
@@ -891,8 +981,8 @@ static void arp_block(void)
     if (clk_ext()) {                    /* MIDI clock: a step every so many ticks */
         len = a_tick_len * (float)ARP_TICKS[rate];
         if (a_ticks >= ARP_TICKS[rate])
-            a_ticks -= ARP_TICKS[rate], fire = 1;
-        else if (a_acc < 0.0f && a_run)  /* the first note at once */
+            a_ticks %= ARP_TICKS[rate], fire = 1;
+        else if (a_acc < 0.0f && (a_run || a_since < 0.5f * SFM_SR))   /* the first note at once, the clock running */
             fire = 1;
         if (fire)
             a_acc = 0.0f;
@@ -984,8 +1074,9 @@ static void seq_block(void)
         if (s_step < 0)
             fire = 1, s_ticks = 0;
         else if (s_ticks >= ARP_TICKS[rate])
-            s_ticks -= ARP_TICKS[rate], fire = 1;
+            s_ticks %= ARP_TICKS[rate], fire = 1;
     } else {
+        s_ticks = 0;
         step = SFM_SR * 60.0f / f_clamp((float)sfm_arp.bpm, 20.0f, 300.0f) * ARP_BEATS[rate];
         if (s_step < 0)
             s_acc = step;
@@ -1015,7 +1106,7 @@ static void seq_block(void)
 
 int sfm_nseq_step(void) { return sfm_nseq.on ? s_step : -1; }
 
-static void events(void)
+static void events(int parked_now)      /* parked: no note starts, all else (a key or the pedal let go, the clock) is kept */
 {
     while (ring_r != ring_w) {
         uint32_t e = ring[ring_r & (RING - 1u)];
@@ -1027,6 +1118,8 @@ static void events(void)
                 arp_add(a, ch, b);
                 break;
             }
+            if (parked_now)
+                break;
             m = note_scenes(a, ch);
             for (sc = 0; sc < 2; sc++)
                 if (m >> sc & 1)
@@ -1093,14 +1186,40 @@ static void events(void)
 }
 
 /* ================================================================ modulation sources */
+/* the lowest, highest or latest key held in the scene, octaves from the keytrack root (updateHighLowKeys); once all are
+ * let go it stays */
+static float key_src(int sc, int src)
+{
+    scene_t *s = &scn[sc];
+    int which = src == MS_LOWEST ? 0 : src == MS_HIGHEST ? 1 : 2, i, k = -1;
+    uint32_t age = 0;
+    if ((int)sv(sc)[S_POLYMODE] != PM_POLY && s->nheld) {
+        for (i = 0; i < s->nheld; i++)
+            if (k < 0 || which == 2 || (which ? s->held[i] > k : s->held[i] < k))
+                k = s->held[i];
+    } else
+        for (i = 0; i < (int)SFM_VOICES; i++) {
+            const voice_t *v = &vo[i];
+            int wait = v->on && v->steal && v->pend_key >= 0 && v->pend_sc == sc && !v->pend_off && !v->pend_sus;
+            int key = wait ? v->pend_key : v->key;
+            uint32_t a = (age_now - v->age) & 0x3FFFFFFFu;
+            if (!wait && (!v->on || !v->gate || v->sustained || v->sc != sc))
+                continue;
+            if (k < 0 || (which == 2 ? a < age : which ? key > k : key < k))
+                k = key, age = a;
+        }
+    if (k >= 0)
+        s->ksrc[which] = ((float)k - sv(sc)[S_KTRKROOT]) * (1.0f / 12.0f);
+    return s->ksrc[which];
+}
+
 static float scene_src(int sc, int src, int idx)
 {
     const sfm_patch_t *p = &sfm_patch;
     if (src >= MS_SLFO1 && src < MS_SLFO1 + 6)
         return scn[sc].lfo[src - MS_SLFO1].out[idx < 3 ? idx : 0];
     if (src >= MS_CTRL1 && src < MS_CTRL1 + 8) {
-        int i = src - MS_CTRL1;
-        return (p->macro_bip >> i & 1) ? 2.0f * p->macro[i] - 1.0f : p->macro[i];
+        return p->macro[src - MS_CTRL1];   /* (a bipolar one's is -1..1 already, as Surge streams it) */
     }
     switch (src) {
     case MS_PITCHBEND: return g_pb;
@@ -1109,10 +1228,8 @@ static float scene_src(int sc, int src, int idx)
     case MS_BREATH: return g_breath;
     case MS_EXPRESSION: return g_expr;
     case MS_SUSTAIN: return g_sustain ? 1.0f : 0.0f;
-    case MS_LOWEST: case MS_HIGHEST: case MS_LATEST: {
-        int k = scn[sc].last_key < 0 ? 60 : scn[sc].last_key;
-        return ((float)k - 60.0f) * (1.0f / 12.0f);
-    }
+    case MS_LOWEST: case MS_HIGHEST: case MS_LATEST:
+        return key_src(sc, src);
     default:
         return 0.0f;
     }
@@ -1183,8 +1300,24 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     float tgain, tdrive, tfb, tm1, tm2, toL, toR, to2L = 0.0f, to2R = 0.0f;
     float dgain, ddrive, dfb, dm1, dm2, doL, doR, do2L, do2R;
     int i, k, fmmode, fbc, wide, serial, stereo_out, anysolo = 0, A, B, WS, wst, ch, nch;
-    int audible[6];
+    int audible[6], retrig = 0;
     uint32_t tm = tick_fn && w == &work[0] ? tick_fn() : 0u;
+
+    /* the voice LFOs, then the envelopes, on the last block's values (SurgeVoice::calc_ctrldata) */
+    for (i = 0; i < 6; i++)
+        if (s->vlfo_used >> i & 1) {
+            SFM_FAR(lfo_run)(&v->lfo[i], lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
+                             &sfm_patch.seq[sc][i]);
+            retrig |= v->lfo[i].retrig;
+        }
+    VP_MARK(3);
+    for (i = 0; i < 2; i++) {
+        if (retrig >> i & 1)            /* (from where it is in the mono modes that say so, else from 0) */
+            SFM_FAR(env_retrigger)(&v->env[i], lc + S_ENV + i * E_N,
+                                   (int)base[S_POLYMODE] != PM_POLY && sfm_patch.mono_env[sc] == 1);
+        SFM_FAR(env_run)(&v->env[i], lc + S_ENV + i * E_N, fl + S_ENV + i * E_N, dt + S_ENV + i * E_N);
+    }
+    VP_MARK(2);
 
     /* the scene's values, then this voice's own modulation: all of them after an edit or a load, else those that
      * modulation changes (the scene's routes' targets and the voice's: the rest are as last block) */
@@ -1218,21 +1351,11 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
     v->keytrack = (pitch - ktroot) * (1.0f / 12.0f);
 
     VP_MARK(1);
-    /* envelopes and voice LFOs */
-    SFM_FAR(env_run)(&v->env[0], lc + S_ENV, fl + S_ENV, dt + S_ENV);
-    SFM_FAR(env_run)(&v->env[1], lc + S_ENV + E_N, fl + S_ENV + E_N, dt + S_ENV + E_N);
-    VP_MARK(2);
-    for (i = 0; i < 6; i++)
-        if (s->vlfo_used >> i & 1)
-            SFM_FAR(lfo_run)(&v->lfo[i], lc + S_LFO + i * L_N, fl + S_LFO + i * L_N, dt + S_LFO + i * L_N,
-                             &sfm_patch.seq[sc][i]);
-
     fbc = (int)base[S_FB_CONFIG];
     wide = fbc == FB_WIDE;
     serial = fbc <= FB_SERIAL3;
     stereo_out = fbc == FB_WIDE || fbc == FB_STEREO;
     nch = wide ? 2 : 1;
-    VP_MARK(3);
 
     /* the mixer's sources: mute and solo (a solo mutes every source not soloed) */
     for (i = 0; i < 6; i++)
@@ -1268,7 +1391,7 @@ SFM_HOT static void voice_dsp(voice_t *v, vwork_t *w, float *outl, float *outr)
         if (v->osc[i].type != SFM_FAR(osc_played_type)((int)base[S_OSC + i * O_N + O_TYPE],
                                                        SFM_FAR(osc_has)((int)base[S_OSC + i * O_N + O_TYPE], q)))
             SFM_FAR(osc_start)(&v->osc[i], q, pitch);
-        op = (o[O_KEYTRACK] > 0.5f ? pitch : ktroot + scenepb) + 12.0f * (float)(int)o[O_OCTAVE] +
+        op = (o[O_KEYTRACK] > 0.5f ? pitch : 60.0f + scenepb) + 12.0f * (float)(int)o[O_OCTAVE] +
              ext(o[O_PITCH], q.fl[O_PITCH] & PF_EXT, 12.0f);
         if (i == 1 && fmmode == FM_321)
             fm = bufs[2][0];
@@ -1807,7 +1930,7 @@ static void voice_end(voice_t *v)
         int key = v->pend_key, off = v->pend_off, sus = v->pend_sus;
         voice_kill(v);
         if (key >= 0) {
-            voice_begin(v, v->pend_sc, key, v->pend_ch, v->pend_vel, v->pend_from);
+            voice_begin(v, v->pend_sc, key, v->pend_ch, v->pend_vel, v->pend_from, v->pend_held);
             if (sus)
                 v->sustained = 1;
             if (off)
@@ -1905,7 +2028,7 @@ SFM_HOT static void voices_job(uint32_t arg)
 static void fx_job(void)
 {
     if (job_fx)
-        fx_block(fx_in, sv(0) + S_SEND1, sv(1) + S_SEND1, fxo[0], fxo[1]);
+        fx_block(fx_in, scn[0].lc + S_SEND1, scn[1].lc + S_SEND1, fxo[0], fxo[1]);
 }
 
 /* the job as the second core runs it (flash code: it reaches the clock), timed for the CPU readout */
@@ -1979,13 +2102,8 @@ static void scene_block(int sc)
     scene_t *s = &scn[sc];
     const uint8_t *fl = sfm_patch.fl + SFM_SC(sc);
     const uint16_t *dt = sfm_patch.dt + SFM_SC(sc);
-    const float *base = sv(sc);
     int i;
-    s->gen = par_gen;                   /* (before the copy: see par_gen) */
-    for (i = 0; i < S_N; i++)
-        s->lc[i] = base[i];
-    for (i = 0; i < s->nsr; i++)
-        s->lc[s->sr[i].local] += s->sr[i].depth * scene_src(sc, s->sr[i].src, s->sr[i].idx);
+    scene_values(sc);
     if (s->lfo_on)
         for (i = 0; i < 6; i++)
             if (s->slfo_used >> i & 1)
@@ -2033,7 +2151,7 @@ static void scene_lowcut(int sc)
 static int ld_out, ld_in;               /* blocks of fade-out before the load, of fade-in after it */
 static float last_amp;                  /* the last block's loudest sample */
 
-static void do_load(void)
+SFM_COLD static void do_load(void)
 {
     const uint8_t *src = (const uint8_t *)load_req;
     uint8_t *dst = (uint8_t *)&sfm_patch;
@@ -2055,6 +2173,11 @@ static void do_load(void)
     park_req = 0;
     parked = 0;
     scn[0].last_key = scn[1].last_key = -1;
+    for (i = 0; i < 12u; i++) {         /* the last patch's LFOs and keys say nothing in this one */
+        float *o = scn[i / 6u].lfo[i % 6u].out;
+        o[0] = o[1] = o[2] = 0.0f;
+        scn[i / 6u].ksrc[i % 3u] = 0.0f;
+    }
     prepare();
     arena_layout(1);
     load_req = 0;
@@ -2093,7 +2216,8 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         } else {                        /* silent, the notes let go of: the arena is the main loop's */
             for (i = 0; i < 2u * n; i++)
                 lr[i] = 0;
-            ring_r = ring_w;
+            events(1);
+            a_since += (float)n;
             last_amp = 0.0f;
             return;
         }
@@ -2104,7 +2228,7 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         arena_layout(0);
     }
     if (!ld_out)                        /* (while a load waits, the notes wait for the new patch) */
-        events();
+        events(0);
     a_since += (float)n;                /* MIDI clock: the samples a tick, from those since the last ticks came */
     if (a_clk_n) {
         float t = a_since / (float)a_clk_n;
@@ -2133,6 +2257,14 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         for (sc = 0; sc < 2; sc++)
             if (used[sc] || scn[sc].lfo_on)
                 scene_block(sc);
+        fx_mod_begin();
+        for (i = 0; i < (uint32_t)ngroute; i++) {
+            float x = groute[i].depth * scene_src(groute[i].idx >> 4 & 1, groute[i].src, groute[i].idx & 15);
+            if (groute[i].local == G_VOLUME)
+                vol += x;
+            else
+                fx_mod_add(groute[i].local, x);
+        }
         if (tb)
             tn = tick_fn(), bp_sum[0] += tn - tb, tb = tn, bp_wait = 0;
         fx_was = fx_pend;               /* the block before's effects, beside this block's voices */
@@ -2142,9 +2274,7 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
         for (sc = 0; sc < 2; sc++)
             if (used[sc])
                 scene_lowcut(sc);
-        for (i = 0; i < (uint32_t)ngroute; i++)
-            vol += groute[i].depth * scene_src(groute[i].idx >> 4 & 1, groute[i].src, groute[i].idx & 15);
-        g = db_to_linear(vol) * gain;
+        g = db_to_linear(vol);
         fx_any_on = fx_any();
         if (tb)
             tn = tick_fn(), bp_sum[3] += tn - tb, tb = tn;
@@ -2158,8 +2288,8 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
                 l = fxo[0][i], r = fxo[1][i];
             else
                 l = dry[0][i], r = dry[1][i];
-            l *= g / gain * f0;
-            r *= g / gain * f0;
+            l *= g * f0;
+            r *= g * f0;
             f0 += df;
             a = f_max(f_abs(l), f_abs(r));
             if (a > amp)
@@ -2199,7 +2329,7 @@ void sfm_render(int32_t *lr, uint32_t n, float gain)
             }
             do_load();
             ld_in = LD_BLKS;
-            events();
+            events(0);
         }
         at += m;
     }

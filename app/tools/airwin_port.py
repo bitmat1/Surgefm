@@ -326,7 +326,7 @@ AW_UNUSED static inline int16_t aw_q16(float x, float q)
     return (int16_t)(x < 0.0f ? x - 0.5f : x + 0.5f);
 }
 static inline float aw_steps(float x, float d) { return -f_floor(-x / d) * d; }
-static inline float aw_sin(float x) { return f_sin_turn(x * 0.159154943f); }
+static inline float aw_sin(float x) { return f_clamp(f_sin_turn(x * 0.159154943f), -1.0f, 1.0f); }  /* (1 + sin: an index, never under 0) */
 static inline float aw_cos(float x) { return f_cos_turn(x * 0.159154943f); }
 static inline float aw_tan(float x) { return f_tan_pi(x * 0.318309886f); }
 static inline float aw_sqrt(float x) { return x > 0.0f ? f_sqrt(x) : 0.0f; }

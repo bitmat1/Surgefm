@@ -46,7 +46,7 @@ void sfm_shed(void);                    /* the oldest voice stops (the render ra
 void sfm_pitchbend(int ch, int v14);    /* 0 .. 16383, centre 8192 */
 void sfm_cc(int ch, int cc, int v);     /* 1 mod wheel, 2 breath, 11 expression, 64 sustain, 120/123 all off */
 void sfm_aftertouch(int ch, int v);
-void sfm_macro(int i, float v);         /* Surge's macros 1..8 (0..7 here), 0..1 */
+void sfm_macro(int i, float v);         /* Surge's macros 1..8 (0..7 here): 0..1, a bipolar one -1..1 */
 void sfm_clock(int what);               /* MIDI real time: 0 clock tick, 1 start, 2 stop, 3 continue */
 
 /* the arpeggiator (SurgeFM's own): the main loop sets single fields, the render reads them each block */

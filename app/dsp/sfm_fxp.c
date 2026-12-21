@@ -84,12 +84,13 @@ static float parse_float(const char *s)
 
 static int parse_int(const char *s)
 {
-    int n = 0, neg = 0;
+    uint32_t n = 0;                     /* (unsigned: a long number wraps, defined) */
+    int neg = 0;
     if (*s == '-')
         neg = 1, s++;
     while (is_digit(*s))
-        n = n * 10 + (*s++ - '0');
-    return neg ? -n : n;
+        n = n * 10u + (uint32_t)(*s++ - '0');
+    return (int)(neg ? 0u - n : n);
 }
 
 /* a decimal up to 2^64 into four 16-bit limbs (the step sequencer's trigmask), with 32-bit arithmetic only */
@@ -144,6 +145,7 @@ static void param_elem(sfm_fxp_t *s)
     const char *v = attr(s, "value"), *t = attr(s, "type"), *a;
     int id = sfm_param_find(s->name);
     s->cur = id;
+    s->cur_int = t && t[0] != '2';
     if (id < 0 || !v)
         return;
     if (id == G_VOLUME && p->revision < 17)
@@ -187,7 +189,7 @@ static void modrouting(sfm_fxp_t *s)
     const char *src = attr(s, "source"), *d = attr(s, "depth"), *a;
     int ms;
     sfm_mod_t *m;
-    if (s->cur < 0 || !src || !d || p->nmod >= SFM_NMOD)
+    if (s->cur < 0 || !src || !d || p->nmod >= SFM_NMOD || s->cur_int)   /* (Surge drops one on a whole number) */
         return;
     ms = parse_int(src);
     if (p->revision < 9 && ms > MS_CTRL1 + 6)

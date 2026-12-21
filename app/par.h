@@ -121,7 +121,7 @@ static par_t par_scene(const float *sc, int i)
                                           "FEEDBACK"};
         static const char *const F3[7] = {"M1 AMOUNT", "M1 RATIO", "M2 AMOUNT", "M2 RATIO", "M3 AMOUNT", "M3 FREQ",
                                           "FEEDBACK"};
-        static const char *const SH[7] = {"CORRELATION", "WIDTH", "-", "-", "SYNC", "UNI DETUNE", "UNI VOICES"};
+        static const char *const SH[7] = {"CORRELATION", "WIDTH", "LOW CUT", "HIGH CUT", "SYNC", "UNI DETUNE", "UNI VOICES"};
         static const char *const WT[7] = {"MORPH", "SKEW V", "SATURATE", "FORMANT", "SKEW H", "UNI DETUNE",
                                           "UNI VOICES"};
         static const char *const WI[7] = {"MORPH", "FORMANT", "WINDOW", "LOW CUT", "HIGH CUT", "UNI DETUNE",
@@ -193,6 +193,8 @@ static par_t par_scene(const float *sc, int i)
                 p.lo = -60, p.hi = 70, p.fmt = FM_FREQ;
             else if (t == OT_SHNOISE && j == 0)
                 p.lo = -1, p.fmt = FM_BIP;
+            else if (t == OT_SHNOISE && (j == 2 || j == 3))
+                p.lo = -60, p.hi = 70, p.fmt = FM_FREQ;
             else if (t == OT_WAVETABLE && (j == 1 || j == 4))
                 p.lo = -1, p.fmt = FM_BIP;
             else if (t == OT_WAVETABLE && j == 3)

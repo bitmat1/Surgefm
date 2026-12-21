@@ -18,7 +18,7 @@ static uint8_t comb[SFM_ARENA_BYTES];
 static sfm_patch_t pa;
 static sfm_fxp_t fx;
 static int16_t wtstage[SFM_WT_RAM / 2];
-static unsigned char buf[1 << 18];
+static unsigned char buf[1 << 23];
 
 static double timed(void)               /* % of real time for SECS seconds */
 {

@@ -858,11 +858,11 @@ static void mod_edit(int e, int32_t d, float sp)
     ui.dirty_main = ui.dirty_foot = 1;
 }
 
-/* the Perform page's knob j: macro j (or j + 4), 0..1 */
+/* the Perform page's knob j: macro j (or j + 4), 0..1; a bipolar one -1..1 in as many clicks */
 static void macro_edit(int j, int32_t d, float sp)
 {
     int i = j + 4 * ui.mbank;
-    sfm_macro(i, sfm_patch.macro[i] + (float)d * FINE_STEP * sp);
+    sfm_macro(i, sfm_patch.macro[i] + (float)d * FINE_STEP * sp * (sfm_patch.macro_bip >> i & 1 ? 2.0f : 1.0f));
     ui.ov_e = -1, ui.ov_mac = i, ui.ov_mr = 0, ui.ov_until = plat_ms() + 1000u;
     ui.dirty_main = ui.dirty_foot = 1;
 }
@@ -1959,7 +1959,7 @@ static void draw_overlay(void)
                 put(put_int(put(e, " +"), n - 1), " MORE");
         }
         if (sfm_patch.macro_bip >> i & 1)
-            e = put(v, x >= 0.5f ? "+" : ""), put(put_fix(e, (2.0f * x - 1.0f) * 100.0f, 1), "%");
+            e = put(v, x >= 0.0f ? "+" : ""), put(put_fix(e, x * 100.0f, 1), "%");
         else
             put(put_fix(v, x * 100.0f, 1), "%");
     } else {
@@ -2422,7 +2422,8 @@ static void draw_foot(void)
         for (j = 0; j < 4; j++) {
             int i = j + 4 * ui.mbank, x = j * 60, n;
             char m[16], tg[40];
-            float a = sfm_patch.macro[i], z = sfm_patch.macro_bip >> i & 1 ? 0.5f : 0.0f;
+            int bip = sfm_patch.macro_bip >> i & 1;
+            float z = bip ? 0.5f : 0.0f, a = bip ? 0.5f + 0.5f * sfm_patch.macro[i] : sfm_patch.macro[i];
             if (j)
                 cv_rect(x, 1, 1, FOOT_H - 1, S_LINE);
             text_in(x + 3, 2, &FONT_T, macro_name(i, m), 54, S_LABEL);

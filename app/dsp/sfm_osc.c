@@ -54,7 +54,7 @@ static int uni_count(int type, sfm_oscp_t q)
     if (SFM_OSC_TABLE(type) && (q.wt->flags & WTF_SAMPLE) && q.dt[O_P6] == 1)
         return 1;                       /* SAMPLE_PLAY_COUNT: the voices are plays */
     if (type != OT_CLASSIC && type != OT_MODERN && type != OT_SINE && type != OT_WAVETABLE && type != OT_ALIAS &&
-        type != OT_WINDOW)
+        type != OT_WINDOW && type != OT_SHNOISE)
         return 1;
     n = (int)q.p[O_P6];
     return n < 1 ? 1 : n > SFM_UNI ? SFM_UNI : n;
@@ -157,6 +157,9 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
     if (t == OT_FM2 || t == OT_FM3) {   /* (the type's own state: a union) */
         o->ph_rm1 = o->ph_rm2 = o->ph_am = 0.0f;
         o->om_prev = -1.0f;
+    } else if (t == OT_SHNOISE) {
+        for (i = 0; i < 2; i++)
+            o->n_hp[i][0] = o->n_hp[i][1] = o->n_lp[i][0] = o->n_lp[i][1] = 0.0f;
     } else if (t == OT_CLASSIC) {
         o->pw = f_clamp(q.p[O_P1], 0.001f, 0.999f);
         o->pw2 = 2.0f * f_clamp(q.p[O_P2], 0.001f, 0.999f);
@@ -177,6 +180,8 @@ void osc_start(sfm_osc_t *o, sfm_oscp_t q, float pitch)
         }
         if (t == OT_FM2 || t == OT_FM3 || t == OT_SINE)
             u->ph = retrig ? 0.0f : r;
+        if (t == OT_SHNOISE)
+            u->seg = retrig ? -2 : -1;  /* (placed on its first block, which knows the periods) */
         if (t == OT_ALIAS) {            /* (the union's other half: after last, last2 and seg) */
             u->aph = retrig ? 0u : sfm_rand();
             u->rx = 21, u->ry = 229, u->rz = 181, u->ra = (uint8_t)sfm_rand(), u->rc = 0;
@@ -317,8 +322,11 @@ SFM_HOT static void run_wavetable(sfm_osc_t *o, sfm_oscp_t q, float pitch, float
                         }
                         u->sync_ph = (float)f;
                     }
+                    /* the mipmap from the pitch: a step a sample at most over the whole cycle, 8 within a formant's
+                     * share of it (Surge's own is from the pitch alone: with a step a sample there too, a table of
+                     * high partials under a high formant was silent) */
                     for (m = 0; m < w->levels - 1 && (w->size >> (m + 1)) >= 2 &&
-                                (float)(w->size >> m) * d > form;
+                                (float)(w->size >> m) * d > (form < 0.125f ? 8.0f * form : 1.0f);
                          m++)
                         ;
                 }
@@ -443,18 +451,27 @@ SFM_HOT static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float d
     classic_shape(&c, wf, sub, o->pw, o->pw2);
     for (v = 0; v < o->n; v++) {
         sfm_uni_t *u = &o->u[v];
-        float det, pl, pr, base, dpw, dps, prev = u->prevL;
+        float det, pl, pr, base, dpw, dps, prev = u->prevL, lf = 0.0f, hp = 0.0f;
         uni_setup(o->n, v, &det, &pl, &pr);
         pl *= att, pr *= att;
         base = pitch + drift * drift_next(u) + spread * det;
         dps = pitch_dp(base);
         dpw = synced ? pitch_dp(base + f_min(sync, 156.0f - base)) : dps;
+        if (fm) {                       /* Surge's leak a sample (update_lagvals), for the part below */
+            lf = u->last2;
+            hp = f_min(SFM_FAR(exp2_far)(dpw * -0.02892732f), 0.99637803f);
+        }
         if (u->seg < 0)
             u->seg = classic_seg(&c, u->ph);
         for (k = 0; k < BLK; k++) {
-            float d = dpw, cur, bprev = 0.0f, bcur = 0.0f;
-            if (fm)
-                d *= f_clamp(1.0f + fmdepth * fm[k], 0.1f, 1.9f);
+            float d = dpw, ds = dps, cur, bprev = 0.0f, bcur = 0.0f;
+            if (fm) {                   /* (the leader too: ClassicOscillator.cpp takes a from both states) */
+                float m = f_clamp(1.0f + fmdepth * fm[k], 0.1f, 1.9f);
+                d *= m, ds *= m;
+                /* Surge's segments fall at the pitch without FM (its dcbuffer), while FM moves the steps: what is left
+                 * over is the modulator's own integral, often louder than the oscillator */
+                lf = lf * hp + c.k * (d - dpw);
+            }
             u->ph += d;
             /* the steps this sample crossed, each with its polyBLEP (2 samples: this one and the last) */
             while (u->ph >= c.b[u->seg + 1]) {
@@ -479,9 +496,9 @@ SFM_HOT static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float d
                 bprev += g * 0.5f * x * x;
             }
             if (synced) {               /* the leader restarts the cycle every two of its periods (Surge's t * 2) */
-                u->sync_ph += dps;
+                u->sync_ph += ds;
                 if (u->sync_ph >= 2.0f) {
-                    float x = (u->sync_ph - 2.0f) / dps, before, g;
+                    float x = (u->sync_ph - 2.0f) / ds, before, g;
                     u->sync_ph -= 2.0f;
                     x = f_clamp(x, 0.0f, 1.0f);
                     before = classic_level(&c, u->seg, u->ph - x * d);
@@ -492,7 +509,7 @@ SFM_HOT static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float d
                     bprev += g * 0.5f * x * x;
                 }
             }
-            cur = classic_level(&c, u->seg, u->ph) - c.mean + bcur;
+            cur = classic_level(&c, u->seg, u->ph) - c.mean + bcur + lf;
             prev += bprev;
             /* one sample late: the last one is final now */
             if (stereo) {
@@ -504,6 +521,7 @@ SFM_HOT static void run_classic(sfm_osc_t *o, sfm_oscp_t q, float pitch, float d
             prev = cur;
         }
         u->prevL = prev;
+        u->last2 = lf;
     }
 }
 
@@ -835,26 +853,6 @@ __attribute__((noinline)) static void run_fm(sfm_osc_t *o, sfm_oscp_t q, float p
 #undef FL
 }
 
-/* ================================================================ S&H noise (simplified) */
-SFM_HOT static void run_shnoise(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo, const float *fm,
-                        float fmdepth, float *L, float *R)
-{
-    sfm_uni_t *u = &o->u[0];
-    float dp = pitch_dp(pitch + drift * drift_next(u)), corr = f_clamp(q.p[O_P0], -1.0f, 1.0f);
-    int k;
-    (void)fmdepth;
-    for (k = 0; k < BLK; k++) {
-        float d = fm ? dp * f_clamp(1.0f + fm[k], 0.1f, 1.9f) : dp;
-        u->ph += d;
-        if (u->ph >= 1.0f) {
-            u->ph -= 1.0f;
-            u->last = corr * u->last + (1.0f - f_abs(corr)) * rand11();
-        }
-        L[k] += u->last;
-        if (stereo)
-            R[k] += u->last;
-    }
-}
 
 /* ================================================================ Alias (AliasOscillator.cpp) */
 #include "sfm_alias.h"
@@ -1231,6 +1229,106 @@ __attribute__((noinline)) static void run_window(sfm_osc_t *o, sfm_oscp_t q, flo
     }
     if (sfm_osc_clock)
         sfm_win_tk[2] += (sfm_osc_clock() - t1) & 0xFFFFFFu;
+}
+
+/* ================================================================ S&H Noise (SampleAndHoldOscillator.cpp)
+ * A held random level, two to a period (the first for the width's share of it), each made from the last by the
+ * correlation; the sync's leader restarts the pair every two of its periods. Then the integrator's leak and the cuts.
+ * Surge's steps are a windowed sinc's at 2x, here a polyBLEP's at 1x. A step shorter than a quarter of a sample is made
+ * that long and its level scaled down (Surge's Economy Mode; without it, before revision 31, only the cost differs).
+ * Each unison voice: ph the time to its next step, sync_ph to the leader's, in periods without sync; last its level,
+ * last2 that before the scaling, tf the leaky sum, seg the step it is at. Flash code. */
+__attribute__((noinline)) static void run_shnoise(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int stereo,
+                                                  const float *fm, float fmdepth, float *L, float *R)
+{
+    float wf = 0.8f * f_clamp(q.p[O_P0], -1.0f, 1.0f), a1 = 1.0f - f_abs(wf), ra1 = 1.0f / a1;
+    float pw = f_clamp(q.p[O_P1], 0.001f, 0.999f), sync = f_max(q.p[O_P4], 0.0f);
+    float spread = ext(q.p[O_P5], q.fl[O_P5] & PF_EXT, 12.0f), att = uni_att(o->n), hp, tL[BLK], tR[BLK], c[5];
+    float d0 = pitch_dp_far(f_min(pitch, 148.0f)), ds = 440.0f * f_exp2((pitch + sync - 69.0f) * (1.0f / 12.0f)) * SFM_SR_INV;
+    int synced = sync > 0.0f, v, k;
+    hp = f_min(0.999f, f_exp2(f_min(4.0f, 2.0f * ds) * -0.00723183f));   /* a 2x sample's: twice for each of ours */
+    hp *= hp;
+    for (k = 0; k < BLK; k++)
+        tL[k] = tR[k] = 0.0f;
+    for (v = 0; v < o->n; v++) {
+        sfm_uni_t *u = &o->u[v];
+        float det, pl, pr, t, tm, lc = 1.0f, prev = u->prevL, sum = u->tf;
+        uni_setup_far(o->n, v, &det, &pl, &pr);
+        det = spread * det + drift * SFM_FAR(drift_next)(u);
+        tm = 2.0f * f_exp2(-det * (1.0f / 12.0f));
+        t = f_exp2(-(det + sync) * (1.0f / 12.0f));
+        if (t < 0.5f * d0)
+            lc = f_sqrt(t / (0.5f * d0)), t = 0.5f * d0;
+        if (u->seg < 0) {               /* the first block: partway through a held level (seg -1), or at a start (-2) */
+            float r = u->seg == -1 ? u->ph : 0.0f, e = r * (synced ? tm : t);
+            u->sync_ph = synced ? tm - e : 0.0f;
+            u->ph = 0.0f;
+            if (u->seg == -1) {
+                e -= t * f_floor(e / t);
+                u->last2 = 0.5f * rand11();
+                u->last = sum = u->last2 * lc;
+                u->ph = e < t * pw ? t * pw - e : t - e;
+                u->seg = e < t * pw ? 1 : 0;
+                prev = sum;
+            } else {
+                u->seg = 0, u->sync_ph = 0.0f;
+            }
+        }
+        for (k = 0; k < BLK; k++) {
+            float d = d0, bcur = 0.0f, bprev = 0.0f, cur;
+            int guard = 0;
+            if (fm)
+                d *= f_clamp(1.0f + fmdepth * fm[k], 0.1f, 1.9f);
+            while ((u->ph < d || (synced && u->sync_ph < d)) && guard++ < 16) {
+                float w = wf, x, g, r;
+                if (synced && u->sync_ph < u->ph) {
+                    if (u->seg == 1)
+                        w = -w;
+                    u->seg = 0;
+                    u->ph = u->sync_ph;
+                    u->sync_ph += tm;
+                }
+                x = 1.0f - f_clamp(u->ph / d, 0.0f, 1.0f);      /* this sample's part after the step */
+                r = f_clamp((rand11() * a1 - w * u->last2) * ra1, -0.5f, 0.5f);
+                u->last2 = r;
+                g = r * lc - u->last;
+                u->last = r * lc;
+                sum += g;
+                bcur -= g * 0.5f * (1.0f - x) * (1.0f - x);
+                bprev += g * 0.5f * x * x;
+                u->ph += t * (u->seg ? 1.0f - pw : pw);
+                u->seg ^= 1;
+            }
+            u->ph = f_max(u->ph - d, 0.0f);
+            if (synced)
+                u->sync_ph = f_max(u->sync_ph - d, 0.0f);
+            sum *= hp;
+            cur = sum + bcur;
+            prev += bprev;
+            tL[k] += prev * (stereo ? pl : 1.0f);
+            tR[k] += prev * pr;
+            prev = cur;
+        }
+        u->prevL = prev;
+        u->tf = sum;
+    }
+    if (!(q.fl[O_P2] & PF_DEACT)) {
+        win_cut(c, f_clamp(q.p[O_P2], -60.0f, 70.0f), 0);
+        win_biquad(c, o->n_hp, tL, 0);
+        if (stereo)
+            win_biquad(c, o->n_hp, tR, 1);
+    }
+    if (!(q.fl[O_P3] & PF_DEACT)) {
+        win_cut(c, f_clamp(q.p[O_P3], -60.0f, 70.0f), 1);
+        win_biquad(c, o->n_lp, tL, 0);
+        if (stereo)
+            win_biquad(c, o->n_lp, tR, 1);
+    }
+    for (k = 0; k < BLK; k++) {
+        L[k] += tL[k] * att;
+        if (stereo)
+            R[k] += tR[k] * att;
+    }
 }
 
 
@@ -1665,7 +1763,7 @@ SFM_HOT void osc_run(sfm_osc_t *o, sfm_oscp_t q, float pitch, float drift, int s
         SFM_FAR(run_fm)(o, q, pitch, drift, stereo, fm, fmdepth, L, R);   /* (flash code: as fast, phase 6) */
         break;
     case OT_SHNOISE:
-        run_shnoise(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
+        SFM_FAR(run_shnoise)(o, q, pitch, drift, stereo, fm, fmdepth, L, R);
         break;
     case OT_WAVETABLE:
         run_wavetable(o, q, pitch, drift, stereo, fm, fmdepth, L, R);

@@ -17,6 +17,7 @@ typedef struct {
     uint8_t head[92];
     int state, quote, closing, selfclose, done, err;
     int in_params, cur;                 /* inside <parameters>; the parameter the next <modrouting> belongs to */
+    int cur_int;                        /* it is a whole number or a switch */
     int na;                             /* attributes so far */
     int nlen, alen, vlen;
     char name[FXP_NAME];

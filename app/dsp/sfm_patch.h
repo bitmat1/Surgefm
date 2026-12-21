@@ -154,7 +154,7 @@ typedef struct {
     uint16_t nmod, limited;             /* LIM_* */
     sfm_mod_t mod[SFM_NMOD];
     sfm_seq_t seq[2][12];               /* step sequences, per scene and LFO */
-    float macro[8];                     /* Surge's 8 macros (ctrl1..8) */
+    float macro[8];                     /* Surge's 8 macros (ctrl1..8): 0..1, a bipolar one -1..1 */
     uint8_t macro_bip;                  /* bit i: macro i is bipolar */
     uint8_t mono_prio[2], mono_env[2];  /* nonparamconfig: per scene */
     uint8_t pad;

@@ -75,6 +75,19 @@ Surge's render in `web/renders/` for the debug page. Its Python is `build/cmpenv
 it there. It must match build/cmpenv's Python (3.12 here). If that fails, the Surge XT plugin in Ableton (AbletonMCP: load the
 patch, record the track) or the standalone with `/patch/load` over OSC takes its place.
 
+**Many presets at once, as numbers:** `host/compare/compare_all.py` renders every factory patch and test preset with a
+build of `host/engine_test.c` and scores it against Surge (about a minute and a half, once Surge's renders are kept in
+`build/compare/bank`). Before changing the engine, build `engine_test`; build it again after, then:
+
+```sh
+build/cmpenv/bin/python host/compare/compare_all.py run build/engine_test_old old.tsv
+build/cmpenv/bin/python host/compare/compare_all.py run build/engine_test new.tsv
+build/cmpenv/bin/python host/compare/compare_all.py diff old.tsv new.tsv
+```
+
+A score is |level dB| + the log-mel distance beyond Surge's own spread, averaged over the phrase's parts. December 2026: median
+2.53, mean 4.18 ([REVIEW-2026-12.md](REVIEW-2026-12.md)).
+
 ## 2. Installing a build automatically
 
 `fm1_install.py app/build/surgefm.fwsc --yes` replaces M-Flasher.

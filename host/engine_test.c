@@ -118,7 +118,7 @@ static void wav(const char *path, const int32_t *s, int frames)
 
 static int patch_test(const char *path, const char *wdir, double *secs)
 {
-    static unsigned char buf[1 << 17];
+    static unsigned char buf[1 << 23];
     FILE *f = fopen(path, "rb");
     long len, i;
     int r, nan = 0, frames = 3 * 44100;
@@ -185,7 +185,7 @@ static uint32_t phrase_wt_max = SFM_WT_MAX0;   /* --wt-max: each table shrunk to
 
 static int phrase_wav(const char *out, const char *path)
 {
-    static unsigned char buf[1 << 17];
+    static unsigned char buf[1 << 23];   /* (a patch with big tables is megabytes) */
     int32_t *s = calloc(2u * (unsigned)phrase_s * 44100u, sizeof(int32_t));
     FILE *f = fopen(path, "rb");
     long len, i;

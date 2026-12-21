@@ -142,8 +142,8 @@ static void put_u(out_t *o, uint32_t v)
 static void put_i(out_t *o, int v)
 {
     if (v < 0)
-        put(o, "-"), v = -v;
-    put_u(o, (uint32_t)v);
+        put(o, "-");
+    put_u(o, v < 0 ? 0u - (uint32_t)v : (uint32_t)v);
 }
 
 /* v's exact decimal digits (v > 0, finite): d gets up to 10 significant ones (no leading zeros), *dp the place of the

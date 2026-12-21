@@ -42,7 +42,7 @@ static void mark(int ty) { ev_at[nev] = pos, ev_ty[nev++] = ty; }
 
 static int load_fxp(const char *path)
 {
-    static unsigned char buf[1 << 17];
+    static unsigned char buf[1 << 23];
     FILE *f = fopen(path, "rb");
     long len, i;
     if (!f)

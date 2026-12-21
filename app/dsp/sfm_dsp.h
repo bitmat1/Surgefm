@@ -25,6 +25,12 @@ F_AI __attribute__((always_inline)) void *sfm_far_ptr(void *fn)
 #define SFM_HOT
 #define SFM_FAR(fn) (&(fn))
 #endif
+/* once a load, an edit or a note: built for size (flash is short) */
+#ifdef __clang__
+#define SFM_COLD __attribute__((noinline, minsize))
+#else
+#define SFM_COLD __attribute__((noinline))
+#endif
 
 #define SFM_SR 44100.0f
 #define SFM_SR_INV (1.0f / 44100.0f)
@@ -223,6 +229,10 @@ float ws_tick(int type, float x, float drive);
 void fx_arena(void *base, uint32_t bytes);
 int fx_layout(int force, uint32_t comb_bytes, void **comb);
 int fx_any(void);
+void fx_mod_clear(void);
+int fx_mod_target(int dst);
+void fx_mod_begin(void);
+void fx_mod_add(int dst, float x);
 void fx_set_clock(uint32_t (*ticks)(void));
 void fx_block(float sc[2][2][BLK], const float *send_a, const float *send_b, float *L, float *R);
 void ws_init(void);
@@ -236,7 +246,10 @@ typedef struct {
 
 typedef struct {
     float phase, env_phase, env_val, env_release_start, ratemult;
-    int env_state, step, shuffle_id;
+    int env_state;
+    int16_t step;                       /* the step sequencer's: the step to come */
+    uint8_t shuffle_id;
+    uint8_t retrig;                     /* a step begun this block retriggers: bit 0 the amp's envelope, 1 the filter's */
     float iout, hist[4], noise1, noise2;
     float out[3];                       /* Surge's three outputs: shaped, raw, envelope */
 } sfm_lfo_t;
@@ -244,12 +257,14 @@ typedef struct {
 /* lc: the envelope's 8 parameters (E_*) after modulation; fl their flags */
 void env_attack(sfm_env_t *e, const float *lc);
 void env_attack_from(sfm_env_t *e, const float *lc, float start);
+void env_retrigger(sfm_env_t *e, const float *lc, int from_now);
 void env_release(sfm_env_t *e);
 void env_run(sfm_env_t *e, const float *lc, const uint8_t *fl, const uint16_t *dt);
 F_AI int env_idle(const sfm_env_t *e) { return e->state == 0 && e->idle > 0; }
 
 /* lc: the LFO's 13 parameters (L_*) after modulation; seq its step sequence */
 void lfo_attack(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *dt, const sfm_seq_t *seq);
+void lfo_env_attack(sfm_lfo_t *l, const float *lc);
 void lfo_release(sfm_lfo_t *l, const float *lc, const uint8_t *fl);
 void lfo_run(sfm_lfo_t *l, const float *lc, const uint8_t *fl, const uint16_t *dt, const sfm_seq_t *seq);
 /* Surge's correlated_noise_o2mk2 (always inline: the voice's noise runs from RAM) */
