@@ -2,10 +2,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SurgeFM's librarian: every Surge XT patch it can find online (Surge's own repository: the factory patches and the
      third-party ones), sorted and filtered by category, auditioned on the FM-1, and a factory bank built from them
-     sent to it as its imported patches, listed after the built-in 64 (app/app.c's SysEx: 05, patches to 0x7F, 07; 08 removes them).
+     sent to it as its imported patches, listed after the built-in ones (app/app.c's SysEx: 05, patches to 0x7F, 07; 08 removes them).
      Back from the FM-1: its bank's names into the bank list, matched to the repository's patches (0E), or its patches
      (the bank's or the user slots') as Surge .fxp files (0F, 10: app/dsp/sfm_fxw.c), their wavetables the original
      patches' again where wt_index.js (host/fxw_test.c --index) knows them, into the library and a .zip.
+     Without an FM-1: SurgeFM's engine in the page (engine.js, engine_wasm.js) previews a patch, a note or a chord, and a
+     MIDI keyboard plays it.
      Open it in Chrome or Edge with the FM-1 on USB. factory_bank.js (host/mkbank.c --list) is the built-in bank.
      patch_sizes.js (host/sizes.c) is what each repository patch takes in a sent bank: the bank takes only what fits
      (app/app.c CB_ROOM, CB_TABLES). -->
@@ -14,9 +16,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SurgeFM librarian</title>
+<meta name="theme-color" content="#393b45">
 <script src="factory_bank.js"></script>
 <script src="wt_index.js"></script>
 <script src="patch_sizes.js"></script>
+<script src="engine.js"></script>
 <style>
   :root { --bg: #151515; --panel: #393b45; --row: #1e1f24; --label: #979797; --text: #cdced4; --orange: #ff9000;
           --green: #2bd96b; --red: #ff4a4a; }
@@ -38,7 +42,7 @@
   .list { flex: 1; overflow: auto; min-height: 0; }
   table { border-collapse: collapse; width: 100%; table-layout: fixed; }
   #bank th:first-child { width: 3.5em; }
-  th { position: sticky; top: 0; background: #26272e; color: var(--label); text-align: left; font-weight: 500;
+  th { position: sticky; top: 0; z-index: 1; background: #26272e; color: var(--label); text-align: left; font-weight: 500;
        padding: 5px 8px; cursor: pointer; user-select: none; white-space: nowrap; }
   th.on { color: var(--orange); }
   td { padding: 3px 8px; border-bottom: 1px solid var(--row); white-space: nowrap; overflow: hidden;
@@ -61,33 +65,83 @@
   .err { color: var(--red); }
   label.file { background: var(--panel); padding: 5px 12px; cursor: pointer; }
   label.file input { display: none; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-auto-rows: minmax(320px, 1fr); }
-                              body { height: auto; } }
+  .player { background: #26272e; border-bottom: 1px solid var(--panel); padding: 8px 16px; display: flex; gap: 8px;
+            align-items: center; flex-wrap: wrap; }
+  .player .now { min-width: 150px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player .now b { color: var(--orange); font-weight: 600; }
+  .player label { color: var(--label); display: flex; gap: 6px; align-items: center; }
+  .player input[type=range] { width: 90px; accent-color: var(--orange); }
+  .player select { max-width: 210px; }
+  #sound { color: var(--label); }
+  #sound.on { color: var(--green); }
+  tr.cur td:first-child { box-shadow: inset 3px 0 var(--orange); }
+  td.no { color: var(--label); }
+  button.on { outline: 2px solid var(--orange); }
+  button:focus-visible, select:focus-visible, input:focus-visible, .list:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+  nav { display: none; }
+  @media (max-width: 900px) {
+    body { height: 100vh; height: 100dvh; }
+    header { padding: 6px 10px; gap: 8px; }
+    header h1 { font-size: 15px; }
+    nav { display: flex; }
+    nav button { flex: 1; padding: 10px; border-radius: 0; background: #26272e; color: var(--label); }
+    nav button.on { outline: 0; color: var(--orange); box-shadow: inset 0 -2px var(--orange); }
+    main { grid-template-columns: 1fr; padding: 0; }
+    main section { border: 0; }
+    main.lib section:nth-child(2), main.bank section:nth-child(1) { display: none; }
+    .player { order: 1; padding: 8px 10px; border-top: 1px solid var(--panel); }
+    footer { order: 2; max-height: 5.5em; overflow: auto; }
+    .player .now { flex: 1 1 100%; max-width: none; }
+    .tools { flex-wrap: nowrap; overflow-x: auto; padding: 6px 10px; }   /* (a row of buttons: swipe it) */
+    .tools > * { flex: none; }
+    .tools.find { flex-wrap: wrap; }
+    .tools.find input { flex: 1 1 100%; }
+    .tools.find select { flex: 1 1 40%; min-width: 0; }
+    section h2 { padding: 5px 10px; font-size: 13px; }
+    footer { padding: 5px 10px; min-height: 0; }
+    footer progress { width: 70px; flex: none; }
+  }
+  @media (pointer: coarse) {
+    button, label.file { padding: 9px 12px; }
+    select, input[type=search] { padding: 8px 6px; font-size: 16px; }   /* (under 16 px iOS zooms in on a tap) */
+    td { padding: 10px 8px; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>SurgeFM librarian</h1>
-  <label>FM-1 <select id="out"></select></label>
+  <label>FM-1 <select id="out"><option value="">no MIDI</option></select></label>
   <span class="dev" id="dev">not connected</span>
   <a href="debug.html" style="color: var(--label)">debug</a> <a href="loader.html" style="color: var(--label)">loader</a>
 </header>
-<main>
+<nav><button id="tablib" class="on">Library</button><button id="tabbank">Bank</button></nav>
+<div class="player">
+  <span class="now" id="now">Choose a patch to hear it here</span>
+  <button id="note" class="go" title="Plays the patch in the browser with SurgeFM's engine: A4, 440 Hz (key: Space)">♪ A 440 Hz</button>
+  <button id="chord" class="go" title="An A major chord: A3, C#4, E4, A4 (key: C)">♫ Chord</button>
+  <button id="stop" title="Stops the sound (key: Esc)">Stop</button>
+  <label>Volume <input id="vol" type="range" min="0" max="1" step="0.01" value="0.85"></label>
+  <label title="A keyboard that plays the chosen patch in the browser">MIDI in <select id="min"><option value="off">none</option></select></label>
+  <span id="sound"></span>
+</div>
+<main class="lib">
   <section>
     <h2>Library <span id="libcount">loading…</span></h2>
-    <div class="tools">
+    <div class="tools find">
       <input id="q" type="search" placeholder="Search names, categories, authors">
       <select id="fcat"><option value="">every category</option></select>
       <select id="fsrc"><option value="">every source</option></select>
     </div>
     <div class="tools">
-      <button id="play" title="Plays the patch on the FM-1 (not kept)">Play</button>
+      <button id="multi" title="A click adds to the selection or takes away (as Ctrl or Cmd held)">Select several</button>
+      <button id="play" title="Plays the patch on the FM-1 (not kept). A double click does too">Play on FM-1</button>
       <button id="add" title="Adds the selected patches to the end of the bank">Add to bank</button>
       <button id="rep" title="Puts the selected patches in place of the bank's selected slots, in order">Replace selected slots</button>
       <label class="file" title="Your own .fxp files, into the library">Add files… <input id="files" type="file" accept=".fxp" multiple></label>
       <button id="export" title="Downloads the selected patches as Surge .fxp files (several: a .zip), for Surge XT">Export .fxp</button>
     </div>
-    <div class="list"><table id="lib"><thead><tr>
+    <div class="list" tabindex="0"><table id="lib"><thead><tr>
       <th data-k="name">Name</th><th data-k="cat">Category</th><th data-k="src">Source</th></tr></thead><tbody></tbody></table></div>
   </section>
   <section>
@@ -104,14 +158,14 @@
     </div>
     <div class="tools">
       <button id="send" class="go">Send bank to FM-1</button>
-      <button id="builtin" title="Removes the imported patches from the FM-1 (the built-in 64 and user patches stay)">Remove imported patches</button>
+      <button id="builtin" title="Removes the imported patches from the FM-1 (the built-in ones and your user patches stay)">Remove imported patches</button>
     </div>
     <div class="tools">
       <button id="rxnames" title="This list becomes the bank the FM-1 plays: its patches' names, found in Surge's repository">Get bank list from FM-1</button>
       <select id="rxfrom"><option value="0">its bank</option><option value="1">its user slots</option></select>
       <button id="rxpresets" title="The FM-1's patches as Surge .fxp files, as it plays them (edits included): into the library and a .zip, for Surge itself">Receive presets</button>
     </div>
-    <div class="list"><table id="bank"><thead><tr><th>#</th><th>Name</th><th>Category</th></tr></thead><tbody></tbody></table></div>
+    <div class="list" tabindex="0"><table id="bank"><thead><tr><th>#</th><th>Name</th><th>Category</th></tr></thead><tbody></tbody></table></div>
   </section>
 </main>
 <footer><progress id="prog" value="0" max="1"></progress><span id="log"></span></footer>
@@ -152,14 +206,22 @@ async function loadTree() {
     const c = JSON.parse(localStorage.getItem(CACHE) || "null");
     if (c && Date.now() - c.at < DAY) paths = c.paths;
   } catch (e) { /* none kept */ }
+  let old = "";
   if (!paths) {
-    const r = await fetch(TREE);
-    if (!r.ok) throw new Error(r.status === 403 ? "GitHub's limit for this hour: try again later" : `GitHub said ${r.status}`);
-    const t = await r.json();
-    paths = t.tree.filter((x) => x.type === "blob" && /\.fxp$/i.test(x.path)).map((x) => x.path);
-    try { localStorage.setItem(CACHE, JSON.stringify({ at: Date.now(), paths })); } catch (e) { /* too big: not kept */ }
+    try {
+      const r = await fetch(TREE);
+      if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? "GitHub's limit for this hour" : `GitHub said ${r.status}`);
+      const t = await r.json();
+      paths = t.tree.filter((x) => x.type === "blob" && /\.fxp$/i.test(x.path)).map((x) => x.path);
+      try { localStorage.setItem(CACHE, JSON.stringify({ at: Date.now(), paths })); } catch (e) { /* too big: not kept */ }
+    } catch (e) {                                         /* the list that came with this page (patch_sizes.js) */
+      paths = Object.keys(typeof PATCH_SIZES !== "undefined" ? PATCH_SIZES : {});
+      if (!paths.length) throw e;
+      old = ` (the list kept with this page: ${e.message})`;
+    }
   }
   paths.forEach(addLib);
+  return old;
 }
 
 /* ---------------------------------------------------------------- the library's table */
@@ -187,7 +249,8 @@ function drawLib() {
     a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name)));
   const tb = $("lib").tBodies[0], rows = [];
   shown.forEach((e, i) => {
-    rows.push(`<tr data-i="${i}"${libSel.has(e.path) ? ' class="sel"' : ""}><td>${esc(e.name)}</td>` +
+    const no = refused(e.path);
+    rows.push(`<tr data-i="${i}"><td${no ? ' class="no" title="It needs an audio input: SurgeFM cannot play it"' : ""}>${esc(e.name)}</td>` +
       `<td>${esc(e.cat)}</td><td>${esc(e.src)}</td></tr>`);
   });
   tb.innerHTML = rows.join("");
@@ -195,9 +258,16 @@ function drawLib() {
     th.className = th.dataset.k === sortKey ? "on" : "";
     th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.k === sortKey ? (sortDir > 0 ? " ▲" : " ▼") : "");
   });
+  markLib();
+}
+/* the selection alone (thousands of rows: not all drawn again for a click) */
+function markLib() {
+  const tr = $("lib").tBodies[0].rows;
+  shown.forEach((e, i) => { const c = (libSel.has(e.path) ? "sel" : "") + (e.path === current ? " cur" : ""); if (tr[i].className !== c) tr[i].className = c; });
   $("libcount").textContent = `${shown.length} of ${lib.length} patches` + (libSel.size ? `, ${libSel.size} selected` : "");
   buttons();
 }
+const refused = (p) => !!(typeof PATCH_SIZES !== "undefined" && PATCH_SIZES[p] && PATCH_SIZES[p][1]);
 
 function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
@@ -207,7 +277,7 @@ function pick(ev, i, list, sel, anchor) {
   if (ev.shiftKey && anchor >= 0) {
     if (!(ev.ctrlKey || ev.metaKey)) sel.clear();
     for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) sel.add(list[k]);
-  } else if (ev.ctrlKey || ev.metaKey) {
+  } else if (ev.ctrlKey || ev.metaKey || several) {
     if (sel.has(key)) sel.delete(key); else sel.add(key);
   } else {
     sel.clear();
@@ -222,8 +292,8 @@ $("lib").tBodies[0].addEventListener("mousedown", (ev) => {
   ev.preventDefault();
   pick(ev, i, shown.map((e) => e.path), libSel, anchorLib);
   if (!ev.shiftKey) anchorLib = i;
-  drawLib();
-  if (ev.detail === 2) play(shown[i].path);        /* a double click (mousedown redraws the rows: no dblclick comes) */
+  choose(shown[i].path);
+  if (ev.detail === 2 && !several) hear(shown[i].path);
 });
 document.querySelectorAll("#lib th").forEach((th) => th.addEventListener("click", () => {
   if (sortKey === th.dataset.k) sortDir = -sortDir; else sortKey = th.dataset.k, sortDir = 1;
@@ -284,11 +354,11 @@ function drawBank() {
   const tb = $("bank").tBodies[0], rows = [];
   bank.forEach((p, i) => {
     const e = byPath.get(p) || addLib(p), fresh = !(typeof FACTORY_BANK !== "undefined" && FACTORY_BANK.includes(p));
-    rows.push(`<tr data-i="${i}"${bankSel.has(i) ? ' class="sel"' : ""}><td class="n">${i + 1}</td>` +
+    rows.push(`<tr data-i="${i}"><td class="n">${i + 1}</td>` +
       `<td${fresh ? ' class="new" title="not in the built-in bank"' : ""}>${esc(e.name)}</td><td>${esc(e.cat)}</td></tr>`);
   });
   tb.innerHTML = rows.join("");
-  $("bankcount").textContent = `${bank.length} patches` + (bankSel.size ? `, ${bankSel.size} selected` : "");
+  markBank();
   {
     const f = fit(bank), pc = Math.min(100, (100 * f.bytes) / ROOM);
     $("fitbar").style.width = pc + "%";
@@ -299,6 +369,12 @@ function drawBank() {
   saveBank();
   buttons();
 }
+function markBank() {
+  const tr = $("bank").tBodies[0].rows;
+  bank.forEach((p, i) => { const c = (bankSel.has(i) ? "sel" : "") + (p === current ? " cur" : ""); if (tr[i] && tr[i].className !== c) tr[i].className = c; });
+  $("bankcount").textContent = `${bank.length} patches` + (bankSel.size ? `, ${bankSel.size} selected` : "");
+  buttons();
+}
 
 $("bank").tBodies[0].addEventListener("mousedown", (ev) => {
   const tr = ev.target.closest("tr");
@@ -307,8 +383,8 @@ $("bank").tBodies[0].addEventListener("mousedown", (ev) => {
   ev.preventDefault();
   pick(ev, i, bank.map((_, k) => k), bankSel, anchorBank);
   if (!ev.shiftKey) anchorBank = i;
-  drawBank();
-  if (ev.detail === 2) play(bank[i]);
+  choose(bank[i]);
+  if (ev.detail === 2 && !several) hear(bank[i]);
 });
 
 function chosen() {                                       /* the library's selection, in the table's order */
@@ -368,8 +444,7 @@ $("reset").onclick = () => {
   bank = ok;
   bankSel = new Set();
   drawBank();
-  log(`The built-in bank's ${ok.length} patches that fit` + (out.length ? ` (${out.length} left out: its wavetables ` +
-      "are stored at 256 samples in the firmware, a sent bank's at 512)." : "."), out.length > 0);
+  log(`The built-in bank's ${ok.length} patches that fit` + (out.length ? ` (${out.length} left out: no room).` : "."), out.length > 0);
 };
 $("clear").onclick = () => {
   if (bank.length && !confirm("Empty the bank?")) return;
@@ -471,11 +546,17 @@ function send(f, ms = 3000) {
   });
 }
 
+const fetched = new Map();                               /* the last patches fetched: heard, then sent */
 async function bytesOf(path) {
   if (local.has(path)) return local.get(path);
-  const r = await fetch(RAW(path));
+  if (fetched.has(path)) return fetched.get(path);
+  let r;
+  try { r = await fetch(RAW(path)); } catch (e) { throw new Error(`could not fetch ${entry(path).name} (no connection to GitHub)`); }
   if (!r.ok) throw new Error(`could not fetch ${entry(path).name} (${r.status})`);
-  return new Uint8Array(await r.arrayBuffer());
+  const b = new Uint8Array(await r.arrayBuffer());
+  fetched.set(path, b);
+  if (fetched.size > 40) fetched.delete(fetched.keys().next().value);
+  return b;
 }
 
 /* one patch, frame by frame; the answer to its end (0 ok) */
@@ -489,14 +570,19 @@ async function sendPatch(data, dest) {
   return a;
 }
 
+let connected = false;                                    /* the FM-1 chosen answered */
 async function ask() {                                    /* what the FM-1 plays: 09 */
+  connected = false;
+  if (!out()) { $("dev").textContent = "not connected"; buttons(); return; }
   try {
     const a = await send([...HEAD, 0x09, 0xF7], 1500);
     const n = a.rest[0] | a.rest[1] << 7;
     $("dev").textContent = `connected: ${n} factory patches, ${a.rest[2] ? "a sent bank" : "the built-in bank"}`;
+    connected = true;
   } catch (e) {
     $("dev").textContent = "no answer (is SurgeFM running?)";
   }
+  buttons();
 }
 
 async function play(path) {
@@ -515,6 +601,116 @@ async function play(path) {
   buttons();
 }
 $("play").onclick = () => play();
+
+/* ---------------------------------------------------------------- SurgeFM's engine in the page (engine.js) */
+const ISFM1 = /SURGEFM|FM-1|FM1/i, NOTE = [69], CHORD = [57, 61, 64, 69];
+const synth = new SurgeSynth();
+let current = "", loaded = "", several = false, turn = 0;
+
+function say(t, on) { $("sound").textContent = t; $("sound").className = on ? "on" : ""; }
+
+function choose(path) {                                   /* the patch the player and a MIDI keyboard play */
+  current = path;
+  const e = entry(path);
+  $("now").innerHTML = `<b>${esc(e.name)}</b> · ${esc(e.cat)}`;
+  $("now").title = `${e.name}, ${e.cat}, ${e.src}`;
+  markLib();
+  markBank();
+  if ($("min").value !== "off") arm(path).catch((err) => log("Not loaded: " + err.message, true));
+}
+
+/* the patch into the engine; false when another was asked for meanwhile */
+async function arm(path) {
+  const t = ++turn;
+  if (refused(path)) throw new Error("it needs an audio input");
+  const on = synth.start();                               /* (before any wait: the browser wants it in the click) */
+  if (!synth.kind) say("starting the engine…");
+  await on;
+  if (loaded !== path) {
+    const b = await bytesOf(path);
+    if (t !== turn) return false;
+    loaded = "";
+    await synth.load(b);
+    loaded = path;
+  }
+  say($("min").value !== "off" ? "MIDI plays it" : "ready", true);
+  return t === turn;
+}
+
+async function preview(keys, path = current) {
+  if (!path) return;
+  if (path !== current) choose(path);
+  try {
+    if (await arm(path)) { synth.preview(keys, 1.5); log(`"${entry(path).name}" on SurgeFM's engine, in the browser.`); }
+  } catch (e) {
+    loaded = "";
+    say("");
+    log(`"${entry(path).name}" not played: ${e.message}`, true);
+  }
+}
+$("note").onclick = () => preview(NOTE);
+$("chord").onclick = () => preview(CHORD);
+$("stop").onclick = () => { turn++; synth.off(); };
+$("vol").oninput = () => { const v = Number($("vol").value); synth.volume(v * v); try { localStorage.setItem("surgefm.vol", v); } catch (e) { /* not kept */ } };
+
+function hear(path) { if (connected) play(path); else preview(NOTE, path); }   /* a double click */
+
+/* a MIDI keyboard into the engine: every input but the FM-1's, or one */
+function listInputs() {
+  const sel = $("min"), had = sel.value;
+  sel.innerHTML = "";
+  sel.add(new Option("none", "off"));
+  const ins = [...midi.inputs.values()];
+  if (ins.some((i) => !ISFM1.test(i.name))) sel.add(new Option("every keyboard", "all"));
+  ins.forEach((i) => sel.add(new Option(i.name, i.id)));
+  sel.value = [...sel.options].some((o) => o.value === had) ? had : "off";
+  if (sel.value !== had) synth.off();                     /* (the keyboard went, perhaps with a key held) */
+  ins.forEach((i) => { i.onmidimessage = (e) => { if (e.data[0] === 0xF0) onMessage(e); else keyIn(i, e.data); }; });
+}
+function keyIn(i, d) {
+  const v = $("min").value;
+  if (v === "off" || (v === "all" ? ISFM1.test(i.name) : v !== i.id) || d[0] === 0xFE) return;
+  if (!synth.running() && (d[0] & 0xF0) === 0x90) log("The browser's sound is off: click a patch to start it.", true);
+  synth.midi(d);
+}
+$("min").onchange = () => {
+  synth.off();
+  if ($("min").value === "off") { say(synth.running() ? "ready" : "", true); return; }
+  if (current) arm(current).catch((e) => log("Not loaded: " + e.message, true));
+  else log("Choose a patch: your keyboard plays it.");
+};
+
+/* on a phone: one list at a time, and a tap that adds to the selection */
+function tab(which) {
+  document.querySelector("main").className = which;
+  $("tablib").className = which === "lib" ? "on" : "";
+  $("tabbank").className = which === "bank" ? "on" : "";
+}
+$("tablib").onclick = () => tab("lib");
+$("tabbank").onclick = () => tab("bank");
+$("multi").onclick = () => { several = !several; $("multi").className = several ? "on" : ""; $("multi").setAttribute("aria-pressed", several); };
+
+/* keys: up and down the list, Space the note, C the chord, Esc stop, Enter into the bank */
+let active = "lib";
+["lib", "bank"].forEach((t) => $(t).addEventListener("mousedown", () => { active = t; $(t).parentNode.focus({ preventScroll: true }); }));
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") { $("stop").click(); return; }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest("input, select, button, a, label")) return;
+  const k = ev.key.toLowerCase();
+  if (k === " ") preview(NOTE);
+  else if (k === "c") preview(CHORD);
+  else if (k === "enter" && active === "lib" && !$("add").disabled) $("add").click();
+  else if (k === "arrowdown" || k === "arrowup") {
+    const list = active === "lib" ? shown.map((e) => e.path) : bank;
+    if (!list.length) return;
+    const from = active === "lib" ? list.indexOf(current) : anchorBank, d = k === "arrowdown" ? 1 : -1;
+    const i = from < 0 ? 0 : Math.max(0, Math.min(list.length - 1, from + d));
+    if (active === "lib") libSel = new Set([list[i]]), anchorLib = i; else bankSel = new Set([i]), anchorBank = i;
+    choose(list[i]);
+    $(active).tBodies[0].rows[i].scrollIntoView({ block: "nearest" });
+  } else return;
+  ev.preventDefault();
+});
 
 $("send").onclick = async () => {
   if (!bank.length || busy) return;
@@ -755,6 +951,7 @@ $("builtin").onclick = async () => {
 function buttons() {
   const o = !!out() && !busy;
   $("play").disabled = !o || !libSel.size;
+  $("note").disabled = $("chord").disabled = !current || refused(current);
   $("add").disabled = !libSel.size || bank.length >= BANKMAX;
   $("export").disabled = busy || !libSel.size;
   $("bexport").disabled = busy || !bank.length;
@@ -768,16 +965,19 @@ function buttons() {
 function listPorts() {
   const sel = $("out"), had = sel.value;
   sel.innerHTML = "";
+  sel.add(new Option(midi.outputs.size ? "none chosen" : "none found", ""));
   for (const o of midi.outputs.values()) sel.add(new Option(o.name, o.id));
   if (had && midi.outputs.get(had)) sel.value = had;
-  else for (const o of midi.outputs.values()) if (/SURGEFM|FM-1|FM1/i.test(o.name)) sel.value = o.id;
-  for (const i of midi.inputs.values()) i.onmidimessage = onMessage;
+  else for (const o of midi.outputs.values()) if (ISFM1.test(o.name)) sel.value = o.id;
+  listInputs();
   buttons();
-  if (sel.value) ask();
+  if (sel.value !== had || !sel.value) ask();             /* (a keyboard plugged in is no reason to ask again) */
 }
 $("out").onchange = () => { buttons(); ask(); };
 
 /* ---------------------------------------------------------------- start */
+try { const v = localStorage.getItem("surgefm.vol"); if (v !== null) $("vol").value = v; } catch (e) { /* none kept */ }
+$("vol").oninput();
 try { bank = JSON.parse(localStorage.getItem(BANK_KEY) || "null"); } catch (e) { bank = null; }
 if (!Array.isArray(bank)) bank = [];
 if (navigator.requestMIDIAccess)
@@ -785,9 +985,9 @@ if (navigator.requestMIDIAccess)
     midi = m;
     midi.onstatechange = listPorts;
     listPorts();
-  }, () => log("MIDI access was refused: allow it (SysEx too) and reload.", true));
-else log("This browser has no Web MIDI: use Chrome or Edge to send to the FM-1.", true);
-loadTree().then(() => { filters(); drawLib(); drawBank(); log(`${lib.length} patches found in Surge's repository.`); },
+  }, () => { $("dev").textContent = "MIDI was refused: allow it, SysEx too, and reload"; });
+else $("dev").textContent = "no Web MIDI in this browser", log("This browser has no Web MIDI: patches can be heard here, but to send them to the FM-1 use Chrome or Edge (iPhone: a Web MIDI browser app).", true);
+loadTree().then((old) => { filters(); drawLib(); drawBank(); log(`${lib.length} patches in Surge's repository${old}.`); },
   (e) => { lib.length || bank.forEach(addLib); filters(); drawLib(); drawBank(); log("The library did not load: " + e.message, true); });
 drawBank();
 </script>

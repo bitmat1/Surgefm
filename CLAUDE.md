@@ -190,6 +190,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `app/dsp/sfm_aw.[ch]`, `app/tools/airwin_port.py` | Airwindows' algorithms in float, generated from Surge's `libs/airwindows` (MIT) |
 | `web/index.html`, `web/img/` | The web start page: the tools, a map of the buttons, the simulator's screens |
 | `web/librarian.html`, `web/factory_bank.js`, `web/wt_index.js`, `web/patch_sizes.js` | Surge's repository's patches (GitHub API), by category; builds a bank (it starts empty and takes only what fits: `patch_sizes.js` from `host/sizes.c`, the firmware's own packer) and sends it (SysEx 05/07/08); exports .fxp files for Surge; reads the FM-1's bank list and its patches back as .fxp (0E/0F/10) |
+| `web/engine.js`, `web/engine_wasm.js`, `host/wasm/` | The librarian's previews: `app/dsp` as WebAssembly (`engine.c`, `build.sh`; base64 in a script, 570 KB), in an AudioWorklet, or a ScriptProcessor where there is none (no https). **After a change to `app/dsp` run `host/wasm/build.sh`**, or the previews play the old engine; `test.sh` compares it with the native engine on every patch, sample for sample |
 | `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
 | `web/debug.html` | The live log, CPU and voices, the screen as text, crashes named from `symbols.json`, controls, "Compare preset with original" |
 | `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |
@@ -211,6 +212,7 @@ cc -O2 -std=c99 -I app/dsp host/fxw_test.c app/dsp/sfm_fxp.c app/dsp/sfm_fxw.c a
 cc -O2 -std=c99 -I app/dsp host/tempo_test.c app/dsp/sfm*.c -lm -o build/tempo_test && build/tempo_test   # "all ok"
 cc -O1 -g -fsanitize=address,undefined -std=c99 -I app/dsp host/mod_test.c app/dsp/sfm*.c -lm -o build/mod_test && build/mod_test   # "all ok"
 build/cmpenv/bin/python host/compare/compare_all.py run build/engine_test NEW.tsv   # every factory patch against Surge (docs/TESTING.md)
+host/wasm/build.sh && NODE=/path/to/node24 host/wasm/test.sh   # the web engine; "0 differ" (zig: python3 -m venv build/wasmenv && build/wasmenv/bin/pip install ziglang)
 host/twist/build.sh && build/twist_test   # Twist's engines against Plaits' C++ ("0 differ")
 python3 host/tests/12_receive.py build/host/12_receive.syx   # after the host tests: the .fxp the simulator sent back
 ./build.sh                       # device: app/build/surgefm.fwsc (Docker must run on macOS)

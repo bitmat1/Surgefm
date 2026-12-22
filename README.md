@@ -44,11 +44,16 @@ from the web librarian.
 
 [`web/librarian.html`](web/librarian.html) lists every patch in Surge's repository (the factory patches and about 2,900
 third-party ones, 3,563 in all), plus `.fxp` files of your own: search them, filter by category or author, sort by a
-column, and double-click one to hear it on the FM-1. On the right is the FM-1's factory bank: select library patches
-and bank slots and **Replace selected slots**, or **Add to bank**, reorder, remove, and **Send bank to FM-1**. The FM-1
-keeps the sent bank in place of the built-in one (up to 320 patches, or as many as fit in 116 KB); **Restore built-in
-bank** brings that one back. User slots are not touched. Serve the `web` folder (for example
-`python3 -m http.server --directory web`) and open it in Chrome or Edge, with the FM-1 on USB.
+column, and hear them. **♪ A 440 Hz** and **♫ Chord** play the chosen patch in the browser with SurgeFM's own engine, so no
+FM-1 is needed; a MIDI keyboard chosen at **MIDI in** plays it too. With an FM-1 connected, a double click plays the
+patch there. (Keys: up and down, Space the note, C the chord, Esc stop, Enter adds to the bank.)
+
+On the right is a bank for the FM-1: select library patches and **Add to bank**, or select bank slots too and **Replace
+selected slots**, reorder, remove, and **Send bank to FM-1** (up to 320 patches, or as many as fit in 116 KB). The FM-1
+lists them after its built-in ones; **Remove imported patches** takes them away again. User slots are not touched.
+
+Open it in Chrome or Edge with the FM-1 on USB: from a web host (https), or served from the `web` folder
+(`python3 -m http.server --directory web`). On an iPhone, a Web MIDI browser app; Safari can only play the previews.
 
 [`web/loader.html`](web/loader.html) sends one `.fxp`, and can keep it in a user slot. For any SysEx tool:
 `host/fxp2syx.py PATCH.fxp OUT.syx --slot 3`, or `host/fxp2syx.py --bank OUT.syx A.fxp B.fxp ...` for a bank.
