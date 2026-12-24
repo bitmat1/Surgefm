@@ -1,0 +1,61 @@
+# The web editor's SysEx (app.c "the web editor"; web/editor.html): 11 the state, 12 one edit, 13 the playing patch to a
+# user slot, 0F 2 that patch as an .fxp. The first number after 12 and 13 is the load the edit is for (11's GEN: 2 here)
+wait 800
+sysex F07D534611F7
+# filter 1's cutoff (312) to 12.34 semitones, its resonance to 0.5
+sysex_out
+sysex F07D5346120238020124704541000000F7
+expect_sysex F07D53467F1200F7
+expect v_312 1234
+sysex_out
+sysex F07D534612023902000000003F000000F7
+expect v_313 50
+# a macro (3) to -0.5, bipolar; LFO 1 (source 17) on the cutoff, then muted, then gone
+sysex_out
+sysex F07D534612020238000000403F000000F7
+expect m_3 750
+sysex_out
+sysex F07D534612023922040000003E001100F7
+expect_sysex F07D53467F1200F7
+sysex_out
+sysex F07D534612023922040000003E021100F7
+expect_sysex F07D53467F1200F7
+sysex_out
+sysex F07D5346120239220000000000011100F7
+expect_sysex F07D53467F1200F7
+sysex_out
+sysex F07D5346120239220000000000011100F7
+expect_sysex F07D53467F1202F7
+# refused: a value out of bounds, a number there is not, an edit for another load; the cutoff stays
+sysex_out
+sysex F07D5346120238020000007A44000000F7
+expect_sysex F07D53467F1202F7
+sysex_out
+sysex F07D53461202201F040000003F000000F7
+expect_sysex F07D53467F1202F7
+sysex_out
+sysex F07D534612033802040000003F000000F7
+expect_sysex F07D53467F1204F7
+expect v_312 1234
+# out of range, but a list's: clamped (the poly limit, 9)
+sysex_out
+sysex F07D5346120209000400004842000000F7
+expect_sysex F07D53467F1200F7
+expect v_9 800
+# the edited patch as an .fxp
+sysex F07D53460F020000F7
+# saved in user slot 7; it plays from there, the edits in it
+sysex_out
+sysex F07D53461302064D792045646974004B65797300F7
+wait 300
+expect_sysex F07D53467F1300F7
+expect bank 1
+expect user_saved 1
+midi C0 0 0
+wait 800
+expect bank 0
+midi C0 38 0
+wait 800
+expect bank 1
+expect v_312 1234
+expect v_313 50

@@ -57,7 +57,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   take the rest. A SysEx transfer with tables parks it too and receives them into the arena (`rx_tables`); a sent
   bank writes each table once. Every table is at most 512 samples (`SFM_WT_MAX0`), named by the CRC of its 1,024-sample form (`SFM_WT_ID0`, `sfm_fxp.c` `wt_end`), so patches saved before still find theirs; tables are found by that name alone (`wt_in`, `uwt_find`), and the user store writes "SFT2" (its samples' own CRC beside the name), still reading "SFT1"; the bank takes turns by category
   (a patch's folder), each category's wavetable patches first (`mkbank --wt-first`). The OSC page draws from a copy
-  of the oscillator and its table checked against `sfm_gen` (reading them live while a patch loaded crashed the FM-1). The OSC page of a Wavetable oscillator has a fourth row, TABLE (`WTE`, `ID_WT`, `wt_turn` in `ui.c`): it steps
+  of the oscillator and its table checked against `sfm_gen` (reading them live while a patch loaded crashed the FM-1). The OSC page of a Wavetable oscillator has a fourth row, TABLE (`WTE`, `ID_WT`, `wt_step` in `ui.c`): it steps
   through `wt_walk`'s list (`app.c`: the playing bank's "SFW1" tables, the built-in bank's, the user store's, each
   once); 150 ms after the knob rests `wt_poll` loads a copy of the patch with that table (other tables found again in
   flash; one only in the arena: "SAVE IT FIRST"). Switching a type to Wavetable with no table picks the first.
@@ -160,10 +160,21 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   played), bipolar macros -1..1 (as Surge stores them), S&H Noise as Surge's, LFO starts and step triggers, mono
   priorities, EQ bells. A modulated effect parameter goes past its slider's range: clamp what a filter or a divisor
   takes, and add the effect to `host/mod_test.c`. Code run once a load, an edit or a note is `SFM_COLD` (minsize).
-  **Flash: 3.1 KB left.**
+  **Flash: 1.1 KB left** (with the web editor's SysEx).
 - **Macro learn** (not yet tried on the FM-1): REC on the Perform page, then a macro's knob arms that macro (its value
   kept); on any page a knob then sets its depth to that target, as REC does with other sources (`ui.c` `input`;
   `host/tests/19_macro_learn.txt`). REC again: off.
+- **The web editor** (`web/editor.html`, `editor.js`; not yet tried with an FM-1, tested in the browser against the simulator):
+  the playing patch on a panel at Surge's skin's places. The page's patch is an engine of its own (`host/wasm/engine.c`,
+  which includes `par.h`, `edit.h` and `pics.h`: names, ranges, texts, pictures and edits are the firmware's own code), so
+  **a change to those three, or to `app/dsp`, needs `host/wasm/build.sh`**. SysEx (`app.c` `ed_sysex`): 11 the state (GEN, the
+  load's number; patch, user slot, voices, CPU, scene, `ed_hash`), 12 one edit (`ed_set`, `edit.h`; GEN names the load it is
+  for, 4 when another patch plays), 13 the playing patch to a user slot with a name and category, and 0F with which 2: the
+  playing patch as a .fxp. The page reads the patch again when GEN changes, or when the hash moved without it (a knob on
+  the FM-1). A patch that packs to more than the store's object (3,840 B; the largest of Surge's is 3,072) can't be read or
+  saved. `python3 host/web_sim.py`, then http://localhost:8766/editor.html (or any page of `web/`): the pages against the
+  simulated FM-1 (`--serve`, built with fm1-base's companion services). `host/tests/22_editor.txt`.
+- **A new Alias** takes Surge's defaults (`par_set` in `app/edit.h`; its BITS were left at 1, silent): `host/tests/22_alias_new.txt`.
 - **Distortion** runs its feedback, high cuts and shaper four times a sample as Surge does (`dist_run`), the four
   averaged; it was 5.6 dB louder than Surge with feedback, now within 0.7 dB.
 - **Play mode Latch** (Global): Surge's monophonic latch: each note a new attack, held after its key is let go until
@@ -178,6 +189,7 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | --- | --- |
 | `app/app.c`, `app/app.h` | The app: the factory bank, user slots, settings, the SysEx protocol, the store layout. Part of fm1-base's unity build. |
 | `app/ui.c`, `app/par.h` | Pages, input and drawing (Surge's colours); every parameter's name, range and units (included by `app.c`) |
+| `app/edit.h`, `app/pics.h` | The edits the pages and the web editor share (values as text, defaults, choices not played, routings, `ed_set`, `ed_hash`); the pictures (oscillator, filter, envelope, LFO). In the image (`ui.c`, `app.c`) and in the web engine |
 | `app/dsp/sfm_patch.[ch]` | The patch model (`sfm_patch_t`), Surge's parameter names, revision migrations, LIMITED flags, the packed stored form |
 | `app/dsp/sfm_fxp.[ch]` | The streaming `.fxp` / XML loader (no malloc; fed 640 bytes at a time from SysEx) |
 | `app/dsp/sfm_fxw.[ch]` | The `.fxp` writer: a packed patch back to Surge's file, a few bytes at a time (SysEx 0F, 10) |
@@ -191,6 +203,8 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
 | `web/index.html`, `web/img/` | The web start page: the tools, a map of the buttons, the simulator's screens |
 | `web/librarian.html`, `web/factory_bank.js`, `web/wt_index.js`, `web/patch_sizes.js` | Surge's repository's patches (GitHub API), by category; builds a bank (it starts empty and takes only what fits: `patch_sizes.js` from `host/sizes.c`, the firmware's own packer) and sends it (SysEx 05/07/08); exports .fxp files for Surge; reads the FM-1's bank list and its patches back as .fxp (0E/0F/10) |
 | `web/engine.js`, `web/engine_wasm.js`, `host/wasm/` | The librarian's previews: `app/dsp` as WebAssembly (`engine.c`, `build.sh`; base64 in a script, 570 KB), in an AudioWorklet, or a ScriptProcessor where there is none (no https). **After a change to `app/dsp` run `host/wasm/build.sh`**, or the previews play the old engine; `test.sh` compares it with the native engine on every patch, sample for sample |
+| `web/editor.html`, `web/editor.js` | The editor, laid out as Surge XT: the FM-1's sound edited live and saved to a user slot, or a .fxp edited and played in the browser |
+| `host/web_sim.py` | The web pages against the simulated FM-1, over a stand-in for Web MIDI |
 | `web/loader.html` | Sends one `.fxp` to the FM-1 over Web MIDI |
 | `web/debug.html` | The live log, CPU and voices, the screen as text, crashes named from `symbols.json`, controls, "Compare preset with original" |
 | `host/compare/` | `compare_preset.sh` (all steps), `render_surge.py` (surgepy), `fm1_capture.py` (the FM-1 over USB), `compare.py` (the measures and a picture), `phrase.py` (the test phrase, as in `engine_test.c`) |

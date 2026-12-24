@@ -4,6 +4,7 @@
  *   const s = new SurgeSynth(); await s.start();
  *   await s.load(bytes)                 a .fxp's bytes; an Error says why not
  *   s.preview([69], 1.5)                notes held so long, from now (or from when the patch is in)
+ *   s.edits([[id, bits, flags, dt]])    the web editor's edits, to the patch loaded (app/edit.h ed_set)
  *   s.midi([0x90, 60, 100]); s.off(); s.volume(0.7)
  * It runs in an AudioWorklet; where there is none (a page not on https or localhost), in a ScriptProcessor. */
 "use strict";
@@ -51,6 +52,7 @@ class SurgeCore {
     if (d.preview) this.preview(d.preview, d.secs);
     if (d.midi) this.midi(d.midi);
     if (d.off) this.off();
+    if (d.edits) for (const x of d.edits) this.e.e_edit(x[0], x[1], x[2], x[3]);
     return null;
   }
 }
@@ -151,6 +153,7 @@ class SurgeSynth {
   preview(keys, secs) { if (this.ctx) this.post({ preview: keys, secs }); }
   midi(m) { if (this.running()) this.post({ midi: Array.from(m) }); }
   off() { if (this.ctx && this.post) this.post({ off: 1 }); }
+  edits(list) { if (this.ctx && this.post) this.post({ edits: list }); }   /* the editor's: [number, bits, flags, deform type] */
   volume(v) { this.vol = v; if (this.ctx) this.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02); }
   running() { return !!(this.ctx && this.node && this.ctx.state === "running"); }
 }

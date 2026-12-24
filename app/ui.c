@@ -171,256 +171,6 @@ static int ui_eq(const char *a, const char *b)
         a++, b++;
     return *a == *b;
 }
-static char *put(char *d, const char *s)
-{
-    while (*s)
-        *d++ = *s++;
-    *d = 0;
-    return d;
-}
-static char *put_int(char *d, int32_t v)
-{
-    char t[12];
-    int k = 0;
-    uint32_t u = v < 0 ? (uint32_t)-v : (uint32_t)v;
-    if (v < 0)
-        *d++ = '-';
-    do {
-        t[k++] = (char)('0' + u % 10u);
-        u /= 10u;
-    } while (u);
-    while (k)
-        *d++ = t[--k];
-    *d = 0;
-    return d;
-}
-/* v with dec decimals (0..3), rounded */
-static char *put_fix(char *d, float v, int dec)
-{
-    static const float SC[4] = {1.0f, 10.0f, 100.0f, 1000.0f};
-    int32_t m = (int32_t)(f_abs(v) * SC[dec] + 0.5f), ip, fp, k;
-    if (v < 0.0f && m)
-        *d++ = '-';
-    ip = m / (int32_t)SC[dec];
-    fp = m % (int32_t)SC[dec];
-    d = put_int(d, ip);
-    if (dec) {
-        *d++ = '.';
-        for (k = dec - 1; k >= 0; k--) {
-            int32_t p10 = (int32_t)SC[k];
-            *d++ = (char)('0' + (fp / p10) % 10);
-        }
-        *d = 0;
-    }
-    return d;
-}
-
-/* Surge's Parameter::tempoSyncNotationValue (f: log2 of the time in half notes at 120 BPM): "1/4", "1/8 DOT",
- * "1/16 TRIP", "1/1" (whole), "2/1" (double whole), "3/1", "3/1 TRIP" (Surge's "3 whole triplets") */
-static void ts_note(char *d, float f)
-{
-    float a = (float)(int)f, b = f - a, q, n;
-    int t;                              /* 0 note, 1 triplet, 2 dotted */
-    if (b >= 0.0f)
-        b -= 1.0f, a += 1.0f;
-    if (f >= 1.0f) {
-        q = f_exp2(f - 1.0f), n = 1.0f;
-        if (q >= 3.0f) {
-            if (f_abs(q - f_floor(q + 0.01f)) < 0.01f)
-                put(put_int(d, (int32_t)f_floor(q + 0.01f)), "/1");
-            else
-                put(put_int(d, (int32_t)f_floor(q * 1.5f + 0.02f)), "/1 TRIP");
-            return;
-        }
-        if (q >= 2.0f)
-            n = 2.0f, q *= 0.5f;
-        t = q < 1.3f ? 0 : q < 1.4f ? 1 : 2;
-        if (t == 1) {
-            if (n == 1.0f)
-                n = 2.0f;
-            else {
-                put(put_int(d, (int32_t)f_floor(f_exp2(f - 1.0f) * 1.5f + 0.02f)), "/1 TRIP");
-                return;
-            }
-        }
-        d = put(put_int(d, (int32_t)n), "/1");
-    } else {
-        float dv = f_exp2(2.0f - a);
-        q = f_exp2(b + 1.0f);
-        t = q < 1.3f ? 0 : q < 1.4f ? 1 : 2;
-        if (t == 1)
-            dv *= 0.5f;
-        d = dv <= 1.0f ? put(d, "1/1") : put_int(put(d, "1/"), (int32_t)(dv + 0.5f));
-    }
-    put(d, t == 1 ? " TRIP" : t == 2 ? " DOT" : "");
-}
-
-static void fmt_val(char *d, const par_t *p, float v)
-{
-    switch (p->fmt) {
-    case FM_PCT:
-        d = put_fix(d, v * 100.0f, 1);
-        put(d, "%");
-        break;
-    case FM_BIP:
-        if (v > 0.0f)
-            *d++ = '+';
-        d = put_fix(d, v * 100.0f, 1);
-        put(d, "%");
-        break;
-    case FM_SEMI:
-        if (v > 0.0f)
-            *d++ = '+';
-        d = put_fix(d, v, 2);
-        put(d, " ST");
-        break;
-    case FM_OCT:
-        if (v > 0.0f)
-            *d++ = '+';
-        put_int(d, (int32_t)v);
-        break;
-    case FM_INT:
-        put_int(d, (int32_t)(v + (v < 0.0f ? -0.5f : 0.5f)));
-        break;
-    case FM_TIME: {
-        float s = f_exp2(v);
-        if (v <= -8.0f + 0.001f)
-            put(d, "0 MS");
-        else if (s < 1.0f)
-            put(put_fix(d, s * 1000.0f, s < 0.1f ? 1 : 0), " MS");
-        else
-            put(put_fix(d, s, 2), " S");
-        break;
-    }
-    case FM_FREQ: {
-        float hz = 440.0f * f_exp2(v * (1.0f / 12.0f));
-        if (hz >= 1000.0f)
-            put(put_fix(d, hz * 0.001f, 2), " KHZ");
-        else
-            put(put_fix(d, hz, hz < 100.0f ? 1 : 0), " HZ");
-        break;
-    }
-    case FM_DB:
-        if (v > 0.0f)
-            *d++ = '+';
-        put(put_fix(d, v, 1), " DB");
-        break;
-    case FM_AMP:
-        if (v <= 0.0f)
-            put(d, "-INF DB");
-        else
-            put(put_fix(d, 18.0617997f * f_log2(v), 1), " DB");
-        break;
-    case FM_LIST: {
-        int i = (int)(v + 0.5f);
-        put(d, p->names && i >= 0 && i < p->n ? p->names[i] : "?");
-        break;
-    }
-    case FM_ONOFF:
-        put(d, v > 0.5f ? "ON" : "OFF");
-        break;
-    case FM_RATE: {
-        float hz = f_exp2(v);
-        put(put_fix(d, hz, hz < 10.0f ? 2 : 1), " HZ");
-        break;
-    }
-    case FM_TSR: case FM_TST:           /* a note value, as Surge's Parameter::tempoSyncNotationValue */
-        ts_note(d, p->fmt == FM_TSR ? -v : v);
-        break;
-    case FM_KEY: {
-        static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-        int k = (int)(v + 0.5f);
-        d = put(d, NN[((k % 12) + 12) % 12]);
-        put_int(d, k / 12 - 1);
-        break;
-    }
-    case FM_CENT:
-        put(put_fix(d, v * 100.0f, 1), " CT");
-        break;
-    case FM_SHIFT:
-        if (v > 0.0f)
-            *d++ = '+';
-        put(put_fix(d, v * 10.0f, 1), " HZ");
-        break;
-    case FM_RATIO:
-        *d++ = 'X';
-        put_fix(d, v, p->lo >= 1.0f ? 0 : 2);
-        break;
-    default:
-        put_fix(d, v, 2);
-        break;
-    }
-}
-
-static int stepped(const par_t *p)
-{
-    return p->fmt == FM_LIST || p->fmt == FM_ONOFF || p->fmt == FM_INT || p->fmt == FM_OCT || p->fmt == FM_KEY ||
-           (p->fmt == FM_RATIO && p->lo >= 1.0f);
-}
-
-/* a type, routing or mode changed: the render's tables again */
-static int structural(int id)
-{
-    int i = id >= SC_A ? (id - SC_A) % S_N : -1;
-    if (id < G_N)
-        return 1;
-    return i == S_FB_CONFIG || (i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_TYPE) ||
-           (i >= S_LFO && (i - S_LFO) % L_N == L_SHAPE);
-}
-
-/* Surge's defaults for an effect type's twelve (approximate where Surge's differ by slot); bit k of DX deactivates k */
-static void fx_defaults(int type_id, int t)
-{
-    static const float D[FXT_N][12] = {
-        [FXT_DELAY] = {-2, -2, 0.5f, 0, -24, 30, -2, 0, 0, 0, 0.5f, 0},
-        [FXT_REVERB1] = {-4, 0, 0.5f, 1, 0.2f, -24, 0, 0, 72, 0.5f, 0, 0},
-        [FXT_PHASER] = {0, 0, 0, -2, 1, 1, 0.5f, 0, 4, 0, 1, 0},
-        [FXT_ROTARY] = {1, 0.25f, 0.5f, 0.7f, 0, 0, 0, 0.33f},
-        [FXT_DIST] = {0, 0, 2, 64, -3, 0, 0, 0, 2, 64, 0, 0},
-        [FXT_EQ] = {0, -2.5f, 2, 0, 4.75f, 2, 0, 46, 2, 0, 1, 0},
-        [FXT_FREQSHIFT] = {0, 1, -8, 0, 1},
-        [FXT_COND] = {0, 0, 0, 0, 0, 0, 0, 0, -72, 0, 0, 0},
-        [FXT_CHORUS] = {-6, -2, 0.3f, 0.5f, -36, 72, 0.5f, 0, 0, 0, 0, 0},
-        [FXT_REVERB2] = {-4, 0, 0.75f, 1, 1, 0.5f, 0.2f, 0.2f, 0, 0.33f},
-        [FXT_FLANGER] = {0, 0, -2, 1, 4, 60, 0, 0, 0.1f, 0, 0.8f},
-        [FXT_RINGMOD] = {0, 60, 0.2f, 1, 0.3f, 0.7f, -72, 70, 1},
-        [FXT_GEQ] = {0},
-        [FXT_WAVESHAPER] = {-72, 70, 1, 0, 0, -72, 70, 0, 1},
-        [FXT_MSTOOL] = {0, -60, 0, -6.63049f, 70, -60, 0, 50.2131f, 70, 0, 0, 0},
-        [FXT_RESONATOR] = {-18.6305f, 0.75f, 0.7937005f, 8.038216f, 0.75f, 0.7937005f, 35.90135f, 0.75f, 0.7937005f, 1, 0,
-                           1},
-        [FXT_TREEMONSTER] = {-24, 0.5f, -60, 70, 0, 0.5f, 0, 1},
-        [FXT_CHOW] = {-24, 10, 0, 1},
-        [FXT_NEURON] = {0, 0.5f, 0.5f, 1, 0, 70, 0.5f, 0, -2, 0, 0, 0},
-        [FXT_EXCITER] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f},
-        [FXT_COMBULATOR] = {0, -9, 0.25f, -0.25f, 0.75f, 0, 0.7937005f, 0.7937005f, 0.7937005f, 0.25f, -0.25f, 1}};
-    static const uint16_t DX[FXT_N] = {[FXT_ROTARY] = 1u << 4, [FXT_WAVESHAPER] = 3u, [FXT_MSTOOL] = 0x176u,
-                                       [FXT_TREEMONSTER] = 0xCu};
-    int k;
-    if (t < 0 || t >= FXT_N)
-        return;
-    for (k = 0; k < 12; k++) {
-        sfm_patch.v[type_id + FX_P0 + k] = D[t][k], sfm_edited();
-        sfm_patch.fl[type_id + FX_P0 + k] = (DX[t] >> k & 1u) ? PF_DEACT : 0;
-        sfm_patch.dt[type_id + FX_P0 + k] = (t == FXT_DELAY && k == 2) ? 1u : 0u;   /* the delay's soft clip */
-    }
-}
-
-/* an Airwindows algorithm's own start values, as Surge gives a newly picked one (its constructor's) */
-static void aw_defaults(int type_id, int algo)
-{
-    const sfm_aw_t *a = sfm_aw_find(algo);
-    int k;
-    sfm_patch.v[type_id + FX_P0] = (float)algo;
-    for (k = 1; k < 12; k++) {
-        float d = a && k - 1 < a->np ? a->def[k - 1] : 0.0f;
-        if (a && k - 1 == a->int_p)
-            d = (float)(int)(d * (float)a->int_max + 0.5f);
-        sfm_patch.v[type_id + FX_P0 + k] = d, sfm_patch.fl[type_id + FX_P0 + k] = 0, sfm_patch.dt[type_id + FX_P0 + k] = 0;
-    }
-    sfm_edited();
-}
-
 /* the name of a patch that uses the table like w (the playing bank's first, else a user slot's), "" none */
 static const char *wt_user_name(const sfm_wt_t *w)
 {
@@ -476,15 +226,15 @@ static void wt_ask(int sc, int o, int at)
     ui.dirty_main = ui.dirty_foot = 1;
 }
 
-static void wt_turn(int o, int32_t d)
+static void wt_step(int sc, int o, int d)
 {
-    int n = wt_count(), at = wt_place(ui.scene, o);
+    int n = wt_count(), at = wt_place(sc, o);
     if (n < 1) {
         app_say("NO WAVETABLES", "NO BANK HAS ONE");
         return;
     }
     at = at < 0 ? (d > 0 ? 0 : n - 1) : at + (int)d;
-    wt_ask(ui.scene, o, at < 0 ? 0 : at >= n ? n - 1 : at);
+    wt_ask(sc, o, at < 0 ? 0 : at >= n ? n - 1 : at);
 }
 
 /* from app_frame: a pick that has rested, loaded */
@@ -554,40 +304,18 @@ static float *pv(int id)
     return id >= ID_ARP ? &arp_v[id - ID_ARP] : &sfm_patch.v[id];
 }
 
-/* Surge's tempo-synced values (Parameter::bound_value): whole octaves, each also dotted (x 1.5) and triplet (x 4/3);
- * k counts them, three an octave */
-#define TS_TRIP 0.4150375f              /* log2(4/3) */
-#define TS_DOT 0.5849625f               /* log2(1.5) */
-static int ts_index(float v)
+/* after par_set (a knob's or the web editor's): the scene shown, a Wavetable with no table its first */
+static void par_after(int id)
 {
-    float a = f_floor(v), b = f_exp2(v - a);
-    return 3 * (int)a + (b > 1.41f ? 2 : b > 1.167f ? 1 : 0);
-}
-static float ts_value(int k)
-{
-    int a = k >= 0 ? k / 3 : -((-k + 2) / 3), r = k - 3 * a;
-    return (float)a + (r == 2 ? TS_DOT : r == 1 ? TS_TRIP : 0.0f);
-}
-/* a parameter's tempo sync on or off; on, its value snaps to a note as Surge's does */
-static void ts_set(int id, int on)
-{
-    if (on)
-        sfm_patch.fl[id] |= PF_TSYNC, sfm_patch.v[id] = ts_value(ts_index(sfm_patch.v[id]));
-    else
-        sfm_patch.fl[id] &= (uint8_t)~PF_TSYNC;
-}
-
-/* choices left out of a list: the Audio In oscillator (the FM-1 has no input) and the effects not played */
-static int hidden(int id, float v)
-{
-    int i = id >= SC_A && id < SFM_NP ? (id - SC_A) % S_N : -1;
-    if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE)
-        return (int)v != FXT_OFF && !sfm_fx_played((int)v);
-    if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_P0 && (int)sfm_patch.v[id - FX_P0 + FX_TYPE] == FXT_AIRWIN)
-        return !sfm_aw_known((int)v);   /* an Airwindows algorithm not ported */
-    if (i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_P0 && (int)*pv(id - O_P0 + O_TYPE) == OT_ALIAS)
-        return (int)v == 9;             /* Alias's AUDIO IN wave */
-    return i >= S_OSC && i < S_OSC + 3 * O_N && (i - S_OSC) % O_N == O_TYPE && (int)v == OT_AUDIOIN;
+    int v = (int)sfm_patch.v[id];
+    if (id == G_SCENE_ACTIVE)
+        ui.scene = v == 1;
+    if (osc_par(id) == O_TYPE && SFM_OSC_TABLE(v)) {
+        int sc = id >= SC_B, o = ((id - SC_A) % S_N - S_OSC) / O_N;
+        if (!sfm_patch.wt[sc][o].crc && wt_count() > 0)
+            wt_ask(sc, o, 0);
+    }
+    ui.dirty_main = ui.dirty_foot = 1;
 }
 
 static void edit(int e, int32_t d, float sp)
@@ -598,7 +326,7 @@ static void edit(int e, int32_t d, float sp)
     if (id < 0)
         return;
     if (id >= ID_WT) {
-        wt_turn(id - ID_WT, d);
+        wt_step(ui.scene, id - ID_WT, (int)d);
         return;
     }
     if (id >= ID_TS) {                  /* SYNC: clockwise on, anticlockwise off */
@@ -645,53 +373,8 @@ static void edit(int e, int32_t d, float sp)
         return;
     }
     if (v != sfm_patch.v[id]) {
-        if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_TYPE) {
-            fx_defaults(id, (int)v);    /* a new effect: Surge's defaults for it */
-            if ((int)v == FXT_AIRWIN) { /* (Airwindows: the first algorithm SurgeFM plays) */
-                int i, lo = 999;
-                for (i = 0; i < sfm_aw_n; i++)
-                    lo = sfm_aw_algos[i].id < lo ? sfm_aw_algos[i].id : lo;
-                aw_defaults(id, lo);
-            }
-        }
-        if (id >= G_FX && id < G_N && (id - G_FX) % FX_N == FX_P0 &&
-            (int)sfm_patch.v[id - FX_P0 + FX_TYPE] == FXT_AIRWIN)
-            aw_defaults(id - FX_P0 + FX_TYPE, (int)v);   /* another algorithm: its own start values */
-        if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
-            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && (int)v == OT_STRING && (int)sfm_patch.v[id] != OT_STRING) {
-            static const float sd[7] = {0.0f, 1.0f, 0.95f, 0.95f, 0.1f, 0.0f, 0.0f};
-            int k;                      /* a new String: Surge's defaults (StringOscillator.cpp init_default_values;
-                                           its deform types choose the sinc and the fixed filters) */
-            for (k = 0; k < 7; k++)
-                sfm_patch.v[id - O_TYPE + O_P0 + k] = sd[k], sfm_patch.fl[id - O_TYPE + O_P0 + k] = 0,
-                sfm_patch.dt[id - O_TYPE + O_P0 + k] = 0;
-            sfm_patch.dt[id - O_TYPE + O_P1] = 2u | 32u, sfm_patch.dt[id - O_TYPE + O_P6] = 64u;
-        }
-        if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
-            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && (int)v == OT_TWIST && (int)sfm_patch.v[id] != OT_TWIST) {
-            static const float td[7] = {0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f};
-            int k;                      /* a new Twist: Surge's defaults (TwistOscillator.cpp init_default_values: its
-                                           LPG off, its aux mix mono) */
-            for (k = 0; k < 7; k++)
-                sfm_patch.v[id - O_TYPE + O_P0 + k] = td[k], sfm_patch.fl[id - O_TYPE + O_P0 + k] = 0,
-                sfm_patch.dt[id - O_TYPE + O_P0 + k] = 0;
-            sfm_patch.fl[id - O_TYPE + O_P5] = PF_DEACT;
-        }
-        if (id >= SC_A && (id - SC_A) % S_N == S_POLYMODE)
-            sfm_all_off();              /* (a note latched, or held in another mode: let go) */
-        sfm_patch.v[id] = v;            /* one float: the render reads it at its next block */
-        sfm_edited();
-        if (structural(id))
-            sfm_touch();
-        if (id == G_SCENE_ACTIVE)
-            ui.scene = (int)v == 1;
-        if (id >= SC_A && (id - SC_A) % S_N >= S_OSC && (id - SC_A) % S_N < S_OSC + 3 * O_N &&
-            ((id - SC_A) % S_N - S_OSC) % O_N == O_TYPE && SFM_OSC_TABLE((int)v)) {
-            int sc = id >= SC_B, o = ((id - SC_A) % S_N - S_OSC) / O_N;
-            if (!sfm_patch.wt[sc][o].crc && wt_count() > 0)
-                wt_ask(sc, o, 0);       /* a Wavetable with no table: the first */
-        }
-        ui.dirty_main = ui.dirty_foot = 1;
+        par_set(id, v);
+        par_after(id);
     }
     ui.ov_e = e, ui.ov_mac = -1, ui.ov_mr = 0, ui.ov_until = plat_ms() + 1000u;   /* the value overlay */
     ui.dirty_main = 1;
@@ -702,65 +385,12 @@ static void edit(int e, int32_t d, float sp)
  * depth on the page's four, in the target's units as Surge's; a depth turned back to 0 removes the routing. SEQ lists
  * the routings. A removed routing leaves its place (dst SFM_NP .. : skipped by the engine and not saved) for the
  * next, so the render's tables (sfm_touch) never see entries move. */
-#define MOD_FREE 0xFFFFu
 static const uint8_t MSRC[] = {MS_LFO1, MS_LFO1 + 1, MS_LFO1 + 2, MS_LFO1 + 3, MS_LFO1 + 4, MS_LFO1 + 5,
                                MS_SLFO1, MS_SLFO1 + 1, MS_SLFO1 + 2, MS_SLFO1 + 3, MS_SLFO1 + 4, MS_SLFO1 + 5,
                                MS_AMPEG, MS_FILTEREG, MS_VELOCITY, MS_KEYTRACK, MS_MODWHEEL, MS_AFTERTOUCH,
                                MS_PITCHBEND, MS_CTRL1, MS_CTRL1 + 1, MS_CTRL1 + 2, MS_CTRL1 + 3, MS_CTRL1 + 4,
                                MS_CTRL1 + 5, MS_CTRL1 + 6, MS_CTRL1 + 7, MS_BREATH, MS_EXPRESSION, MS_RANDOM_BI,
                                MS_ALT_BI, MS_RELVEL};
-
-static char *src_name(char *d, int src)
-{
-    if (src >= MS_LFO1 && src < MS_LFO1 + 6)
-        return put_int(put(d, "LFO "), src - MS_LFO1 + 1);
-    if (src >= MS_SLFO1 && src < MS_SLFO1 + 6)
-        return put_int(put(d, "S-LFO "), src - MS_SLFO1 + 1);
-    if (src >= MS_CTRL1 && src < MS_CTRL1 + 8)
-        return put_int(put(d, "MACRO "), src - MS_CTRL1 + 1);
-    switch (src) {
-    case MS_AMPEG: return put(d, "AMP EG");
-    case MS_FILTEREG: return put(d, "FILTER EG");
-    case MS_VELOCITY: return put(d, "VELOCITY");
-    case MS_KEYTRACK: return put(d, "KEYTRACK");
-    case MS_MODWHEEL: return put(d, "MODWHEEL");
-    case MS_AFTERTOUCH: return put(d, "AFTERTOUCH");
-    case MS_POLYAT: return put(d, "POLY AT");
-    case MS_PITCHBEND: return put(d, "PITCHBEND");
-    case MS_BREATH: return put(d, "BREATH");
-    case MS_EXPRESSION: return put(d, "EXPRESSION");
-    case MS_SUSTAIN: return put(d, "SUSTAIN");
-    case MS_RANDOM_BI: case MS_RANDOM_UNI: return put(d, "RANDOM");
-    case MS_ALT_BI: case MS_ALT_UNI: return put(d, "ALTERNATE");
-    case MS_RELVEL: return put(d, "REL VELOCITY");
-    case MS_TIMBRE: return put(d, "TIMBRE");
-    default: return put(d, "OTHER");
-    }
-}
-
-/* a target's section and name: "F1 CUTOFF" */
-static char *dst_name(char *d, int id)
-{
-    int i = id >= SC_A ? (id - SC_A) % S_N : -1;
-    if (i < 0)
-        d = put(d, "GLOBAL ");
-    else if (i >= S_OSC && i < S_OSC + 3 * O_N)
-        d = put(put_int(put(d, "OSC"), (i - S_OSC) / O_N + 1), " ");
-    else if (i >= S_FILT && i < S_FILT + 2 * F_N)
-        d = put(put_int(put(d, "F"), (i - S_FILT) / F_N + 1), " ");
-    else if (i >= S_ENV && i < S_ENV + 2 * E_N)
-        d = put(d, i < S_ENV + E_N ? "AEG " : "FEG ");
-    else if (i >= S_LFO && i < S_LFO + 12 * L_N) {
-        int l = (i - S_LFO) / L_N;
-        d = put(put_int(put(d, l < 6 ? "LFO" : "SLFO"), l % 6 + 1), " ");
-    }
-    return put(d, par_of(id).name);
-}
-
-static int modable(int id, const par_t *p)
-{
-    return id >= SC_A && id < SFM_NP && !stepped(p);
-}
 
 /* the routing of src (this scene's, for a scene source) to id, -1 none */
 static int mod_find(int src, int id)
@@ -790,35 +420,6 @@ static void mod_span(int id, float *up, float *dn)
     }
 }
 
-/* a depth as Surge shows it: in the target's units */
-static void fmt_depth(char *d, const par_t *p, float v)
-{
-    float a = f_abs(v);
-    int dec = 2;
-    const char *u = "";
-    *d++ = v < 0.0f ? '-' : '+';
-    switch (p->fmt) {
-    case FM_SEMI: case FM_FREQ: dec = 1, u = " ST"; break;
-    case FM_SHIFT: a *= 10.0f, dec = 1, u = " HZ"; break;
-    case FM_TIME: case FM_RATE: case FM_TSR: case FM_TST: u = " OCT"; break;
-    case FM_DB: dec = 1, u = " DB"; break;
-    case FM_CENT: dec = 0, u = " CT"; break;
-    case FM_PCT: case FM_BIP: case FM_AMP: a *= 100.0f, dec = 1, u = "%"; break;
-    default: break;
-    }
-    put(put_fix(d, a, dec), u);
-}
-
-static void mod_free(int i)
-{
-    sfm_mod_t *m = &sfm_patch.mod[i];
-    m->muted = 1;
-    m->depth = 0.0f;
-    m->dst = MOD_FREE;
-    while (sfm_patch.nmod > 0 && sfm_patch.mod[sfm_patch.nmod - 1].dst == MOD_FREE)
-        sfm_patch.nmod--;
-}
-
 /* K1-K4 with REC: the armed source's depth on the page entry e */
 static void mod_edit(int e, int32_t d, float sp)
 {
@@ -836,18 +437,11 @@ static void mod_edit(int e, int32_t d, float sp)
     step = (p.hi - p.lo) * FINE_STEP * sp;
     i = mod_find(ui.mod_src, id);
     if (i < 0) {
-        for (i = 0; i < sfm_patch.nmod && sfm_patch.mod[i].dst != MOD_FREE; i++)
-            ;
-        if (i >= SFM_NMOD) {
+        i = mod_add(ui.mod_src, id, ui.scene);
+        if (i < 0) {
             app_say("NO ROOM", "128 ROUTINGS ALREADY");
             return;
         }
-        m = &sfm_patch.mod[i];
-        m->depth = 0.0f, m->src = (uint8_t)ui.mod_src, m->src_index = 0, m->src_scene = (uint8_t)ui.scene;
-        m->muted = 0;
-        m->dst = (uint16_t)id;          /* (the place is the engine's once nmod covers it and sfm_touch) */
-        if (i == sfm_patch.nmod)
-            sfm_patch.nmod++;
     }
     m = &sfm_patch.mod[i];
     m->depth = f_clamp(m->depth + (float)d * step, p.lo - p.hi, p.hi - p.lo);
@@ -1021,18 +615,11 @@ static void mods_hold(void)
         mod_free(l[ui.mod_cur]);
         app_say("ROUTING", "REMOVED");
     } else {
-        sfm_mod_t *m;
-        for (i = 0; i < sfm_patch.nmod && sfm_patch.mod[i].dst != MOD_FREE; i++)
-            ;
-        if (i >= SFM_NMOD) {
+        i = mod_add(MS_LFO1, SFM_SC(ui.scene) + S_FILT + F_CUTOFF, ui.scene);
+        if (i < 0) {
             app_say("NO ROOM", "128 ROUTINGS ALREADY");
             return;
         }
-        m = &sfm_patch.mod[i];
-        m->src = MS_LFO1, m->src_index = 0, m->src_scene = (uint8_t)ui.scene, m->muted = 0, m->depth = 0.0f;
-        m->dst = (uint16_t)(SFM_SC(ui.scene) + S_FILT + F_CUTOFF);
-        if (i == sfm_patch.nmod)
-            sfm_patch.nmod++;
         n = mods_list(l);
         for (k = 0; k < n && l[k] != i; k++)
             ;
@@ -1211,7 +798,7 @@ static void go_page(int pg)
 }
 
 /* after a save: the patch's wavetables that no bank has into the user store; a full store: its page */
-static void keep_tables(void)
+static int keep_tables(void)
 {
     int r = uwt_keep();
     if (r > 0) {
@@ -1222,6 +809,23 @@ static void keep_tables(void)
     } else if (r < 0) {
         app_say("SAVED, BUT NOT", "ITS WAVETABLE");
     }
+    return r;
+}
+
+/* the patch playing saved to user slot s for the computer (a patch sent there, the web editor's SAVE): 0 done, 5 the
+ * store is full, 8 saved but not its wavetable (keep_tables' page asks) */
+static int save_done(int s)
+{
+    if (save_user(s)) {
+        app_say("NOT SAVED", "THE STORE IS FULL");
+        return 5;
+    }
+    ui.patch = (int)bank_n + s;
+    view_sync();
+    settings_save();
+    app_say("SAVED TO USER", user_name[s]);
+    ui.dirty_top = ui.dirty_main = ui.dirty_foot = 1;
+    return keep_tables() ? 8 : 0;
 }
 
 static void set_scene(int sc)
@@ -1559,177 +1163,19 @@ static void text_in(int32_t x, int32_t y, const felucca_font_t *f, const char *s
 }
 
 /* ================================================================ pictures */
-static int16_t pic[240];                /* y of each column in the picture, -1 none */
-static int16_t pic2[240];               /* a second trace (filter 2), -1 none */
-#define PIC_H (MAIN_H - HEAD_H - 2)   /* the whole page under its title: K1-K4's names are in the footer */
-
-static void pic_clear(void)
-{
-    int x;
-    for (x = 0; x < 240; x++)
-        pic[x] = pic2[x] = -1;
-}
-
-static int16_t ylin(float v, float lo, float hi)
-{
-    float t = (v - lo) / (hi - lo);
-    t = f_clamp(t, 0.0f, 1.0f);
-    return (int16_t)(4.0f + (1.0f - t) * (float)(PIC_H - 8));
-}
-
-/* the oscillator: two cycles of the engine's own oscillator */
-static void pic_osc(int o)
-{
-    static sfm_osc_t os;
-    static float L[BLK], R[BLK], s[256], pv[O_N + 64];   /* (Alias's OSC MEM wave reads 64 values on) */
-    static uint8_t pf[O_N], at8[256];
-    static uint16_t pd[O_N];
-    static sfm_wtr_t w;
-    sfm_oscp_t q;
-    int b, k, n = 0, at = SFM_SC(ui.scene) + S_OSC + o * O_N;
-    float pitch = 65.876f;              /* 367.5 Hz: two cycles in 240 samples */
-    float peakv = 0.05f;
-    uint32_t g = sfm_gen();
-    /* a copy of the oscillator and its table, whole: the render may load another patch meanwhile (its table then
-     * gone, the oscillator's type another; reading them as they change crashed the FM-1). A load under way: later */
-    if (!sfm_loaded() || sfm_parked()) {
-        ui.dirty_main = 1;
-        return;
-    }
-    if ((int)sfm_patch.v[at + O_TYPE] == OT_STRING || (int)sfm_patch.v[at + O_TYPE] == OT_TWIST) {
-        /* (String's strings and Twist's Plaits live in the arena, a voice's: none here) */
-        for (k = 0; k < 240; k++)
-            pic[k] = -1;
-        return;
-    }
-    for (k = 0; k < O_N; k++)
-        pf[k] = sfm_patch.fl[at + k], pd[k] = sfm_patch.dt[at + k];
-    for (k = 0; k < O_N + 64; k++)
-        pv[k] = at + k < SFM_NP ? sfm_patch.v[at + k] : 0.0f;
-    for (k = 0; k < 256; k++)
-        at8[k] = sfm_alias_tab(ui.scene, o)[k];
-    w = *sfm_wt(ui.scene, o);
-    if (g != sfm_gen() || !sfm_loaded()) {
-        ui.dirty_main = 1;
-        return;
-    }
-    q.p = pv, q.fl = pf, q.dt = pd, q.wt = &w, q.atab = at8, q.str = 0;
-    q.mem[0] = (const uint8_t *)(sfm_patch.v + SFM_SC(ui.scene)), q.mem[1] = (const uint8_t *)sfm_patch.seq[ui.scene];
-    q.mem[2] = (const uint8_t *)&sfm_patch;
-    osc_start(&os, q, pitch);
-    for (b = 0; b < 24; b++) {          /* past the start, then kept */
-        for (k = 0; k < BLK; k++)
-            L[k] = R[k] = 0.0f;
-        PLAT_FAR(osc_run)(&os, q, pitch, 0.0f, 0, 0, 1.0f, L, R);
-        if (b >= 16)
-            for (k = 0; k < BLK && n < 256; k++)
-                s[n++] = L[k];
-    }
-    for (k = 0; k < 240; k++)
-        peakv = f_max(peakv, f_abs(s[k]));
-    for (k = 0; k < 240; k++)
-        pic[k] = ylin(s[k] / peakv, -1.1f, 1.1f);
-}
-
-/* the filters: their responses at their cutoffs (no envelope), from a sweep of 2048 samples of impulse response */
-static float ir[512] PLAT_POOL;
-static void filt_resp(int f, int16_t *out)
-{
-    static sfm_filt_t ft;
-    const float *sc = sfm_patch.v + SFM_SC(ui.scene);
-    int t = (int)sc[S_FILT + f * F_N + F_TYPE], k, x;
-    float cut = sc[S_FILT + f * F_N + F_CUTOFF], res = sc[S_FILT + f * F_N + F_RESO];
-    if (f && sc[S_F2_OFFSET] > 0.5f)
-        cut += sc[S_FILT + F_CUTOFF];
-    if (f && sc[S_F2_LINKRESO] > 0.5f)
-        res = sc[S_FILT + F_RESO];
-    if (filt_played_type(t) == FT_NONE)
-        return;
-    ft.db = 0;
-    filt_reset(&ft);
-    filt_set(&ft, t, (int)sc[S_FILT + f * F_N + F_SUBTYPE], cut, res);
-    if (ft.unit == FU_NONE || ft.unit == FU_COMB || ft.unit == FU_SNH)
-        return;
-    (void)PLAT_FAR(filt_tick)(&ft, 0.0f);         /* (a reset filter's saturation state is 0 until its first sample, as Surge's:
-                                         * an impulse there would be lost) */
-    for (k = 0; k < 512; k++)
-        ir[k] = PLAT_FAR(filt_tick)(&ft, k == 0 ? 1.0f : 0.0f);
-    for (x = 0; x < 240; x += 2) {      /* 20 Hz .. 20 kHz, Goertzel at each */
-        float fr = 20.0f * f_exp2((float)x * (9.97f / 240.0f)), w = fr * SFM_SR_INV, c = 2.0f * f_cos_turn(w);
-        float s0, s1 = 0.0f, s2 = 0.0f, mag2, db;
-        for (k = 0; k < 512; k++) {
-            s0 = ir[k] + c * s1 - s2;
-            s2 = s1;
-            s1 = s0;
-        }
-        mag2 = s1 * s1 + s2 * s2 - c * s1 * s2;
-        db = 3.01029996f * f_log2(mag2 + 1e-12f);     /* 10 log10 */
-        out[x] = ylin(db, -42.0f, 18.0f);
-        if (x + 1 < 240)
-            out[x + 1] = out[x];
-    }
-}
-
-/* an envelope: the engine's, gated, then released */
-static void pic_env(int e)
-{
-    static sfm_env_t ev;
-    const float *lc = sfm_patch.v + SFM_SC(ui.scene) + S_ENV + e * E_N;
-    const uint8_t *fl = sfm_patch.fl + SFM_SC(ui.scene) + S_ENV + e * E_N;
-    const uint16_t *dt = sfm_patch.dt + SFM_SC(ui.scene) + S_ENV + e * E_N;
-    float ta = f_exp2(lc[E_A]), td = f_exp2(lc[E_D]), tr = f_exp2(lc[E_R]), hold = 0.3f * (ta + td + tr) + 0.02f;
-    float total = ta + td + hold + tr * 1.2f, per = total / 240.0f;
-    int32_t blocks_per = (int32_t)(per * SFM_SR / (float)BLK) + 1, x, b, gate_x;
-    if (blocks_per > 600)
-        blocks_per = 600;
-    gate_x = (int32_t)((ta + td + hold) / total * 240.0f);
-    env_attack(&ev, lc);
-    for (x = 0; x < 240; x++) {
-        if (x == gate_x)
-            env_release(&ev);
-        for (b = 0; b < blocks_per; b++)
-            env_run(&ev, lc, fl, dt);
-        pic[x] = ylin(ev.output, 0.0f, 1.0f);
-    }
-}
-
-/* an LFO: the engine's, for about two cycles (and its envelope) */
-static void pic_lfo(int l)
-{
-    static sfm_lfo_t lf;
-    const float *lc = sfm_patch.v + SFM_SC(ui.scene) + S_LFO + l * L_N;
-    const uint8_t *fl = sfm_patch.fl + SFM_SC(ui.scene) + S_LFO + l * L_N;
-    const uint16_t *dt = sfm_patch.dt + SFM_SC(ui.scene) + S_LFO + l * L_N;
-    const sfm_seq_t *sq = &sfm_patch.seq[ui.scene][l];
-    float hz = f_exp2(lc[L_RATE]), secs;
-    int32_t per, x, b;
-    if ((int)lc[L_SHAPE] == LT_ENVELOPE || (fl[L_RATE] & PF_DEACT))
-        hz = 0.5f;
-    secs = (int)lc[L_SHAPE] == LT_STEPSEQ ? 16.0f / hz : 2.0f / hz;
-    if (secs > 8.0f)
-        secs = 8.0f;
-    per = (int32_t)(secs / 240.0f * SFM_SR / (float)BLK);
-    if (per < 1)
-        per = 1;
-    lfo_attack(&lf, lc, fl, dt, sq);
-    for (x = 0; x < 240; x++) {
-        for (b = 0; b < per; b++)
-            lfo_run(&lf, lc, fl, dt, sq);
-        pic[x] = ylin(lf.out[0], -1.05f, 1.05f);
-    }
-}
+#include "pics.h"
 
 static void make_pic(void)
 {
     pic_clear();
     switch (ui.page) {
-    case PG_OSC: pic_osc(ui.sub[PG_OSC]); break;
+    case PG_OSC: ui.dirty_main |= (uint8_t)pic_osc(ui.scene, ui.sub[PG_OSC]); break;
     case PG_FILT:
-        filt_resp(ui.sub[PG_FILT], pic);
-        filt_resp(!ui.sub[PG_FILT], pic2);
+        filt_resp(ui.scene, ui.sub[PG_FILT], pic);
+        filt_resp(ui.scene, !ui.sub[PG_FILT], pic2);
         break;
-    case PG_ENV: pic_env(ui.sub[PG_ENV]); break;
-    case PG_LFO: pic_lfo(ui.sub[PG_LFO]); break;
+    case PG_ENV: pic_env(ui.scene, ui.sub[PG_ENV]); break;
+    case PG_LFO: pic_lfo(ui.scene, ui.sub[PG_LFO]); break;
     default: break;
     }
 }
@@ -2599,16 +2045,7 @@ void app_frame(void)
     if (rx.save && sfm_loaded()) {
         int s = rx.save - 1;
         rx.save = 0;
-        if (save_user(s))
-            app_say("LOADED, NOT SAVED", "THE STORE IS FULL");
-        else {
-            ui.patch = (int)bank_n + s;
-            view_sync();
-            settings_save();
-            app_say("SAVED TO USER", user_name[s]);
-            ui.dirty_main = ui.dirty_foot = 1;
-            keep_tables();
-        }
+        (void)save_done(s);
     }
     if (rx.on && plat_ms() - rx.at > 3000u) {   /* a transfer that stopped */
         rx.on = 0;

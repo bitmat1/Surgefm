@@ -233,3 +233,6 @@ the store or the interface, so you don't repeat these mistakes. [`CLAUDE.md`](..
   bank" became "Remove imported patches".
 - **Check text fits with a screenshot.** Help cards and page lines have fixed widths; a longer line is cut off without
   any warning. Screenshot each changed screen in the simulator.
+- **Compare values, not their bits, after a trip through text.** The web editor's checksum counted a float's bits; a value
+  read back from a `.fxp` can differ in the last one, so editing it looked like a knob turned on the FM-1. It counts
+  thousandths now.

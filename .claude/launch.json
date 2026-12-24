@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "web", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "8765", "--directory", "web"], "port": 8765 }
+    { "name": "web", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "8765", "--directory", "web"], "port": 8765 },
+    { "name": "web-sim", "runtimeExecutable": "python3", "runtimeArgs": ["host/web_sim.py", "8766"], "port": 8766 }
   ]
 }

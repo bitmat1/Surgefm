@@ -55,6 +55,11 @@ lists them after its built-in ones; **Remove imported patches** takes them away 
 Open it in Chrome or Edge with the FM-1 on USB: from a web host (https), or served from the `web` folder
 (`python3 -m http.server --directory web`). On an iPhone, a Web MIDI browser app; Safari can only play the previews.
 
+[`web/editor.html`](web/editor.html) is the editor: the FM-1's current sound on a panel laid out as Surge XT's. Each edit
+is heard on the FM-1 at once, a knob turned there shows on the page, and **Save to user slot** keeps the sound in one of
+the 60 user slots. Without an FM-1 it opens a `.fxp`, plays it in the browser and exports it. The FM-1 needs a SurgeFM
+as new as the page.
+
 [`web/loader.html`](web/loader.html) sends one `.fxp`, and can keep it in a user slot. For any SysEx tool:
 `host/fxp2syx.py PATCH.fxp OUT.syx --slot 3`, or `host/fxp2syx.py --bank OUT.syx A.fxp B.fxp ...` for a bank.
 

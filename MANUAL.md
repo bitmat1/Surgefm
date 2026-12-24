@@ -122,6 +122,21 @@ Use Chrome or Edge with the FM-1 plugged in over USB.
   - **Send bank to FM-1** makes it the FM-1's factory bank. **Restore built-in bank** brings the original back.
     Your user slots are never touched.
 
+## Editing a sound on the computer
+
+Open `editor.html` from the same folder, in Chrome or Edge, with the FM-1 plugged in over USB. It shows the sound the FM-1
+plays now, laid out as in Surge XT.
+
+- **Change a value:** drag its slider (Shift: finer), turn the mouse wheel over it, or right-click it to type a value.
+  A double click resets it. You hear each change on the FM-1 at once.
+- **Modulation:** click a source (a macro, an LFO, an envelope) once to choose it and once more to arm it (green). The
+  sliders you drag then set how far it moves them. Click it again when you are done.
+- **Undo** and **Redo** are under the patch's name.
+- **Save to user slot:** choose a name, a category and one of the 60 slots, then **Save**. Until then the FM-1 loses the
+  edits when it changes to another patch.
+- **Open .fxp** puts a file from your computer on the page; **Send to FM-1** plays it there. **Export .fxp** writes a file
+  for Surge XT.
+
 ## If something sounds wrong
 
 - **LTD** in the top bar means the FM-1 plays part of the patch differently from Surge (the GLO page lists what).

@@ -459,7 +459,7 @@ static par_t par_global(int i)
 /* a parameter by its number in sfm_patch_t (global or scene) */
 #define ID_ARP 0x2000                   /* the arpeggiator's settings as page entries (past SFM_NP) */
 #define ID_TS 0x2400                    /* SYNC: the tempo sync of the patch's parameter ID_TS + id (PF_TSYNC) */
-#define ID_WT 0x2800                    /* a Wavetable oscillator's TABLE (ui.c wt_turn): ID_WT + oscillator */
+#define ID_WT 0x2800                    /* a Wavetable oscillator's TABLE (ui.c wt_step): ID_WT + oscillator */
 static par_t par_arp(int i);
 static int wt_count(void);
 static par_t par_of(int id)

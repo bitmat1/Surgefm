@@ -27,6 +27,8 @@
  *   07               the bank's end: checked (CRC-32), committed; it is the factory bank from then on
  *   08               the built-in factory bank again
  *   09               the bank: its count (two 7-bit bytes) and 1 if it was sent, 0 built-in
+ *   0E 0F 10         patches back to the computer ("patches back to the computer" below)
+ *   11 12 13         the web editor ("the web editor" below)
  * The answers: F0 7D 53 46 7F CMD STATUS [SEQ | name...] F7, STATUS 0 ok, 1 not a Surge patch, 2 bad XML, 3 busy,
  * 4 out of order, 6 no begin. With DEST 1..60 the patch is saved once it plays; the screen says if it could not be. */
 #include "dsp/sfm.h"
@@ -36,6 +38,7 @@
 #include "dsp/sfm_aw.h"
 #include "dsp/fmath.h"
 #include "par.h"
+#include "edit.h"
 
 #define TOP_H 38
 #define MAIN_Y 38
@@ -277,7 +280,7 @@ static void wt_resolve(sfm_patch_t *p, const uint8_t *from, uint32_t from_len)
         }
 }
 
-/* ---------------------------------------------------------------- the table picker's list (ui.c wt_turn)
+/* ---------------------------------------------------------------- the table picker's list (ui.c wt_step)
  * Every table there is to pick, each once: the playing bank's, the built-in bank's (when a sent bank plays), then the
  * user store's. wt_walk: table want into *out (its place), or the place of the table like *like; else -1 - the count */
 static const uint8_t *wt_index(const uint8_t *b, uint32_t len, uint32_t *n)
@@ -1105,6 +1108,12 @@ static void browse_cat(int d)
     }
 }
 
+static struct {                         /* a patch being sent to the computer (SysEx 0F, 10) */
+    int on, which, idx;
+    uint32_t next;                      /* the chunk the writer is at */
+    uint32_t len, gen;                  /* the playing patch's (which 2): its packed bytes, in pk; its load */
+} ex;
+
 /* user slot slot's patch made pp (n packed bytes; n = 0 empties it), the other slot of its object kept: 0 done, -2 the
  * two do not fit an object, -1 the flash refused */
 static int user_put(int slot, uint8_t *pp, uint32_t n)
@@ -1144,6 +1153,19 @@ static int user_put(int slot, uint8_t *pp, uint32_t n)
     return 0;
 }
 
+/* the playing patch packed into pk, its tables by CRC alone: found in whichever bank has them; 0 too big */
+static uint32_t pack_playing(void)
+{
+    uint32_t off[6], k, n;
+    ex.on = 0;                          /* (a patch being sent from pk: over) */
+    for (k = 0; k < 6u; k++)
+        off[k] = sfm_patch.wt[k / 3u][k % 3u].off, sfm_patch.wt[k / 3u][k % 3u].off = SFM_WT_NONE;
+    n = sfm_patch_pack(&sfm_patch, pk, sizeof pk);
+    for (k = 0; k < 6u; k++)
+        sfm_patch.wt[k / 3u][k % 3u].off = off[k];
+    return n;
+}
+
 /* patch from (any in the list) copied into user slot slot: 0 done, 1 nothing there, else user_put's */
 static int user_paste(int from, int slot)
 {
@@ -1157,6 +1179,7 @@ static int user_paste(int from, int slot)
         p = user_half(from - (int)bank_n, &n);   /* (in io, which user_put reads again: copied first) */
     if (!p || n < 8u || n > sizeof pk)
         return 1;
+    ex.on = 0;
     for (k = 0; k < n; k++)
         pk[k] = p[k];
     return user_put(slot, pk, n);
@@ -1177,14 +1200,7 @@ static int save_user(int slot)
         sfm_patch.name[k++] = (char)('0' + (slot + 1) % 10);
         sfm_patch.name[k] = 0;
     }
-    {                                   /* its tables by CRC alone: found in whichever bank has them */
-        uint32_t off[6], k;
-        for (k = 0; k < 6u; k++)
-            off[k] = sfm_patch.wt[k / 3u][k % 3u].off, sfm_patch.wt[k / 3u][k % 3u].off = SFM_WT_NONE;
-        n = sfm_patch_pack(&sfm_patch, pk, sizeof pk);
-        for (k = 0; k < 6u; k++)
-            sfm_patch.wt[k / 3u][k % 3u].off = off[k];
-    }
+    n = pack_playing();
     if (!n)
         return -1;
     return user_put(slot, pk, n);
@@ -1335,13 +1351,10 @@ static int cb_tables(sfm_patch_t *p)
 
 /* ---------------------------------------------------------------- patches back to the computer (0E, 0F, 10)
  * 0E which idx: a patch's name and category (which: 0 the bank playing, 1 the user slots); 0F which idx: that patch
- * as a Surge .fxp (sfm_fxw), its size; 10 k: its k-th 512 bytes, 7 in 8 (the librarian keeps them) */
+ * as a Surge .fxp (sfm_fxw), its size; 10 k: its k-th 512 bytes, 7 in 8 (the librarian keeps them). 0F 2: the patch
+ * playing, edits included (the web editor) */
 #define EX_CHUNK 512u
 static sfm_fxw_t fxw;
-static struct {
-    int on, which, idx;
-    uint32_t next;                      /* the chunk the writer is at */
-} ex;
 
 /* "the bank" of SysEx 09, 0E, 0F (the librarian's): the imported one when there is one, else the built-in */
 static uint32_t ex_bank_n(void) { return ib_n ? ib_n : fb_n; }
@@ -1350,6 +1363,10 @@ static uint32_t ex_at(int idx) { return (uint32_t)idx + (ib_n ? fb_n : 0u); }
 static const uint8_t *ex_packed(int which, int idx, uint32_t *n)   /* patch idx's packed bytes, 0 none */
 {
     *n = 0;
+    if (which == 2) {
+        *n = ex.len;
+        return sfm_loaded() && sfm_gen() == ex.gen ? pk : 0;
+    }
     if (which == 0)
         return idx >= 0 && (uint32_t)idx < ex_bank_n() ? bank_patch(ex_at(idx), n) : 0;
     if (idx < 0 || idx >= SFM_USER_N || !user_obj(idx / 2))
@@ -1360,17 +1377,28 @@ static const uint8_t *ex_packed(int which, int idx, uint32_t *n)   /* patch idx'
 static int ex_begin(int which, int idx)
 {
     uint32_t n;
-    const uint8_t *pk = ex_packed(which, idx, &n);
+    const uint8_t *p;
     int o;
     ex.on = 0;
-    if (!pk || sfm_fxw_begin(&fxw, pk, n))
+    if (which == 2) {
+        if (!sfm_loaded() || sfm_parked() || rx.on || cb.on)
+            return -1;
+        ex.gen = sfm_gen(), ex.len = pack_playing();
+    }
+    p = ex_packed(which, idx, &n);
+    if (!p || sfm_fxw_begin(&fxw, p, n))
         return -1;
     for (o = 0; o < 6; o++) {
         sfm_wt_t *w = &fxw.wt[o / 3][o % 3];
         uint32_t fl = 0;
         const uint8_t *from = which == 0 ? bank_of(ex_at(idx), &fl) : 0;
-        if (w->crc && !wt_find1(w, from, fl))
-            w->crc = 0;                 /* (not found: the .fxp goes without it) */
+        if (w->crc && !wt_find1(w, from, fl)) {
+            const sfm_wtr_t *r = sfm_wt(o / 3, o % 3);
+            if (which == 2 && r->t && r->size == w->size && r->frames == w->frames)
+                w->src = r->t;          /* (one sent and not saved: as it plays) */
+            else
+                w->crc = 0;             /* (not found: the .fxp goes without it) */
+        }
     }
     sfm_fxw_size(&fxw);
     ex.on = 1, ex.which = which, ex.idx = idx, ex.next = 0;
@@ -1417,6 +1445,75 @@ static void ex_chunk(uint32_t k)
     plat_sysex_end();
 }
 
+/* ---------------------------------------------------------------- the web editor (web/editor.html)
+ *   11                  the patch playing: GEN (its load, 7 bits), its number (two), its user slot + 1 (0: none), voices,
+ *                       CPU %, the scene shown, the values' sum (ed_hash: 28 bits in four); 3: one is loading
+ *   12 GEN ID(2) E(8)   one edit (edit.h ed_set): the value's 32 bits, flags, deform type (2), 7 in 8; ED_WT +
+ *                       scene * 3 + oscillator: its next (1) or previous (-1) wavetable
+ *   13 GEN SLOT NAME 0 CATEGORY 0   the patch playing saved to user slot SLOT (0..59) under that name
+ * 4: another patch plays than the one GEN names (the page reads it again); 8: saved, but the wavetable store is full */
+#define ED_WT 0x1C10
+static void par_after(int id);
+static void wt_step(int sc, int o, int d);
+static int save_done(int slot);
+
+static void ed_sysex(const uint8_t *p, uint32_t n)
+{
+    uint8_t c = p[3];
+    if (!sfm_loaded() || sfm_parked() || rx.on || cb.on) {
+        sx_answer(c, 3, 0, 0);
+        return;
+    }
+    if (c == 0x11) {
+        uint32_t h = ed_hash(), pt = (uint32_t)ui.patch;
+        uint8_t a[11];
+        a[0] = (uint8_t)sfm_gen(), a[1] = (uint8_t)pt, a[2] = (uint8_t)(pt >> 7);
+        a[3] = pt >= bank_n ? (uint8_t)(pt - bank_n + 1u) : 0;
+        a[4] = (uint8_t)sfm_active(), a[5] = dbg.c0, a[6] = (uint8_t)ui.scene;
+        a[7] = (uint8_t)h, a[8] = (uint8_t)(h >> 7), a[9] = (uint8_t)(h >> 14), a[10] = (uint8_t)(h >> 21);
+        sx_answer(c, 0, a, sizeof a);
+        return;
+    }
+    if (n < 7u || p[4] != (sfm_gen() & 0x7Fu)) {
+        sx_answer(c, n < 7u ? 2 : 4, 0, 0);
+        return;
+    }
+    if (c == 0x12) {
+        int id = p[5] | p[6] << 7, k, st = 2;
+        uint8_t b[7];
+        if (n == 15u) {
+            uint32_t v;
+            for (k = 0; k < 7; k++)
+                b[k] = (uint8_t)(p[8 + k] | (p[7] >> k & 1u) << 7);
+            v = bank_rd32(b);
+            if (id >= ED_WT && id < ED_WT + 6)
+                wt_step((id - ED_WT) / 3, (id - ED_WT) % 3, v >> 31 ? -1 : 1), st = 0;
+            else
+                st = ed_set(id, v, b[4], b[5] | b[6] << 8);
+            if (!st && id < SFM_NP)
+                par_after(id);
+            ui.dirty_main = ui.dirty_foot = 1;
+        }
+        sx_answer(c, (uint8_t)st, 0, 0);
+        return;
+    }
+    {                                   /* 13 */
+        uint32_t i = 6, k;
+        int slot = p[5];
+        if (slot >= SFM_USER_N || ui.hold) {
+            sx_answer(c, 2, 0, 0);
+            return;
+        }
+        for (k = 0; i < n && p[i] && k < sizeof sfm_patch.name - 1u; k++)
+            sfm_patch.name[k] = (char)p[i++];
+        sfm_patch.name[k] = 0;
+        for (i++, k = 0; i < n && p[i] && k < sizeof sfm_patch.category - 1u; k++)
+            sfm_patch.category[k] = (char)p[i++];
+        sfm_patch.category[k] = 0;
+        sx_answer(c, (uint8_t)save_done(slot), 0, 0);
+    }
+}
+
 int app_sysex(const uint8_t *p, uint32_t n)
 {
     if (n < 4u || p[0] != 0x7Du || p[1] != 0x53u || p[2] != 0x46u)
@@ -1428,6 +1525,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
             return 1;
         }
         rx.on = 1;
+        ex.on = 0;
         rx.dest = n > 4u ? p[4] : 0;
         rx.tables = 0;
         if (rx.dest != 0x7F)
@@ -1725,6 +1823,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
             dbg_test_crash();
         } else
             sx_answer(0x0C, 2, 0, 0);
+        return 1;
+    case 0x11: case 0x12: case 0x13:
+        ed_sysex(p, n);
         return 1;
     default:
         return 0;
