@@ -1,6 +1,8 @@
 {
   "what": "Surge XT's synth engine on the FM-1. Two scenes, three oscillators a voice, Surge's filters, envelopes, 12 LFOs, modulation and 16 effect slots. It has 50 Surge patches built in, 60 slots for your own, an arpeggiator and a note sequencer, and it loads Surge patches from your computer.",
   "author": "bitmat1",
+  "play": "https://bitmat1.github.io/Surgefm/play/",
+  "editor": "https://bitmat1.github.io/Surgefm/editor.html",
   "kinds": ["synth"],
   "image": "docs/img/screen.png",
   "color": "#FF9000",
