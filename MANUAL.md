@@ -1,15 +1,14 @@
 # SurgeFM: a quick guide
 
-SurgeFM turns the M-VAVE FM-1 into a Surge XT synth. It plays Surge patches: 256 factory patches built in, and 60
+SurgeFM turns the M-VAVE FM-1 into a Surge XT synth. It plays Surge patches: 50 factory patches built in, and 60
 slots for your own.
 
 ## Playing
 
 - Play the FM-1's keys, or plug in a MIDI keyboard (any channel).
 - Over MIDI it takes the mod wheel (CC 1), breath (CC 2), expression (CC 11), sustain (CC 64), pitch bend, channel
-  pressure and all notes off (CC 120, 123). **Program change** picks a patch: program 0..127 in bank 0 (bank select
-  CC 0 or CC 32) are factory patches 1..128, bank 1 the next 128, and the user slots follow the factory bank (bank 2,
-  program 0 is user slot 1 with the 256-patch built-in bank).
+  pressure and all notes off (CC 120, 123). **Program change** picks a patch: bank (bank select CC 0 or
+  CC 32) times 128 plus the program, counted through the built-in patches, then an imported bank's, then the user slots.
 - Over USB it shows as **SurgeFM1**, for MIDI and audio.
 - **OCT−** and **OCT+** move the keys down or up an octave.
 - **MASTER** sets the volume.
@@ -21,7 +20,8 @@ slots for your own.
 1. Press **HOME** to open the patch browser.
 2. Turn **PRESET** or **SELECT** to step through the patches. Each one plays as soon as you land on it.
 3. Turn **ALGO** to pick a category (Basses, Leads, Pads and so on). Only that category is shown.
-4. Press **HOME** again to switch between the factory patches and your own (user) patches.
+4. Your own patches are in the category USER. **HOME** again opens the Perform page: the patch's name, with its macros on
+   **K1-K4** (SELECT: macros 5-8).
 
 PRESET changes patch from any page, not just the browser (but on the effects grid it moves up and down).
 
@@ -31,14 +31,14 @@ Each button opens a page:
 
 | Button | Page |
 | --- | --- |
-| **SEL** | Oscillators (press again for oscillator 1, 2, 3) |
-| **EDIT** | Mixer: oscillator levels, noise, ring modulation |
-| **FX** | Filters (press again for filter 1 or 2) |
+| **SEL** | Oscillators (press again for oscillator 1, 2, 3; hold for scene A or B) |
+| **EDIT** | Modulation routings |
+| **FX** | Effects, then filter 1, then filter 2 |
 | **ENV** | Envelopes: amp and filter (press again to switch) |
 | **LFO** | LFOs (press again for the next one) |
-| **GLO** | Scene and global settings: play mode, glide, volume, tempo and clock |
-| **ARP** | The arpeggiator (press again for the effects, and again to come back) |
-| **SEQ** | The list of modulations in the patch |
+| **GLO** | The mixer, then scene and global settings: play mode, glide, volume, tempo and clock |
+| **ARP** | The arpeggiator (press again for the effects) |
+| **SEQ** | The note sequencer (**PLAY** starts and stops it) |
 
 On every page:
 
@@ -46,7 +46,9 @@ On every page:
 - **SELECT** turns to the next page of four controls. The title bar says which page you are on (PAGE 1/4).
 - **ALGO** picks which oscillator, filter, envelope, LFO or effect slot you are editing.
 
-**PLAY** switches between scene A (green) and scene B (red). A Surge patch has two scenes; you edit one at a time.
+A Surge patch has two scenes, A and B, and you edit one at a time: hold **SEL** to switch between them.
+
+**Help:** hold any button and press **OCT−** or **OCT+** to see what it does.
 
 ## Choosing a wavetable
 
@@ -80,14 +82,12 @@ the next; the rate snaps to the nearest when you switch it on. Off, RATE is in H
 KEYTRIG, RANDOM) is separate: a synced FREERUN LFO keeps the tempo but is not lined up with the beat. Any other time a
 patch has synced in Surge (an envelope stage, glide, a delay time) shows as a note value too.
 
-## Effects (ARP, then ARP again)
+## Effects (FX)
 
-Press **ARP** twice for Surge's effect slots, shown as a grid: inserts for scene A and B, sends, and global effects.
+Press **FX** for Surge's effect slots, shown as a grid: inserts for scene A and B, sends, and global effects.
 Turn **ALGO** to move across the grid and **PRESET** to move up and down (the slot chosen turns orange), then use K1
-on the first page to pick its effect type: delay, reverb 1 or 2, phaser, rotary, distortion, EQ, graphic EQ,
-frequency shifter, conditioner, chorus, flanger, ring modulator, waveshaper or MS tool. SELECT shows the effect's
-controls. Effects marked * (from some Surge patches) are kept in the patch but not played by the FM-1. The reverbs'
-decay goes up to 8 seconds (Surge's 64); changing reverb 1's shape fades it out and back in, empty.
+on the first page to pick its effect type. SELECT shows the effect's
+controls. Effects marked * (from some Surge patches) are kept in the patch but not played by the FM-1. Changing reverb 1's shape fades it out and back in, empty.
 
 ## Modulation (making an LFO move a control)
 
@@ -98,8 +98,11 @@ decay goes up to 8 seconds (Surge's 64); changing reverb 1's shape fades it out 
    Turn **ALGO** to choose a different LFO or envelope.
 5. Press **REC** again to go back to normal editing.
 
-To check or remove modulations, press **SEQ**: SELECT picks a line, K1 changes the amount, K2 mutes it, and turning K4
-to the right removes it.
+To see every modulation, press **EDIT**: K1 or SELECT picks a line, K2 its source, K3 its target and K4 its amount. Hold
+**EDIT** to remove the line, or to add one on "+ NEW".
+
+**Macros:** on the Perform page press **REC**, turn a macro's knob to choose it, then go to a page and turn a knob to set
+how far the macro moves that control. **REC** again ends it.
 
 ## Saving
 
@@ -107,24 +110,23 @@ to the right removes it.
 2. Turn **PRESET** to choose one of the 60 user slots.
 3. Press **SAVE** again to save. Any other button leaves without saving.
 
-Your saved patches are under HOME, then HOME again (the user patches).
+Press **SAVE** once more after saving to mark the patch as a favourite. Your patches are under HOME, in the category USER.
 
 ## Getting more patches from a computer
 
-Use Chrome or Edge with the FM-1 plugged in over USB.
+Use Chrome or Edge with the FM-1 plugged in over USB. The pages are online at [bitmat1.github.io/Surgefm](https://bitmat1.github.io/Surgefm/).
 
-- **One patch:** open `web/loader.html`, pick a Surge `.fxp` file, and send it. Choose a user slot to keep it.
-- **The librarian:** serve the `web` folder (for example `python3 -m http.server --directory web`) and open
-  `librarian.html`. It lists every patch in Surge's online library, sorted by category.
+- **One patch:** open the [loader](https://bitmat1.github.io/Surgefm/loader.html), pick a Surge `.fxp` file, and send it. Choose a user slot to keep it.
+- **The librarian:** open the [librarian](https://bitmat1.github.io/Surgefm/librarian.html). It lists every patch in Surge's online library, sorted by category.
   - Double-click a patch to hear it on the FM-1.
   - Build your own factory bank on the right: select patches and slots, then **Replace selected slots** or **Add to
     bank**.
-  - **Send bank to FM-1** makes it the FM-1's factory bank. **Restore built-in bank** brings the original back.
+  - **Send bank to FM-1** adds it after the built-in patches (category IMPORTED). **Remove imported patches** takes it away.
     Your user slots are never touched.
 
 ## Editing a sound on the computer
 
-Open `editor.html` from the same folder, in Chrome or Edge, with the FM-1 plugged in over USB. It shows the sound the FM-1
+Open the [editor](https://bitmat1.github.io/Surgefm/editor.html) in Chrome or Edge, with the FM-1 plugged in over USB. It shows the sound the FM-1
 plays now, laid out as in Surge XT.
 
 - **Change a value:** drag its slider (Shift: finer), turn the mouse wheel over it, or right-click it to type a value.
@@ -140,8 +142,8 @@ plays now, laid out as in Surge XT.
 ## If something sounds wrong
 
 - **LTD** in the top bar means the FM-1 plays part of the patch differently from Surge (the GLO page lists what).
-- Some Surge features are not on the FM-1: Window, String, Twist and Alias oscillators play as a classic oscillator,
-  and some newer filters and effects are simplified or not played. Wavetables play, from smaller tables than Surge's.
+- Some Surge features are not on the FM-1: some newer filters play as the nearest
+  classic one, and a few newer effects are not played. Wavetables play, from smaller tables than Surge's.
 - A patch sent from a computer with a wavetable, then saved to a user slot, keeps its wavetable in a store of 8. When
   the store is full, the FM-1 shows its wavetables and which of your patches use each: turn PRESET to choose one,
   press SAVE to delete it and keep the new one, or any other button to leave (the new patch then plays a saw in

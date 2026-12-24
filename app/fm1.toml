@@ -11,6 +11,14 @@ ir_pass = "tools/size_fns.py"   # the cold units (loading, saving, packing a pat
 cpu2 = true                    # the second core renders half the voices (base docs/SECOND-CORE.md)
 cpu2_fallback = true           # a second core that fails: one core until power-off, not a restart
 cpu2_stack = 4096              # its jobs' stack (the voice's block and the oscillators')
+# firmware.json for the firmware hubs (a release build needs every one of these; fmhub.json is The Firmware Hub's own card)
+author = "bitmat1"
+repo = "https://github.com/bitmat1/Surgefm"
+install = "https://github.com/bitmat1/Surgefm#install"
+screenshot = "docs/img/screen.png"
+tagline = "Surge XT's synth engine on the FM-1"
+description = "Surge XT's synth engine, ported to the FM-1: two scenes, three oscillators a voice (classic, modern, wavetable, window, FM, string, Twist, Alias and more), Surge's filters, envelopes, 12 LFOs and modulation routing, and its effects in 16 slots. 8 voices, 50 of Surge's factory patches built in and 60 slots for your own. It loads Surge .fxp patches from a computer, follows MIDI clock, and has an arpeggiator and a 64-step note sequencer."
+tags = ["synth", "fm", "sequencer"]
 licence = "GPL-3.0-or-later"   # a port of Surge XT's DSP: GPL-3.0-or-later
 credits = "DSP ported from Surge XT (Surge Synth Team, GPL-3.0-or-later). Built on fm1-base and felucca-bsp."
 words = "words.tsv"

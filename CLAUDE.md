@@ -175,6 +175,13 @@ presets, banks, the CPU meter, `PLAT_RAM_CODE`, SysEx, the web editor.
   saved. `python3 host/web_sim.py`, then http://localhost:8766/editor.html (or any page of `web/`): the pages against the
   simulated FM-1 (`--serve`, built with fm1-base's companion services). `host/tests/22_editor.txt`.
 - **A new Alias** takes Surge's defaults (`par_set` in `app/edit.h`; its BITS were left at 1, silent): `host/tests/22_alias_new.txt`.
+- **Releases, the hub, the site:** `fmhub.json` (The Firmware Hub's card: only the fields its fmhub.md allows) and `app/fm1.toml`'s
+  release fields. `.github/workflows/release.yml`: a tag `vX.Y` builds, signs and publishes the package on GitHub (the hub's
+  shared workflow, `@v1`: the only version it trusts); run by hand it builds 0.0 and releases nothing. Tag only when the owner
+  says so. `pages.yml`: each push to master publishes `web/` and the player (`./build.sh --web`, in `play/`) at
+  https://bitmat1.github.io/Surgefm/. Both get fm1-base with `app/tools/get_base.sh` (its commit is fixed there: move it when
+  `../FractalScope/base` moves). `host/run_tests.sh` runs every simulator test. `docs/img`: the README's and the card's pictures.
+  Licence notices: `THIRD-PARTY.md`.
 - **Distortion** runs its feedback, high cuts and shaper four times a sample as Surge does (`dist_run`), the four
   averaged; it was 5.6 dB louder than Surge with feedback, now within 0.7 dB.
 - **Play mode Latch** (Global): Surge's monophonic latch: each note a new attack, held after its key is let go until

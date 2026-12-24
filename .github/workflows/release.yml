@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A version tag (git tag v1.0 && git push origin v1.0): GitHub builds the package from this source, signs it and makes the
+# release, with The Firmware Hub's shared workflow (the hub trusts @v1 only: "Built from source on GitHub").
+# Run by hand (Actions, "Run workflow"): the same build as 0.0, kept with the run, no release.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  build:
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      build: app/tools/get_base.sh && ./build.sh --release "$(case "$GITHUB_REF" in refs/tags/v*) echo "${GITHUB_REF_NAME#v}" ;; *) echo 0.0 ;; esac)"
+      packages: app/build/surgefm-*.fwsc
+      test: ./build.sh --host && host/run_tests.sh
